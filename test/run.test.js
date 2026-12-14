@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, appendFileSync, mkdirSync, symlinkSync } from 'node:fs';
+import { writeFileSync, appendFileSync, mkdirSync, symlinkSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCheck } from '../src/run.js';
 import { SlopCheckError } from '../src/git.js';
@@ -101,6 +101,61 @@ test('staged mode ignores unstaged edits', (t) => {
   git(dir, 'add', 'staged.js');
   appendFileSync(join(dir, 'clean.js'), '// Let me check this\n');
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), ['debug-leftover']);
+});
+
+test('diff modes read multiline openers on unchanged lines', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'prompt.js', 'const prompt = `\nWelcome\n`;\n// Let me check\n');
+  writeFileSync(join(dir, 'prompt.js'), 'const prompt = `\n// Let me know the total\n`;\n// Let me check\n');
+  git(dir, 'add', 'prompt.js');
+
+  const branch = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(branch.findings, []);
+  assert.equal(branch.addedLines, 1);
+
+  writeFileSync(join(dir, 'prompt.js'), 'const prompt = 1;\n// Let me know the total\n');
+  const staged = runCheck({ cwd: dir, mode: 'staged' });
+  assert.deepEqual(staged.findings, []);
+  assert.equal(staged.addedLines, 1);
+});
+
+test('diff modes read heredoc openers on unchanged lines', (t) => {
+  const dir = makeRepo(t);
+  const paths = ['notes.rb', 'run.sh', 'run.bash', 'run.zsh', 'Rakefile'];
+  for (const path of paths) {
+    const open = path.endsWith('.rb') || path === 'Rakefile' ? 'text = <<~EOF' : 'cat <<EOF';
+    commitFile(dir, path, `${open}\nWelcome\nEOF\n# Let me check\n`);
+  }
+  for (const path of paths) {
+    const open = path.endsWith('.rb') || path === 'Rakefile' ? 'text = <<~EOF' : 'cat <<EOF';
+    writeFileSync(join(dir, path), `${open}\n# Let me check the total\nEOF\n# Let me check\n`);
+    git(dir, 'add', path);
+  }
+
+  for (const mode of ['branch', 'staged', 'all']) {
+    const result = runCheck({ cwd: dir, mode });
+    if (mode === 'all') {
+      assert.equal(result.findings.length, 5);
+      assert.ok(result.findings.every((finding) => finding.line === 4 && finding.rule === 'narration-comment'));
+    } else {
+      assert.deepEqual(result.findings, []);
+      assert.equal(result.addedLines, 5);
+    }
+  }
+});
+
+// A root user can read any file, so the test cannot make one unreadable there.
+const canDenyRead = process.platform !== 'win32' && process.getuid?.() !== 0;
+
+test('all mode fails on a tracked file it cannot read instead of leaving it out', { skip: !canDenyRead }, (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'secret.js', 'debugger;\n');
+  chmodSync(join(dir, 'secret.js'), 0o000);
+  try {
+    assert.throws(() => runCheck({ cwd: dir, mode: 'all' }), { code: 'EACCES' });
+  } finally {
+    chmodSync(join(dir, 'secret.js'), 0o644);
+  }
 });
 
 test('all mode scans every tracked file', (t) => {

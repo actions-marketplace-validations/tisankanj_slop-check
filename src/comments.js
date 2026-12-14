@@ -1,4 +1,4 @@
-// Finds the comment part of one line of code, without understanding the language.
+// Finds the comment part of a line, optionally carrying multiline string state.
 // A marker counts only outside quotes and at the line start or after whitespace,
 // so "https://x.io" and color: "#fff" are not comments.
 
@@ -8,6 +8,18 @@ const MARKERS = { slash: '//', hash: '#', dash: '--' };
 // that closes it, or nothing. A `*` glued to a name or a paren is code: a pointer write
 // such as `*out = 0` (#34).
 export const BLOCK_LINE_STAR = /^\*(?:[\s*/]|$)/;
+const SHELL_EXTENSIONS = new Set(['sh', 'bash', 'zsh']);
+const HEREDOC_EXTENSIONS = new Set(['rb', ...SHELL_EXTENSIONS]);
+// Ruby heredocs take no space after `<<`, since `a << b` is a shift. Shell allows one,
+// and a backslash before the word, as in `cat << EOF` and `cat <<\EOF`.
+const RUBY_HEREDOC = /^<<([-~]?)(?:'(\w+)'|"(\w+)"|([A-Za-z_]\w*))/;
+const SHELL_HEREDOC = /^<<(-?)[ \t]*(?:'(\w+)'|"(\w+)"|\\?([A-Za-z_]\w*))/;
+const BACKTICK_EXTENSIONS = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'go']);
+
+export function tracksMultilineStrings(extension) {
+  return extension === 'py' || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension);
+}
+
 const QUOTES = ['"', "'", '`'];
 const REGEX_PREFIX_KEYWORDS = new Set([
   'return',
@@ -101,37 +113,108 @@ function isRustLifetime(text, index) {
   return match !== null && text[index + match[0].length] !== "'";
 }
 
-function findInlineMarker(text, marker, extension = '') {
-  let quote = null;
+// A `<<` that shifts bits instead of opening a heredoc: `a<<b` in Ruby, and anything
+// inside `((...))` arithmetic in shell, such as `$((1<<n))`.
+function isShift(text, index, extension) {
+  if (extension === 'rb') {
+    return /[\w)\]}]/.test(text[index - 1] || '');
+  }
+  const before = text.slice(0, index);
+  return before.lastIndexOf('((') > before.lastIndexOf('))');
+}
+
+function findInlineMarker(text, marker, extension, state) {
+  let quote = state?.quote ?? null;
+  // Each open ${...} expression has its own brace depth; a nested template
+  // can start another expression before the outer one ends.
+  const interpolation = state?.interpolation;
 
   for (let i = 0; i < text.length; i += 1) {
     const char = text[i];
 
     if (quote) {
-      if (char === '\\') {
+      // A backslash is plain text in a Go raw string and in shell single quotes.
+      const literal = (extension === 'go' && quote === '`') || (quote === "'" && SHELL_EXTENSIONS.has(extension));
+      if (char === '\\' && !literal) {
         i += 1;
-      } else if (char === quote) {
+      } else if (text.startsWith(quote, i)) {
+        i += quote.length - 1;
+        quote = null;
+      } else if (interpolation && quote === '`' && BACKTICK_EXTENSIONS.has(extension) && extension !== 'go' && text.startsWith('${', i)) {
+        interpolation.push(1);
+        i += 1;
         quote = null;
       }
       continue;
+    }
+
+    if (interpolation?.length) {
+      const last = interpolation.length - 1;
+      if (char === '{') {
+        interpolation[last] += 1;
+      } else if (char === '}') {
+        interpolation[last] -= 1;
+        if (interpolation[last] === 0) {
+          interpolation.pop();
+          quote = '`';
+        }
+      }
+    }
+
+    if (state && HEREDOC_EXTENSIONS.has(extension)) {
+      if (char === '\\') {
+        i += 1;
+        continue;
+      }
+      if (text.startsWith('<<', i) && text[i - 1] !== '<' && text[i + 2] !== '<' && !isShift(text, i, extension)) {
+        const match = (extension === 'rb' ? RUBY_HEREDOC : SHELL_HEREDOC).exec(text.slice(i));
+        if (match) {
+          state.heredocs.push({ word: match[2] || match[3] || match[4], indent: match[1] });
+          i += match[0].length - 1;
+          continue;
+        }
+      }
     }
 
     if (QUOTES.includes(char)) {
       if (char === "'" && extension === 'rs' && isRustLifetime(text, i)) {
         continue;
       }
-      quote = char;
+      const triple = char.repeat(3);
+      if (state && extension === 'py' && char !== '`' && text.startsWith(triple, i)) {
+        quote = triple;
+        i += 2;
+      } else {
+        quote = char;
+      }
       continue;
     }
 
     const startsHere = text.startsWith(marker, i);
     const afterSpace = i === 0 || text[i - 1] === ' ' || text[i - 1] === '\t';
 
-    if (startsHere && afterSpace) {
-      return i;
+    // In shell, # inside a word (including $#) is not a comment marker.
+    const shellWord = HEREDOC_EXTENSIONS.has(extension) && extension !== 'rb'
+      && !afterSpace && !/[;|&()<>]/.test(text[i - 1]);
+    // A comment the rules do not read can still contain a delimiter we must ignore.
+    if (startsHere && !shellWord && (afterSpace || state)) {
+      if (state) {
+        state.quote = null;
+      }
+      return afterSpace ? i : -1;
     }
 
-    if (marker === '//' && char === '/' && isRegexStart(text, i)) {
+    if (state && marker === '//' && text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2);
+      if (end === -1) {
+        state.inBlock = true;
+        break;
+      }
+      i = end + 1;
+      continue;
+    }
+
+    if (marker === '//' && extension !== 'go' && char === '/' && isRegexStart(text, i)) {
       const regexEnd = skipRegexLiteral(text, i);
 
       if (regexEnd !== -1) {
@@ -140,13 +223,20 @@ function findInlineMarker(text, marker, extension = '') {
     }
   }
 
+  if (state) {
+    // Ruby quotes stay on one line: a quote in a regex such as /["']/ would otherwise
+    // hide every comment below it. Shell strings have no such literal, so they carry.
+    const multiline = (quote && SHELL_EXTENSIONS.has(extension))
+      || (quote === '`' && BACKTICK_EXTENSIONS.has(extension)) || quote?.length === 3;
+    state.quote = multiline ? quote : null;
+  }
   return -1;
 }
 
-export function getComment(text, style, extension = '') {
+export function getComment(text, style, extension = '', state = null) {
   const trimmed = text.trimStart();
 
-  if (style === 'slash') {
+  if (style === 'slash' && !state?.quote) {
     const endTrimmed = trimmed.trimEnd();
     if (endTrimmed.startsWith('{/*') && endTrimmed.endsWith('*/}')) {
       return cleanBlockComment(endTrimmed.slice(1, -1).trim());
@@ -155,12 +245,12 @@ export function getComment(text, style, extension = '') {
       return cleanBlockComment(trimmed);
     }
   }
-  if (style === 'hash' && trimmed.startsWith('#!')) {
+  if (style === 'hash' && !state?.quote && trimmed.startsWith('#!')) {
     return null;
   }
 
   const marker = MARKERS[style];
-  const index = findInlineMarker(trimmed, marker, extension);
+  const index = findInlineMarker(trimmed, marker, extension, state);
   if (index === -1) {
     return null;
   }

@@ -18,11 +18,29 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Changed
 
+- For JavaScript, TypeScript, Go and Python, a diff now reads the whole file around each
+  change. A line added inside an existing Python docstring, or inside a block comment that
+  starts on a line the change did not touch, is read as a comment, as `--all` reads it, so
+  the comment rules can now flag it. In JavaScript, TypeScript and Go, a block comment that
+  starts after code, such as `foo(); /*`, is followed onto the next lines
+  ([#67](https://github.com/tisankanj/slop-check/issues/67)).
+
 - `empty-catch` detects empty handlers on discarded JavaScript and TypeScript
   promise chains. It skips empty handlers on held promises, including
   `Fake.catch(function () {})` ([#9](https://github.com/tisankanj/slop-check/issues/9)).
 
 ### Fixed
+
+- `empty-catch` no longer flags a catch that names only a generic type whose arguments carry a
+  comma, such as `catch (MyEx<A, B>)` in C# or `catch (std::pair<int, int>)` in C++. A catch
+  that also names the error stays flagged ([#149](https://github.com/tisankanj/slop-check/issues/149)).
+
+- Comment rules ignore Ruby and shell heredoc contents, including when the opener is
+  on an unchanged line ([#180](https://github.com/tisankanj/slop-check/issues/180)).
+
+- Comment rules ignore text inside JavaScript and TypeScript template literals, Go raw
+  strings, and Python triple-quoted strings used as values, also when the string starts on
+  a line the change did not touch ([#67](https://github.com/tisankanj/slop-check/issues/67)).
 
 - An `ignore` pattern that repeats `**/` or `**` no longer stalls slop-check. Ten `**/` in a row
   took 27 seconds for each file 30 folders deep, and each extra one took about 4.5 times longer.

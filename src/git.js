@@ -156,6 +156,42 @@ function isBinary(buffer) {
   return buffer.subarray(0, 8000).includes(0);
 }
 
+// Reads a whole file, or null when there is nothing to read. In staged mode it reads the
+// staged copy. A file that exists but cannot be read is an error, so `--all` never leaves
+// it out of the score without a word.
+export function readSourceLines(cwd, path, staged = false) {
+  let text;
+  if (staged) {
+    try {
+      text = git(['show', `:0:${path}`], cwd);
+    } catch {
+      // Only context for the staged lines: without it they are read on their own.
+      return null;
+    }
+    if (Buffer.byteLength(text) > MAX_FILE_BYTES || text.slice(0, 8000).includes('\0')) {
+      return null;
+    }
+  } else {
+    const fullPath = join(cwd, path);
+    let stats;
+    try {
+      stats = lstatSync(fullPath);
+    } catch {
+      // Tracked but deleted in the working tree: nothing to read.
+      return null;
+    }
+    if (!stats.isFile() || stats.size > MAX_FILE_BYTES) {
+      return null;
+    }
+    const buffer = readFileSync(fullPath);
+    if (isBinary(buffer)) {
+      return null;
+    }
+    text = buffer.toString('utf8');
+  }
+  return text.split('\n').map((line, index) => ({ number: index + 1, text: line.replace(/\r$/, '') }));
+}
+
 // Reads tracked files from disk as if every line were added. `keep` filters paths first.
 export function getAllFiles(cwd, keep) {
   const paths = git(['ls-files', '-z'], cwd).split('\0').filter(Boolean);
@@ -164,23 +200,10 @@ export function getAllFiles(cwd, keep) {
     if (!keep(path)) {
       continue;
     }
-    const fullPath = join(cwd, path);
-    let stats;
-    try {
-      stats = lstatSync(fullPath);
-    } catch {
-      // Tracked but deleted in the working tree: nothing to read.
-      continue;
+    const lines = readSourceLines(cwd, path);
+    if (lines) {
+      files.push({ path, lines });
     }
-    if (!stats.isFile() || stats.size > MAX_FILE_BYTES) {
-      continue;
-    }
-    const buffer = readFileSync(fullPath);
-    if (isBinary(buffer)) {
-      continue;
-    }
-    const lines = buffer.toString('utf8').split('\n').map((text, index) => ({ number: index + 1, text: text.replace(/\r$/, '') }));
-    files.push({ path, lines });
   }
   return files;
 }

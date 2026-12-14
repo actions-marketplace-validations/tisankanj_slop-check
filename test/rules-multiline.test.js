@@ -117,6 +117,18 @@ describe('empty-catch', () => {
     assert.ok(flagged('a.dart', 'e, _'));
     assert.ok(!flagged('a.dart', '_, stack'));
   });
+  test('reads a generic catch type with a comma but no name as deliberate (#149)', () => {
+    const flagged = (path, params) => ruleIds(path, lines(`} catch (${params}) {}`)).includes('empty-catch');
+    assert.ok(!flagged('a.cpp', 'std::pair<int, int>'));
+    assert.ok(!flagged('a.cs', 'MyEx<A, B>'));
+    // The named forms are still flagged.
+    assert.ok(flagged('a.cpp', 'std::pair<int, int>& e'));
+    assert.ok(flagged('a.cs', 'MyEx<A, B> e'));
+    // A name glued to the closing `>`, and a shift that leaves the brackets unbalanced.
+    assert.ok(flagged('a.cpp', 'std::pair<int, int>e'));
+    assert.ok(flagged('a.cs', 'MyEx<A,B>e'));
+    assert.ok(flagged('a.cpp', 'Error<1 << 2> e'));
+  });
   test('leaves handled errors alone', () => {
     assert.ok(!ruleIds('a.js', lines('} catch (e) { log(e) }')).includes('empty-catch'));
     assert.ok(!ruleIds('a.js', lines('} catch (e) {', '  log(e);')).includes('empty-catch'));
@@ -408,6 +420,178 @@ describe('Perl POD and __END__/__DATA__ documentation', () => {
   });
 });
 
+describe('comments inside multiline strings (#67)', () => {
+  for (const [path, opener] of [
+    ['prompt.js', 'const prompt = `'],
+    ['prompt.ts', 'const prompt: string = `'],
+    ['query.go', 'var query = `'],
+  ]) {
+    test(`ignores string content in ${path} but reads the comment after the closing backtick`, () => {
+      const body = [opener, "// I'll write the answer here", '/* TODO: implement'];
+      assert.deepEqual(ruleIds(path, lines(...body, '`')), []);
+      assert.deepEqual(ruleIds(path, lines(...body, '` // Let me know the total')), ['narration-comment']);
+    });
+  }
+
+  for (const quote of ['"""', "'''"]) {
+    test(`ignores Python string content between ${quote} delimiters`, () => {
+      const body = [
+        `PROMPT = ${quote}`,
+        '# I have a list of users',
+        `Include a \\${quote} delimiter`,
+        '# Let me know the total',
+      ];
+      assert.deepEqual(ruleIds('prompt.py', lines(...body, quote)), []);
+      assert.deepEqual(ruleIds('prompt.py', lines(...body, `${quote} # Let me check`)), ['narration-comment']);
+    });
+  }
+
+  test('an escaped backtick does not close a JavaScript template', () => {
+    assert.deepEqual(ruleIds('prompt.js', lines(
+      'const prompt = `',
+      'Include a \\` character',
+      '// Let me check',
+      '`;',
+    )), []);
+  });
+
+  test('reads real comments inside template interpolations, not comments in nested templates', () => {
+    assert.deepEqual(ruleIds('prompt.ts', lines(
+      'const prompt = `Outer ${wrap({ value: `Inner',
+      '// TODO: implement',
+      '` })',
+      '// Let me check the interpolation',
+      ')}',
+      '// TODO: implement',
+      '`;',
+    )), ['narration-comment']);
+  });
+
+  test('a backslash before a Go raw string delimiter does not escape it', () => {
+    assert.deepEqual(ruleIds('query.go', lines(
+      'var query = `SELECT 1',
+      '\\` // Let me check',
+    )), ['narration-comment']);
+  });
+
+  test('delimiters in comments, ordinary strings and regexes do not open multiline strings', () => {
+    assert.deepEqual(ruleIds('prompt.js', lines(
+      '/*',
+      ' * A backtick: `',
+      ' */',
+      'const tick = "`";',
+      'const pattern = /[`]/;',
+      'const x = 1; /* ` */ // `',
+      'const y = 2; /*',
+      'A backtick: `',
+      '*/',
+      '// Let me check',
+    )), ['narration-comment']);
+    assert.deepEqual(ruleIds('prompt.py', lines(
+      'quote = \'"""\' # """',
+      '# Let me check',
+    )), ['narration-comment']);
+  });
+});
+
+describe('comments inside Ruby and shell heredocs (#180)', () => {
+  function findings(path, ...texts) {
+    const numbered = lines(...texts).map(([number, text]) => ({ number, text }));
+    return checkFile({ path, lines: numbered }, DEFAULT_RULES)
+      .map((finding) => `${finding.rule}:${finding.line}`);
+  }
+
+  for (const path of ['notes.rb', 'run.sh', 'run.bash', 'run.zsh']) {
+    test(`ignores heredoc content and reads later comments in ${path}`, () => {
+      assert.deepEqual(findings(path,
+        path.endsWith('.rb') ? 'text = <<~EOS' : 'cat <<EOF',
+        '  # Let me check the total',
+        path.endsWith('.rb') ? 'EOS' : 'EOF',
+        '# Let me check the total',
+      ), ['narration-comment:4']);
+      for (const quote of ['', "'", '"']) {
+        assert.deepEqual(findings(path,
+          `cat <<${quote}END${quote} # Let me check`,
+          '# Let me check', 'END', '# Let me check',
+        ), ['narration-comment:1', 'narration-comment:4']);
+      }
+    });
+
+    test(`does not open heredocs inside strings or comments in ${path}`, () => {
+      // In shell, `items << item` opens a heredoc, so the shift there is arithmetic.
+      assert.deepEqual(findings(path,
+        path.endsWith('.rb') ? 'items << item' : 'echo $((a << b))',
+        'echo "<<EOF"',
+        "echo '<<EOF'",
+        '# <<EOF',
+        '# Let me check',
+      ), ['narration-comment:5']);
+      // Ruby strings are read one line at a time (see the regex test below).
+      if (path !== 'notes.rb') {
+        assert.deepEqual(findings(path,
+          'echo "opening', '<<EOF', 'closing"', '# Let me check',
+        ), ['narration-comment:4']);
+      }
+    });
+  }
+
+  test('a quote in a Ruby regex does not hide the comments below it', () => {
+    assert.deepEqual(findings('notes.rb',
+      'ok = str.match?(/["\\\\]/)', "rule %r/'/, Str", '# Let me check',
+    ), ['narration-comment:3']);
+  });
+
+  test('a shift does not open a heredoc', () => {
+    assert.deepEqual(findings('notes.rb', 'x = a<<b', 'y = 1', '# Let me check'), ['narration-comment:3']);
+    assert.deepEqual(findings('run.sh', 'echo $((1<<n))', 'x=1', '# Let me check'), ['narration-comment:3']);
+  });
+
+  test('shell heredocs may put a space or a backslash before the word', () => {
+    for (const opener of ['cat << EOF', 'cat <<\\EOF', "cat <<- 'EOF'"]) {
+      assert.deepEqual(findings('run.sh', opener, '# Let me check', 'EOF', '# Let me check'), ['narration-comment:4'], opener);
+    }
+  });
+
+  test('a backslash in shell single quotes does not escape the closing quote', () => {
+    assert.deepEqual(findings('run.sh', "x='\\'", '# Let me check'), ['narration-comment:2']);
+  });
+
+  test('respects Ruby indentation and queues multiple heredocs', () => {
+    assert.deepEqual(findings('notes.rb',
+      'text = [<<-ONE, <<~TWO]', '# Let me check', '  ONE',
+      '# Let me check', '\tTWO', '# Let me check',
+    ), ['narration-comment:6']);
+    assert.deepEqual(findings('notes.rb',
+      'text = <<END', ' END', '# Let me check', 'END', '# Let me check',
+    ), ['narration-comment:5']);
+  });
+
+  test('shell <<- accepts tabs but not spaces before the terminator', () => {
+    assert.deepEqual(findings('run.sh',
+      'cat <<-EOF', ' EOF', '# Let me check', '\tEOF', '# Let me check',
+    ), ['narration-comment:5']);
+    assert.deepEqual(findings('run.sh',
+      'cat <<EOF', '\tEOF', '# Let me check', 'EOF', '# Let me check',
+    ), ['narration-comment:5']);
+  });
+
+  test('shift operators, here strings and escaped delimiters do not open heredocs', () => {
+    assert.deepEqual(findings('run.sh',
+      'echo $((x << 2))', 'cat <<<EOF', 'echo \\<<EOF', '# Let me check',
+    ), ['narration-comment:4']);
+  });
+
+  test('shell hash characters inside words do not hide later comments or heredocs', () => {
+    assert.deepEqual(findings('run.sh',
+      'echo $# # Let me check', 'echo name#part <<EOF', '# Let me check', 'EOF', '# Let me check',
+    ), ['narration-comment:1', 'narration-comment:5']);
+  });
+
+  test('gaps reset heredoc state without source context', () => {
+    assert.deepEqual(ruleIds('run.sh', [[1, 'cat <<EOF'], [3, '# Let me check']]), ['narration-comment']);
+  });
+});
+
 describe('Python docstrings (#38)', () => {
   function findings(path, numberedLines) {
     const lines = numberedLines.map(([number, text]) => ({ number, text }));
@@ -614,8 +798,49 @@ describe('Rust #[cfg(test)] items (#148)', () => {
     ]), [41]);
   });
 
+  test('reads standalone #[test] and runner test functions as test code (#170)', () => {
+    assert.deepEqual(debugLines(lines(
+      '#[test]',
+      'fn standalone_test() {',
+      '    dbg!(1);',
+      '}',
+      '',
+      '#[tokio::test]',
+      'async fn async_test() {',
+      '    dbg!(2);',
+      '}',
+      '',
+      '#[tokio::test(flavor = "multi_thread")]',
+      '#[ignore]',
+      'async fn configured_test() {',
+      '    dbg!(3);',
+      '}',
+      '',
+      'pub fn prod() {',
+      '    dbg!(4);',
+      '}',
+    )), [18]);
+  });
+
+  test('reads runner attributes with nested or multi-line arguments as test code (#172)', () => {
+    assert.deepEqual(debugLines(lines(
+      '#[sqlx::test(fixtures("users"))]',
+      'async fn finds_user(pool: PgPool) {',
+      '    dbg!(&pool);',
+      '}',
+      '#[tokio::test(',
+      '    flavor = "multi_thread",',
+      ')]',
+      'async fn runs() {',
+      '    dbg!(1);',
+      '}',
+      'fn real() { dbg!(2); }',
+    )), [11]);
+  });
+
   test('other cfg attributes and other languages are not test code', () => {
     assert.deepEqual(debugLines(lines('#[cfg(feature = "trace")]', 'fn trace() {', '    dbg!(1);', '}')), [3]);
+    assert.deepEqual(debugLines(lines('#[test_helper]', 'fn helper() {', '    dbg!(1);', '}')), [3]);
     const js = checkFile({ path: 'a.js', lines: lines('// #[cfg(test)]', 'function a() {', '  console.debug(x);', '}').map(([number, text]) => ({ number, text })) }, DEFAULT_RULES);
     assert.ok(js.some((finding) => finding.rule === 'debug-leftover'));
   });
