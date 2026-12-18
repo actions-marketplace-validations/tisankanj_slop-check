@@ -11,6 +11,7 @@ import { runCheck } from './run.js';
 import { badgeMarkdown } from './score.js';
 
 const MARKER = '<!-- slop-check -->';
+const REPO_URL = 'https://github.com/tisankanj/slop-check';
 const ZERO_SHA = '0'.repeat(40);
 // GitHub rejects comments over 65536 characters.
 const MAX_REPORT_LENGTH = 60000;
@@ -39,6 +40,19 @@ function parseScopeInput(raw) {
   return normalized === 'all' ? 'all' : null;
 }
 
+// The worst finding in the run, or null when nothing was flagged.
+function worstSeverity(findings) {
+  let worst = null;
+  const ranks = { low: 1, medium: 2, high: 3 };
+  for (const finding of findings) {
+    const level = finding.weight >= 5 ? 'high' : finding.weight >= 3 ? 'medium' : 'low';
+    if (worst === null || ranks[level] > ranks[worst]) {
+      worst = level;
+    }
+  }
+  return worst;
+}
+
 function readInputs(env) {
   const comment = (env.INPUT_COMMENT || '').trim().toLowerCase();
   const maxScoreText = (env['INPUT_MAX-SCORE'] || '').trim();
@@ -46,6 +60,7 @@ function readInputs(env) {
     // Number('0x1e') is 30 and Number('1e1') is 10, so only digits count. An
     // empty input leaves the choice of limit to the project configuration.
     maxScore: maxScoreText === '' ? null : (/^\d+$/.test(maxScoreText) ? Number(maxScoreText) : NaN),
+    failOn: (env['INPUT_FAIL-ON'] || '').trim().toLowerCase() || null,
     comment: comment === 'on-findings' ? comment : parseBooleanInput(comment),
     annotations: parseBooleanInput(env.INPUT_ANNOTATIONS),
     workingDirectory: (env['INPUT_WORKING-DIRECTORY'] || '').trim(),
@@ -82,13 +97,62 @@ function requirePullRequestHead(eventName, event, root) {
   );
 }
 
-function pickBaseSha(eventName, event, root) {
+function validDefaultBranch(event) {
+  const defaultBranch = event.repository?.default_branch;
+  return typeof defaultBranch === 'string' && defaultBranch.length > 0 && !defaultBranch.startsWith('-')
+    ? defaultBranch
+    : null;
+}
+
+function isNonDefaultBranchPush(eventName, event) {
+  const defaultBranch = validDefaultBranch(event);
+  return eventName === 'push'
+    && typeof event.ref === 'string'
+    && event.ref.startsWith('refs/heads/')
+    && defaultBranch !== null
+    && event.ref !== `refs/heads/${defaultBranch}`;
+}
+
+function usesDefaultBranchBase(eventName, event) {
+  return isNonDefaultBranchPush(eventName, event)
+    || (eventName === 'workflow_dispatch' && validDefaultBranch(event) !== null);
+}
+
+function findDefaultBranchRef(root, defaultBranch) {
+  for (const candidate of [`origin/${defaultBranch}`, defaultBranch]) {
+    if (commitExists(root, candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function pickBase(eventName, event, root) {
   if (event.pull_request) {
-    return event.pull_request.base.sha;
+    return { baseSha: event.pull_request.base.sha };
+  }
+  // A push to a feature branch may merge the default branch in; diffing from `before`
+  // would score every line brought in from the default branch (#90). A workflow_dispatch
+  // run also uses repository.default_branch so repos whose default branch is not main or
+  // master still find a base when origin/HEAD is unset (#220).
+  if (usesDefaultBranchBase(eventName, event)) {
+    const defaultBranch = event.repository.default_branch;
+    const ref = findDefaultBranchRef(root, defaultBranch);
+    if (ref) {
+      return { ref };
+    }
+    // A manual run can check every file with scope: all instead (#121).
+    const hint = eventName === 'workflow_dispatch'
+      ? 'Use actions/checkout with fetch-depth: 0, or set scope: all to check every file.'
+      : 'Use actions/checkout with fetch-depth: 0.';
+    throw new SlopCheckError(`base branch ${defaultBranch} is not in this clone. ${hint}`);
+  }
+  if (event.merge_group?.base_sha) {
+    return { baseSha: event.merge_group.base_sha };
   }
   if (eventName === 'push' && event.before && event.before !== ZERO_SHA) {
     if (commitExists(root, event.before)) {
-      return event.before;
+      return { baseSha: event.before };
     }
     // The commit is missing. In a shallow clone that is the default checkout, and falling back
     // to the default base would check nothing and pass with any max-score (#89). After a real
@@ -100,7 +164,7 @@ function pickBaseSha(eventName, event, root) {
       );
     }
   }
-  return undefined;
+  return {};
 }
 
 // A fence longer than any backtick run in the text, so file names cannot close it.
@@ -142,13 +206,27 @@ function byWeightThenLocation(a, b) {
   return a.line - b.line;
 }
 
+let cachedDocsUrl;
+
+function docsUrl() {
+  if (!cachedDocsUrl) {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    cachedDocsUrl = `${REPO_URL}/blob/v${version}/docs/rules.md`;
+  }
+  return cachedDocsUrl;
+}
+
+function ruleDocUrl(rule) {
+  return `${docsUrl()}#${encodeURIComponent(rule)}`;
+}
+
 export function formatAnnotations(findings) {
   const fileFindings = findings.filter((finding) => finding.file && Number.isInteger(finding.line));
   fileFindings.sort(byWeightThenLocation);
   return fileFindings.slice(0, MAX_ANNOTATIONS).map((finding) => {
     const file = escapeProperty(finding.file);
     const title = escapeProperty(finding.rule);
-    const message = escapeMessage(finding.message);
+    const message = escapeMessage(`${finding.message} ${ruleDocUrl(finding.rule)}`);
     return `::warning file=${file},line=${finding.line},title=${title}::${message}`;
   });
 }
@@ -184,11 +262,16 @@ function commentMarker(folder) {
   return folder ? `<!-- slop-check: ${encodeURIComponent(folder)} -->` : MARKER;
 }
 
+function ruleDocLinks(findings) {
+  const rules = [...new Set(findings.map((finding) => finding.rule))];
+  return rules.map((rule) => `[\`${rule}\`](${ruleDocUrl(rule)})`).join(', ');
+}
+
 function buildReport(result, marker = MARKER) {
   const fullText = formatText(result, { color: false, allHint: false });
   const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result.findings) : fullText;
   const fence = codeFence(text);
-  return [
+  const lines = [
     marker,
     `### Slop score: ${result.score}/100 (${result.label})`,
     '',
@@ -196,9 +279,12 @@ function buildReport(result, marker = MARKER) {
     text.trimEnd(),
     fence,
     '',
-    badgeMarkdown(result.score, result.color),
-    '',
-  ].join('\n');
+  ];
+  if (result.findings.length > 0) {
+    lines.push(`Rules: ${ruleDocLinks(result.findings)}`, '');
+  }
+  lines.push(badgeMarkdown(result.score, result.color), '');
+  return lines.join('\n');
 }
 
 // Only a personal access token can read /user. GITHUB_TOKEN is refused, and it posts as a bot.
@@ -322,6 +408,9 @@ export async function runAction({ env, fetchFn, cwd }) {
     if (inputs.maxScore !== null && !validMaxScore) {
       throw new SlopCheckError('max-score must be a whole number from 0 to 100');
     }
+    if (inputs.failOn !== null && !['high', 'medium', 'low'].includes(inputs.failOn)) {
+      throw new SlopCheckError('fail-on must be high, medium or low');
+    }
     if (inputs.comment === null) {
       throw new SlopCheckError('comment must be true or false, or on-findings');
     }
@@ -348,7 +437,14 @@ export async function runAction({ env, fetchFn, cwd }) {
     requirePullRequestHead(env.GITHUB_EVENT_NAME, event, root);
     result = inputs.scope === 'all'
       ? runCheck({ cwd: workdir, mode: 'all', config })
-      : runCheck({ cwd: workdir, mode: 'branch', baseSha: pickBaseSha(env.GITHUB_EVENT_NAME, event, root), config });
+      : runCheck({ cwd: workdir, mode: 'branch', ...pickBase(env.GITHUB_EVENT_NAME, event, root), config });
+    // A shallow single-branch checkout has no default base ref, so events without a base
+    // SHA (new-branch pushes, workflow_dispatch) would otherwise check nothing and pass (#121).
+    if (result.baseMissing && isShallowRepository(root)) {
+      throw new SlopCheckError(
+        'no base branch found in this shallow clone. Use actions/checkout with fetch-depth: 0, or set scope: all to check every file.',
+      );
+    }
   } catch (error) {
     if (!(error instanceof SlopCheckError)) {
       throw error;
@@ -388,11 +484,20 @@ export async function runAction({ env, fetchFn, cwd }) {
 
   const usesConfigLimit = inputs.maxScore === null;
   const maxScore = usesConfigLimit ? config.maxScore : inputs.maxScore;
-  const failed = maxScore !== null && result.score > maxScore;
-  if (failed) {
+  const scoreFailed = maxScore !== null && result.score > maxScore;
+  if (scoreFailed) {
     const source = usesConfigLimit ? '.slopcheckrc.json' : 'action input';
     process.stdout.write(`::error::Slop score ${result.score} is above max-score ${maxScore} (from ${source}).\n`);
   }
-  return { score: result.score, failed };
+
+  const failOn = inputs.failOn ?? config.failOn;
+  const worst = worstSeverity(result.findings);
+  const ranks = { low: 1, medium: 2, high: 3 };
+  const failOnHit = failOn !== null && worst !== null && ranks[worst] >= ranks[failOn];
+  if (failOnHit) {
+    process.stdout.write(`::error::A ${worst} finding is at or above fail-on ${failOn}.\n`);
+  }
+
+  return { score: result.score, failed: scoreFailed || failOnHit };
 }
 

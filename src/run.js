@@ -1,13 +1,13 @@
 // The whole check in one call. The CLI and the GitHub Action both start here.
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { checkCommit, checkFile, MAX_LINE_LENGTH } from './check.js';
+import { readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, resolve, sep } from 'node:path';
+import { checkCommit, checkFile, ignoredRulesForFile, MAX_LINE_LENGTH } from './check.js';
 import { tracksMultilineStrings } from './comments.js';
-import { enabledRules, isIgnored, loadConfig } from './config.js';
+import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
 import { parseDiff } from './diff.js';
 import { hasGoGeneratedHeader } from './generated.js';
-import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommits, getDiffText, readSourceLines, requireCommits } from './git.js';
+import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getUntrackedFiles, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
 import { getExtension, getLanguage, getRuleExtension } from './languages.js';
 import { scoreFindings } from './score.js';
 
@@ -37,18 +37,92 @@ function countScannedLines(files) {
   return count;
 }
 
+function runCommitMessageCheck(options) {
+  if (!options.commitMsg) {
+    throw new SlopCheckError('--commit-msg needs a commit message file');
+  }
+  let config = options.config;
+  if (!config) {
+    try {
+      config = loadConfig(findRepoRoot(options.cwd));
+    } catch {
+      config = loadConfig(options.cwd);
+    }
+  }
+  const enabled = enabledRules(config);
+  const commentPrefix = getCommentPrefix(options.cwd);
+  const message = readCommitMessage(resolve(options.cwd, options.commitMsg), options.commitMsg, commentPrefix);
+  const findings = checkCommit({ sha: 'message', message }, enabled);
+  const addedLines = message.split('\n').filter((line) => line.trim() !== '').length;
+  const score = scoreFindings(findings, addedLines);
+  return {
+    base: null,
+    baseMissing: false,
+    mode: 'commit-msg',
+    files: 0,
+    addedLines,
+    findings,
+    score: score.score,
+    label: score.label,
+    color: score.color,
+  };
+}
+
+// git reports the repository root with symlinks resolved, so the working folder is resolved
+// the same way before the two are compared (macOS keeps temp folders behind `/var`).
+function physicalPath(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+// `--path` values are read from the folder the command runs in. Scopes and file names are both
+// made absolute, so `--path ..` covers the checkout and a `*` in an ancestor folder, such as
+// `--path '../*/src'`, can match it. A value keeps the file it names and every file in the
+// folder it names. `*` and `**` work as in `ignore`, through the same matcher.
+export function makePathFilter(root, cwd, paths = []) {
+  if (paths.length === 0) return () => true;
+  const base = resolve(physicalPath(root));
+  const patterns = paths.map((value) => resolve(physicalPath(cwd), value).split(sep).join('/'));
+  if (patterns.includes('/')) return () => true;
+  return (path) => {
+    const target = (isAbsolute(path) ? resolve(path) : join(base, path)).split(sep).join('/');
+    return patterns.some((pattern) => globMatches(pattern, target) || globMatches(`${pattern}/**`, target));
+  };
+}
+
 export function runCheck(options) {
-  const root = findRepoRoot(options.cwd);
+  if (options.mode === 'commit-msg') {
+    return runCommitMessageCheck(options);
+  }
+  const isStdin = options.mode === 'stdin';
+  const root = isStdin ? options.cwd : findRepoRoot(options.cwd);
   const config = options.config || loadConfig(root);
   const enabled = enabledRules(config);
-  const isChecked = (path) => !isIgnored(path, config) && getLanguage(path) !== null;
+  // A stdin diff names files relative to the repository root. Resolve `--path` from the
+  // working folder against that same root, so running from a package subfolder still
+  // selects its files; outside a repository the working folder is the best root we have.
+  let scopeRoot = root;
+  if (isStdin) {
+    try {
+      scopeRoot = findRepoRoot(options.cwd);
+    } catch {
+      scopeRoot = options.cwd;
+    }
+  }
+  const inPaths = makePathFilter(scopeRoot, options.cwd, options.paths);
+  const isChecked = (path) => inPaths(path) && !isIgnored(path, config) && getLanguage(path) !== null;
 
   let base = null;
   let baseMissing = false;
   let files;
   let commits = [];
 
-  if (options.mode === 'all') {
+  if (isStdin) {
+    files = parseDiff(options.diffText || '').filter((file) => isChecked(file.path));
+  } else if (options.mode === 'all') {
     files = getAllFiles(root, isChecked);
   } else if (options.mode === 'staged') {
     files = parseDiff(getDiffText(root, { mode: 'staged' })).filter((file) => isChecked(file.path));
@@ -68,6 +142,13 @@ export function runCheck(options) {
     }
     const diffText = getDiffText(root, { mode: 'branch', base: base ? base.sha : null });
     files = parseDiff(diffText).filter((file) => isChecked(file.path));
+    // A branch run reads the diff, so a file that was never added was not checked at all.
+    // Only the CLI asks for this: in the Action an untracked file was made by an earlier
+    // workflow step, not written in the pull request.
+    if (options.untracked) {
+      const seen = new Set(files.map((file) => file.path));
+      files = [...files, ...getUntrackedFiles(root, isChecked).filter((file) => !seen.has(file.path))];
+    }
     commits = base ? getCommits(root, base.sha) : [];
   }
 
@@ -77,28 +158,48 @@ export function runCheck(options) {
     if (getExtension(file.path) !== 'go') {
       return true;
     }
-    const lines = options.mode === 'all' ? file.lines : headerLines(root, file);
+    const lines = options.mode === 'all' || isStdin ? file.lines : headerLines(root, file);
     return !hasGoGeneratedHeader(lines);
   });
 
+  const hasOverrides = Boolean(config.overrides?.length);
   const findings = [];
+  const checkedFiles = [];
+  let ignoredFiles = 0;
   for (const file of files) {
-    const sourceLines = options.mode !== 'all' && tracksMultilineStrings(getRuleExtension(file.path))
+    // The whole file is read for the markers, so a marker on an unchanged line counts. Only
+    // languages that track multi-line strings pass it on as comment context.
+    const wholeFile = options.mode !== 'all' && !isStdin
       ? readSourceLines(root, file.path, options.mode === 'staged')
       : null;
-    findings.push(...checkFile({ ...file, sourceLines }, enabled));
+    if (ignoredRulesForFile(wholeFile || file.lines) === 'all') {
+      ignoredFiles += 1;
+      continue;
+    }
+    const sourceLines = tracksMultilineStrings(getRuleExtension(file.path)) ? wholeFile : null;
+    const fileEnabled = hasOverrides ? enabledRules(config, file.path) : enabled;
+    checkedFiles.push(file);
+    findings.push(...checkFile({ ...file, sourceLines, markerLines: wholeFile }, fileEnabled));
   }
+  // A commit outside the selected paths is not this package's business: its message is
+  // scored only when it touched a selected file.
+  const hasPaths = (options.paths || []).length > 0;
+  const filesByCommit = hasPaths && base ? getCommitFiles(root, base.sha) : null;
   for (const commit of commits) {
+    if (filesByCommit && !(filesByCommit.get(commit.sha) || []).some(inPaths)) {
+      continue;
+    }
     findings.push(...checkCommit(commit, enabled));
   }
 
-  const addedLines = countScannedLines(files);
+  const addedLines = countScannedLines(checkedFiles);
   const score = scoreFindings(findings, addedLines);
   return {
     base: base ? base.name : null,
     baseMissing,
     mode: options.mode,
-    files: files.length,
+    files: checkedFiles.length,
+    ignoredFiles,
     addedLines,
     findings,
     score: score.score,

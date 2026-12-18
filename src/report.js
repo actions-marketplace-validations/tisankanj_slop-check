@@ -1,4 +1,5 @@
 // Prints a result as text for people or as JSON for scripts.
+import { createHash } from 'node:crypto';
 
 const RULE_COLUMN = 24;
 const COLORS = { bold: 1, dim: 2, red: 31, green: 32, yellow: 33 };
@@ -14,6 +15,12 @@ function describeScope(result) {
   }
   if (result.mode === 'staged') {
     return 'staged changes';
+  }
+  if (result.mode === 'stdin') {
+    return 'diff from stdin';
+  }
+  if (result.mode === 'commit-msg') {
+    return 'commit message';
   }
   if (result.baseMissing) {
     return 'uncommitted changes (no base branch found)';
@@ -52,14 +59,22 @@ export function formatText(result, options) {
   const useColor = options.color;
   const fileWord = result.files === 1 ? 'file' : 'files';
   let lineWord = result.addedLines === 1 ? 'line' : 'lines';
-  if (result.mode !== 'all') {
+  if (result.mode !== 'all' && result.mode !== 'commit-msg') {
     lineWord = `added ${lineWord}`;
   }
-  const out = [`slop-check  ${describeScope(result)}  ${result.files} ${fileWord}, ${result.addedLines} ${lineWord}`, ''];
+  const counts = result.mode === 'commit-msg'
+    ? `${result.addedLines} ${lineWord}`
+    : `${result.files} ${fileWord}, ${result.addedLines} ${lineWord}`;
+  const out = [`slop-check  ${describeScope(result)}  ${counts}`, ''];
 
   if (result.addedLines === 0 && result.findings.length === 0) {
-    // The Action has no --all flag, so it leaves the hint out (#91).
-    out.push(options.allHint === false ? 'Nothing to check.' : 'Nothing to check. Use --all to check every tracked file.', '');
+    // The Action, --stdin and --commit-msg have no --all mode to suggest (#91, #193, #45).
+    const showAllHint = options.allHint !== false && result.mode !== 'stdin' && result.mode !== 'commit-msg';
+    out.push(showAllHint ? 'Nothing to check. Use --all to check every tracked file.' : 'Nothing to check.');
+    if (result.ignoredFiles > 0) {
+      out.push(`${result.ignoredFiles} ${result.ignoredFiles === 1 ? 'file' : 'files'} skipped by slop-check-ignore-file.`);
+    }
+    out.push('');
     return out.join('\n');
   }
 
@@ -80,7 +95,10 @@ export function formatText(result, options) {
   let currentCommit = null;
   for (const finding of result.findings.filter((item) => item.commit)) {
     if (finding.commit !== currentCommit) {
-      out.push('', paint(`commit ${finding.commit}`, 'bold', useColor));
+      if (currentFile !== null || currentCommit !== null) {
+        out.push('');
+      }
+      out.push(paint(`commit ${finding.commit}`, 'bold', useColor));
       currentCommit = finding.commit;
     }
     out.push(findingRow('    ', finding, useColor));
@@ -92,20 +110,53 @@ export function formatText(result, options) {
   const scoreText = paint(`Slop score: ${result.score}/100  ${result.label}`, SCORE_COLORS[result.color], useColor);
   const summary = result.findings.length === 0 ? 'No slop found.' : countBySeverity(result.findings);
   out.push(scoreText, `${summary}  Run with --badge to add it to your README.`);
-  if (options.maxScore != null && options.passed === false) {
+  // `passed` is false for a --fail-on hit too, and that is not a score-limit
+  // failure: the caller says which one bit.
+  const overLimit = options.scoreLimitHit ?? (options.maxScore != null && options.passed === false);
+  if (options.maxScore != null && overLimit) {
     out.push(paint(`Score ${result.score} is above the limit of ${options.maxScore}.`, 'red', useColor));
   }
   out.push('');
   return out.join('\n');
 }
 
+const GITLAB_SEVERITY = [
+  [5, 'major'],
+  [2, 'minor'],
+  [0, 'info'],
+];
+
+function gitlabSeverity(weight) {
+  for (const [floor, name] of GITLAB_SEVERITY) {
+    if ((weight ?? 0) >= floor) return name;
+  }
+  return 'info';
+}
+
+export function formatGitlab(result) {
+  const entries = result.findings
+    .filter((finding) => finding.file)
+    .map((finding) => ({
+      description: finding.message,
+      check_name: finding.rule,
+      fingerprint: createHash('sha256')
+        .update(`${finding.rule}:${finding.file}:${finding.line ?? 1}:${finding.message}`)
+        .digest('hex'),
+      severity: gitlabSeverity(finding.weight),
+      location: { path: finding.file, lines: { begin: finding.line ?? 1 } },
+    }));
+  return `${JSON.stringify(entries, null, 2)}\n`;
+}
+
 export function formatJson(result, options = {}) {
   const maxScore = options.maxScore ?? null;
+  const failOn = options.failOn ?? null;
   const passed = options.passed ?? (maxScore === null || result.score <= maxScore);
   const output = {
     score: result.score,
     label: result.label,
     maxScore,
+    failOn,
     passed,
     base: result.base,
     mode: result.mode,

@@ -573,6 +573,7 @@ test('escapes commas and percent signs in file paths for annotations', async (t)
 });
 
 test('formatAnnotations escapes workflow command characters and skips non-file findings', () => {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const annotations = formatAnnotations([
     { rule: 'buzzword', weight: 1, message: 'Brochure phrase.', commit: 'abc1234' },
     {
@@ -583,9 +584,16 @@ test('formatAnnotations escapes workflow command characters and skips non-file f
       line: 4,
     },
   ]);
-  assert.deepEqual(annotations, [
+  assert.equal(annotations.length, 1);
+  const split = annotations[0].lastIndexOf(' ');
+  assert.equal(
+    annotations[0].slice(0, split),
     '::warning file=%3A%3Aerror%3A%3Aa%2Cb%25c%0D%0A.js,line=4,title=rule%3Aa%2Cb%25c::100%25 bad%0D%0Anext line: ok, fine',
-  ]);
+  );
+  assert.equal(
+    annotations[0].slice(split + 1),
+    `https://github.com/tisankanj/slop-check/blob/v${version}/docs/rules.md#rule%253Aa%252Cb%2525c`,
+  );
 });
 
 test('the token login request also has a timeout', async (t) => {
@@ -672,4 +680,311 @@ test('working-directory outside the workspace or missing fails', async (t) => {
     const result = await quietly(() => runAction({ env, fetchFn, cwd: repo }));
     assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
   }
+});
+
+test('merge_group uses merge_group.base_sha even without a main or master branch (#50)', async (t) => {
+  const { repo, env, baseSha } = setup(t, {
+    eventName: 'merge_group',
+    inputs: { INPUT_COMMENT: 'true' },
+  });
+  git(repo, 'branch', '-m', 'main', 'develop');
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({
+    merge_group: {
+      base_sha: baseSha,
+      head_sha: git(repo, 'rev-parse', 'HEAD').trim(),
+      base_ref: 'refs/heads/develop',
+    },
+  }));
+  const { calls, fetchFn } = fakeFetch([]);
+  const result = await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 25, failed: false });
+  assert.equal(calls.length, 0);
+  const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /Slop score: 25\/100/);
+  assert.match(summary, /empty-catch/);
+  assert.ok(summary.includes(baseSha.slice(0, 7)));
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\n');
+});
+
+test('merge_group with a missing base_sha fails with the fetch-depth hint (#50)', async (t) => {
+  const event = { merge_group: { base_sha: 'deadbeef'.repeat(5) } };
+  const { repo, env } = setup(t, { eventName: 'merge_group', event, inputs: { INPUT_COMMENT: 'false' } });
+  const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  assert.match(output, /::error::.*fetch-depth: 0/);
+});
+test('push that merges main into a feature branch scores only the feature branch lines (#90)', async (t) => {
+  const { repo, env } = setup(t, { eventName: 'push', inputs: { INPUT_COMMENT: 'false' } });
+  commitFile(repo, 'b.js', 'export const ok = 1;\n');
+  const before = git(repo, 'rev-parse', 'HEAD').trim();
+  git(repo, 'checkout', '-q', 'main');
+  commitFile(repo, 'teammate.js', 'try {\n  run();\n} catch (e) {}\ndebugger;\n');
+  git(repo, 'checkout', '-q', 'feature');
+  git(repo, 'merge', '-q', '--no-ff', '-m', 'Merge main into feature', 'main');
+  const after = git(repo, 'rev-parse', 'HEAD').trim();
+
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({
+    ref: 'refs/heads/feature',
+    before,
+    after,
+    repository: { default_branch: 'main' },
+  }));
+  const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 0, failed: false });
+  assert.doesNotMatch(output, /teammate\.js/);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /changes since main/);
+});
+
+test('push that merges a non-main default branch still reports the feature branch own slop (#90)', async (t) => {
+  const { repo, env } = setup(t, { eventName: 'push', inputs: { INPUT_COMMENT: 'false' } });
+  git(repo, 'branch', '-m', 'main', 'develop');
+  const before = git(repo, 'rev-parse', 'HEAD').trim();
+  git(repo, 'checkout', '-q', 'develop');
+  commitFile(repo, 'teammate.js', 'debugger;\n');
+  git(repo, 'checkout', '-q', 'feature');
+  git(repo, 'merge', '-q', '--no-ff', '-m', 'Merge develop into feature', 'develop');
+  const after = git(repo, 'rev-parse', 'HEAD').trim();
+
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({
+    ref: 'refs/heads/feature',
+    before,
+    after,
+    repository: { default_branch: 'develop' },
+  }));
+  const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 25, failed: false });
+  assert.match(output, /^::warning file=b\.js,line=3,title=empty-catch::/m);
+  assert.doesNotMatch(output, /teammate\.js/);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /changes since develop/);
+});
+
+test('push to the default branch still uses before (#90)', async (t) => {
+  const { repo, env } = setup(t, { eventName: 'push', inputs: { INPUT_COMMENT: 'false' } });
+  git(repo, 'checkout', '-q', 'main');
+  const before = git(repo, 'rev-parse', 'HEAD').trim();
+  commitFile(repo, 'main-change.js', 'try {\n  run();\n} catch (e) {}\n');
+  const after = git(repo, 'rev-parse', 'HEAD').trim();
+
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({
+    ref: 'refs/heads/main',
+    before,
+    after,
+    repository: { default_branch: 'main' },
+  }));
+  const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 25, failed: false });
+  assert.match(output, /^::warning file=main-change\.js,line=3,title=empty-catch::/m);
+  assert.ok(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8').includes(before.slice(0, 7)));
+});
+
+test('push to a feature branch on a shallow clone without the default branch fails with the fetch-depth hint (#90)', async (t) => {
+  const source = makeDirtyBranch(t);
+  const parentSha = git(source, 'rev-parse', 'HEAD~1').trim();
+  const work = makeTempDir(t, 'slop-check-clone-');
+  git(work, 'clone', '-q', '--depth', '1', `file://${source}`, 'shallow');
+  const clone = join(work, 'shallow');
+  const event = {
+    ref: 'refs/heads/feature',
+    before: parentSha,
+    after: git(clone, 'rev-parse', 'HEAD').trim(),
+    repository: { default_branch: 'main' },
+  };
+  const { env } = setup(t, { eventName: 'push', event, inputs: { INPUT_COMMENT: 'false' } });
+  const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: clone }));
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  assert.match(output, /::error::.*fetch-depth: 0/);
+});
+
+test('push to a feature branch on a full single-branch clone without the default branch fails instead of falling back to before (#90)', async (t) => {
+  const source = makeDirtyBranch(t);
+  commitFile(source, 'b.js', 'export const ok = 1;\n');
+  const validBefore = git(source, 'rev-parse', 'HEAD').trim();
+  git(source, 'checkout', '-q', 'main');
+  commitFile(source, 'teammate.js', 'try {\n  run();\n} catch (e) {}\ndebugger;\n');
+  git(source, 'checkout', '-q', 'feature');
+  git(source, 'merge', '-q', '--no-ff', '-m', 'Merge main into feature', 'main');
+  git(source, 'checkout', '-q', 'main');
+
+  const work = makeTempDir(t, 'slop-check-single-branch-');
+  git(work, 'clone', '-q', '--branch', 'feature', '--single-branch', `file://${source}`, 'single');
+  const clone = join(work, 'single');
+  assert.equal(git(clone, 'rev-parse', '--is-shallow-repository').trim(), 'false');
+  assert.doesNotThrow(() => git(clone, 'rev-parse', '--verify', '--quiet', `${validBefore}^{commit}`));
+  const after = git(clone, 'rev-parse', 'HEAD').trim();
+
+  for (const [label, before] of [['valid before', validBefore], ['all-zero before', '0'.repeat(40)]]) {
+    const event = {
+      ref: 'refs/heads/feature',
+      before,
+      after,
+      repository: { default_branch: 'main' },
+    };
+    const { env } = setup(t, { eventName: 'push', event, inputs: { INPUT_COMMENT: 'false' } });
+    const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: clone }));
+    assert.deepEqual(result, { score: null, failed: true, exitCode: 2 }, label);
+    assert.match(output, /::error::slop-check: base branch main is not in this clone\. Use actions\/checkout with fetch-depth: 0\./, label);
+    assert.doesNotMatch(output, /teammate\.js/, label);
+    assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), '', label);
+  }
+});
+
+test('new-branch push and workflow_dispatch fail on a shallow clone with no default base (#121)', async (t) => {
+  const source = makeDirtyBranch(t);
+  git(source, 'checkout', '-q', 'main');
+  const work = makeTempDir(t, 'slop-check-shallow-121-');
+  git(work, 'clone', '-q', '--depth', '1', '--branch', 'feature', '--single-branch', `file://${source}`, 'shallow');
+  const clone = join(work, 'shallow');
+  assert.equal(git(clone, 'rev-parse', '--is-shallow-repository').trim(), 'true');
+
+  const cases = [
+    { eventName: 'push', event: { before: '0'.repeat(40), after: git(clone, 'rev-parse', 'HEAD').trim() } },
+    { eventName: 'workflow_dispatch', event: {} },
+    // A real workflow_dispatch payload carries repository.default_branch.
+    { eventName: 'workflow_dispatch', event: { repository: { default_branch: 'main' } } },
+  ];
+  for (const { eventName, event } of cases) {
+    const { env } = setup(t, { eventName, event, inputs: { 'INPUT_MAX-SCORE': '0', INPUT_COMMENT: 'false' } });
+    const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: clone }));
+    assert.deepEqual(result, { score: null, failed: true, exitCode: 2 }, eventName);
+    assert.match(output, /::error::.*fetch-depth: 0, or set scope: all/, eventName);
+    assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), '', eventName);
+  }
+
+  const allRun = setup(t, {
+    eventName: 'workflow_dispatch',
+    event: {},
+    inputs: { INPUT_SCOPE: 'all', INPUT_COMMENT: 'false' },
+  });
+  const allResult = await quietly(() => runAction({ env: allRun.env, fetchFn: fakeFetch([]).fetchFn, cwd: clone }));
+  assert.deepEqual(allResult, { score: 25, failed: false });
+});
+
+test('new-branch push and workflow_dispatch check changes since origin/main on a full clone (#121)', async (t) => {
+  const source = makeDirtyBranch(t);
+  git(source, 'checkout', '-q', 'main');
+  const work = makeTempDir(t, 'slop-check-full-121-');
+  git(work, 'clone', '-q', `file://${source}`, 'full');
+  const clone = join(work, 'full');
+  git(clone, 'checkout', '-q', 'feature');
+
+  const cases = [
+    { eventName: 'push', event: { before: '0'.repeat(40), after: git(clone, 'rev-parse', 'HEAD').trim() } },
+    { eventName: 'workflow_dispatch', event: {} },
+  ];
+  for (const { eventName, event } of cases) {
+    const { env } = setup(t, { eventName, event, inputs: { 'INPUT_MAX-SCORE': '0', INPUT_COMMENT: 'false' } });
+    const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: clone }));
+    assert.deepEqual(result, { score: 25, failed: true }, eventName);
+    const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+    assert.match(summary, /changes since origin\/main/, eventName);
+    assert.match(summary, /empty-catch/, eventName);
+  }
+});
+
+test('workflow_dispatch uses repository.default_branch when default branch is develop and origin/HEAD is unset (#220)', async (t) => {
+  const source = makeDirtyBranch(t);
+  git(source, 'branch', '-m', 'main', 'develop');
+  git(source, 'checkout', '-q', 'develop');
+  const work = makeTempDir(t, 'slop-check-dispatch-220-');
+  git(work, 'clone', '-q', `file://${source}`, 'full');
+  const clone = join(work, 'full');
+  git(clone, 'checkout', '-q', 'feature');
+  git(clone, 'remote', 'set-head', 'origin', '-d');
+  git(clone, 'branch', '-D', '-q', 'develop');
+
+  const event = {
+    ref: 'refs/heads/feature',
+    repository: { default_branch: 'develop' },
+  };
+  const { env } = setup(t, {
+    eventName: 'workflow_dispatch',
+    event,
+    inputs: { 'INPUT_MAX-SCORE': '0', INPUT_COMMENT: 'false' },
+  });
+  const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: clone }));
+  assert.deepEqual(result, { score: 25, failed: true });
+  const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /changes since origin\/develop/);
+  assert.match(summary, /empty-catch/);
+
+  // Shallow clone missing origin/develop fails with the fetch-depth hint.
+  git(work, 'clone', '-q', '--depth', '1', '--branch', 'feature', '--single-branch', `file://${source}`, 'shallow');
+  const shallow = join(work, 'shallow');
+  const shallowRun = setup(t, {
+    eventName: 'workflow_dispatch',
+    event,
+    inputs: { 'INPUT_MAX-SCORE': '0', INPUT_COMMENT: 'false' },
+  });
+  const { result: shallowResult, output } = await captureStdout(() =>
+    runAction({ env: shallowRun.env, fetchFn: fakeFetch([]).fetchFn, cwd: shallow }),
+  );
+  assert.deepEqual(shallowResult, { score: null, failed: true, exitCode: 2 });
+  assert.match(output, /::error::.*base branch develop is not in this clone\. Use actions\/checkout with fetch-depth: 0, or set scope: all to check every file\./);
+});
+
+test('PR comment links each rule found once below the code block and omits links when clean', async (t) => {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const baseUrl = `https://github.com/tisankanj/slop-check/blob/v${version}/docs/rules.md`;
+
+  const dirty = setup(t, { inputs: { INPUT_ANNOTATIONS: 'false' } });
+  commitFile(dirty.repo, 'c.js', 'debugger;\ndebugger;\n');
+  const dirtyFetch = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  await quietly(() => runAction({ env: dirty.env, fetchFn: dirtyFetch.fetchFn, cwd: dirty.repo }));
+  const comment = dirtyFetch.calls.find((call) => call.method === 'POST').body.body;
+
+  const fenceEnd = comment.lastIndexOf('\n```\n');
+  assert.ok(fenceEnd !== -1);
+  const belowFence = comment.slice(fenceEnd);
+  assert.match(belowFence, new RegExp(`\\[\\\`empty-catch\\\`\\]\\(${baseUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}#empty-catch\\)`));
+  assert.match(belowFence, new RegExp(`\\[\\\`debug-leftover\\\`\\]\\(${baseUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}#debug-leftover\\)`));
+  assert.equal(comment.match(/#empty-catch\)/g).length, 1);
+  assert.equal(comment.match(/#debug-leftover\)/g).length, 1);
+
+  const clean = setup(t, { inputs: { INPUT_ANNOTATIONS: 'false' } });
+  commitFile(clean.repo, 'b.js', 'export const answer = 42;\n');
+  const cleanFetch = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  await quietly(() => runAction({ env: clean.env, fetchFn: cleanFetch.fetchFn, cwd: clean.repo }));
+  const cleanComment = cleanFetch.calls.find((call) => call.method === 'POST').body.body;
+  assert.ok(!cleanComment.includes('Rules:'));
+});
+
+test('inline annotations end with the rule docs link at the running version', async (t) => {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+  const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  const expectedUrl = `https://github.com/tisankanj/slop-check/blob/v${version}/docs/rules.md#empty-catch`;
+  const line = output.split('\n').find((item) => item.startsWith('::warning file=b.js,line=3,title=empty-catch::'));
+  assert.ok(line, output);
+  assert.ok(line.endsWith(` ${expectedUrl}`), line);
+});
+
+test('fail-on fails the job on a high finding even when the score is under max-score', async (t) => {
+  const { repo, env } = setup(t, { inputs: { 'INPUT_FAIL-ON': 'high', 'INPUT_MAX-SCORE': '100', INPUT_COMMENT: 'false' } });
+  const { output, result } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 25, failed: true });
+  assert.match(output, /::error::A high finding is at or above fail-on high\./);
+  assert.doesNotMatch(output, /is above max-score/);
+});
+
+test('fail-on passes when no finding reaches the level, and an unknown level fails with exit 2', async (t) => {
+  const { repo, env } = setup(t, { inputs: { 'INPUT_FAIL-ON': 'high', INPUT_COMMENT: 'false' } });
+  // Back to main, then one medium finding (narration-comment) and no high one.
+  git(repo, 'reset', '-q', '--hard', 'main');
+  commitFile(repo, 'm.js', "// I've added a guard so this doesn't crash\nif (!user) return null;\n");
+  const medium = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.equal(medium.failed, false);
+
+  const bad = setup(t, { inputs: { 'INPUT_FAIL-ON': 'urgent', INPUT_COMMENT: 'false' } });
+  const result = await quietly(() => runAction({ env: bad.env, fetchFn: fakeFetch([]).fetchFn, cwd: bad.repo }));
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+});
+
+test('an untracked file a workflow step wrote is not scored as part of the pull request (#11)', async (t) => {
+  const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+  writeFileSync(join(repo, 'build-output.js'), 'debugger;\n');
+  const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 25, failed: false });
+  const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.doesNotMatch(summary, /build-output\.js/);
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\n');
 });

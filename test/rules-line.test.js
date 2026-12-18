@@ -51,6 +51,121 @@ describe('placeholder-code', () => {
     assertClean('placeholder-code', 'a.js', '// [existing users] are migrated in step 2');
     assertClean('placeholder-code', 'a.js', '// Rest of the request stays the same size, see #12');
   });
+  test('flags Kotlin TODO() and C# NotImplementedException stubs (#188)', () => {
+    assertFlags('placeholder-code', 'src/Cart.kt', 'override fun load(): Cart = TODO("Not yet implemented")');
+    assertFlags('placeholder-code', 'src/Cart.kt', '    TODO()');
+    assertFlags('placeholder-code', 'build.gradle.kts', 'task("deploy") { TODO("wire up") }');
+    assertFlags('placeholder-code', 'src/Cart.cs', '    throw new NotImplementedException();');
+    assertFlags('placeholder-code', 'src/Cart.cs', 'public Cart Load() => throw new System.NotImplementedException("later");');
+    assertFlags('placeholder-code', 'src/Cart.cs', 'throw new global::System.NotImplementedException();');
+  });
+  test('leaves comments, strings, other languages and test fakes alone for stubs (#188)', () => {
+    assertClean('placeholder-code', 'src/Cart.kt', '// TODO(luan): make this configurable');
+    assertClean('placeholder-code', 'src/Cart.kt', 'val msg = "TODO()"');
+    assertClean('placeholder-code', 'src/Cart.kt', 'val x = 1 /* TODO() */');
+    assertClean('placeholder-code', 'src/Cart.kt', 'val x = 1 // TODO(luan): revisit');
+    assertClean('placeholder-code', 'src/Cart.kt', 'fun TODO(): Nothing = error("nope")');
+    assertClean('placeholder-code', 'src/Cart.kt', 'helper.TODO()');
+    assertClean('placeholder-code', 'src/Cart.cs', '// throw new NotImplementedException();');
+    assertClean('placeholder-code', 'src/Cart.cs', 'var msg = "throw new NotImplementedException();";');
+    assertClean('placeholder-code', 'src/Cart.java', 'throw new NotImplementedException();');
+    assertClean('placeholder-code', 'src/Cart.js', 'TODO()');
+    assertClean('placeholder-code', 'test/CartTests.cs', 'throw new NotImplementedException();');
+    assertClean('placeholder-code', 'test/CartTest.kt', 'override fun load(): Cart = TODO()');
+    assertClean('placeholder-code', 'src/CartTest.kt', 'override fun load(): Cart = TODO()');
+    assertClean('placeholder-code', 'src/CartTests.cs', 'throw new NotImplementedException();');
+    assertClean('placeholder-code', 'Cart.Tests/Fake.cs', 'throw new NotImplementedException();');
+    assertClean('placeholder-code', 'src/commonTest/kotlin/Fake.kt', 'override fun load(): Cart = TODO()');
+  });
+  test('leaves Kotlin declarations and annotations named TODO alone (#188)', () => {
+    assertClean('placeholder-code', 'src/Marker.kt', 'class TODO(val x: Int)');
+    assertClean('placeholder-code', 'src/Marker.kt', 'annotation class TODO(val reason: String)');
+    assertClean('placeholder-code', 'src/Marker.kt', '@TODO("x") class Z');
+  });
+});
+
+describe('focused-test', () => {
+  test('flags each focused call once and only in JavaScript and TypeScript tests', () => {
+    for (const callee of ['describe.only', 'it.only', 'test.only', 'context.only', 'suite.only',
+      'test.describe.only', 'fit', 'fdescribe']) {
+      const line = `${callee}('cart', checkCart);`;
+      for (const path of ['test/cart.js', 'cart.spec.ts']) {
+        assert.deepEqual(ruleIds(path, [line], DEFAULT_RULES), ['focused-test']);
+      }
+      assertClean('focused-test', 'src/cart.js', line);
+      assertClean('focused-test', 'test/cart.py', line);
+    }
+    assertFlags('focused-test', 'cart.test.ts', "test . describe . only ('cart', checkCart);");
+    assertFlags('focused-test', 'cart.test.ts', "/* cart */ it.only('cart', checkCart);");
+    assert.deepEqual(ruleIds('cart.test.js', ['/*', "*/ fit('cart', checkCart);"]), ['focused-test']);
+  });
+
+  test('flags focus modifiers such as only.each and concurrent.only', () => {
+    for (const line of [
+      "it.only.each([[1]])('cart %i', checkCart);",
+      "describe.only.each([[1]])('cart %i', checkCart);",
+      "test.only.each([[1]])('cart %i', checkCart);",
+      "test.concurrent.only('cart', checkCart);",
+      "it.concurrent.only.each([[1]])('cart %i', checkCart);",
+      "test.describe.serial.only('cart', checkCart);",
+    ]) {
+      assertFlags('focused-test', 'cart.test.js', line);
+    }
+    assertClean('focused-test', 'cart.test.js', "it.each([[1]])('cart %i', checkCart);");
+  });
+
+  test('leaves a bare fit() under test alone, and keeps Jasmine fit and fdescribe (#185)', () => {
+    for (const line of [
+      'const scale = fit({ width: 10 }, box);',
+      'expect(fit(box)).toEqual(box);',
+      'const result = await fit(box);',
+      'return fit(box).then(done);',
+      'const placed = ready ? fit(a) : fit(b);',
+    ]) {
+      assertClean('focused-test', 'cart.test.js', line);
+    }
+    assertFlags('focused-test', 'cart.test.js', "describe('cart', () => { fit('empties', checkCart); });");
+    assertFlags('focused-test', 'cart.test.js', 'fit(');
+    assertFlags('focused-test', 'cart.test.js', 'fdescribe(`cart`, checkCart);');
+  });
+
+  test('ignores text in JavaScript strings continued onto the next line', () => {
+    const lines = ['const message = "see \\', 'it.only() in Mocha";'];
+    assert.deepEqual(ruleIds('cart.test.js', lines), []);
+  });
+
+  test('ignores a focused call shown as JSX text', () => {
+    // The backticks and the call are rendered text, not executable code (codex P2 on #184).
+    assertClean('focused-test', 'cart.test.tsx', 'render(<p>Use `test.only(name, fn)` to focus a test</p>);');
+    assertClean('focused-test', 'cart.test.jsx', 'render(<p>Use `it.only(name, fn)` to focus a test</p>);');
+    assertFlags('focused-test', 'cart.test.tsx', 'render(<p>{test.only(name, fn)}</p>);');
+    assertFlags('focused-test', 'cart.test.tsx', 'render(<p>{value /* } */ + test.only(name, fn)}</p>);');
+    assertFlags('focused-test', 'cart.test.tsx', 'const define = <T,>(x: T) => test.only("name", fn);');
+  assertFlags('focused-test', 'cart.test.tsx', 'type Identity = <T>(x: T) => T; test.only("name", fn);');
+    assertFlags('focused-test', 'cart.test.jsx', 'const A = <p>{`outer ${`inner } text`} tail` + test.only("name", fn)}</p>;');
+    assertFlags('focused-test', 'cart.test.jsx', "render(<p>{fdescribe('suite', fn)}</p>);");
+  });
+
+  test('ignores skipped tests, other methods, strings and comments', () => {
+    for (const line of [
+      "xit('cart', checkCart);",
+      "it.skip('cart', checkCart);",
+      "it.todo('cart');",
+      'fit() {',
+      'class Model { fit(x = initial()) { return x; } }',
+      'model.fit(x);',
+      'model . fit(x);',
+      'model?.fit(x);',
+      'model.test.describe.only(x);',
+      'const message = "use it.only() like Mocha";',
+      'const pattern = /test.only(x)/;',
+      '// describe.only(x);',
+      'cart();/* fit(x); */ release();',
+      'cart();// fdescribe(x);',
+    ]) {
+      assertClean('focused-test', 'cart.test.js', line);
+    }
+  });
 });
 
 describe('debug-leftover', () => {
@@ -168,6 +283,76 @@ describe('debug-leftover', () => {
     const docExample = ['/**', '@example', "console.log('Ky error occurred:', error.message);", '*/'];
     assert.ok(!ruleIds('a.ts', docExample).includes('debug-leftover'));
   });
+  test('does not flag dd() or dump() inside a same-name wrapper (#31)', () => {
+    function phpDebugLines(lines) {
+      const file = { path: 'a.php', lines: lines.map((text, index) => ({ number: index + 1, text })) };
+      return checkFile(file, ALL_RULES).filter((finding) => finding.rule === 'debug-leftover').map((finding) => finding.line);
+    }
+    for (const lines of [
+      ['function dd($value) {', '    dd($value);', '}'],
+      ['public function dd($value): void', '{', '    dd($value);', '}'],
+      ['static function dump($value)', '{', '    dump($value);', '}'],
+      ['protected static function dump($value): array {', '    if ($value) {', '        dump($value);', '    }', '    return $value;', '}'],
+      // Multi-line signature and a brace inside a string in the body.
+      ['public static function dump(', '    $value,', '): void {', '    $brace = "}";', '    dump($value);', '}'],
+      ['public function dd($value) { dd($value); }'],
+    ]) {
+      assert.deepEqual(phpDebugLines(lines), [], lines.join('\n'));
+    }
+  });
+  test('keeps flagging dd() and dump() outside a same-name wrapper (#31)', () => {
+    function phpDebugLines(lines) {
+      const file = { path: 'a.php', lines: lines.map((text, index) => ({ number: index + 1, text })) };
+      return checkFile(file, ALL_RULES).filter((finding) => finding.rule === 'debug-leftover').map((finding) => finding.line);
+    }
+    // Inside unrelated functions.
+    assert.deepEqual(
+      phpDebugLines(['function foo($user) {', '    dd($user);', '}', 'function bar($user) {', '    dump($user);', '}']),
+      [2, 5],
+    );
+    // After the wrapper closes, while var_dump inside it still counts.
+    assert.deepEqual(
+      phpDebugLines(['function dd($value) {', '    var_dump($value);', '}', 'dd($user);',
+        'function dump($value) {', '    return $value;', '}', 'dump($user);']),
+      [2, 4, 8],
+    );
+    // The other helper is not covered by the wrapper.
+    assert.deepEqual(phpDebugLines(['function dd($value) {', '    dump($value);', '}']), [2]);
+    assert.deepEqual(phpDebugLines(['function dump($value) {', '    dd($value);', '}']), [2]);
+    // A call after the closing brace on the same line.
+    assert.deepEqual(phpDebugLines(['function dd($value) { return $value; } dd($user);']), [1]);
+    // A body-less declaration does not hide the call below it.
+    assert.deepEqual(phpDebugLines(['abstract function dd($value);', 'dd($user);']), [2]);
+    // A call whose declaration line is not among the added lines.
+    assert.deepEqual(phpDebugLines(['    dd($user);', '    dump($user);']), [1, 2]);
+    // A gap in the added lines hides where the wrapper ended, so flag conservatively.
+    const gapped = {
+      path: 'a.php',
+      lines: [
+        { number: 10, text: 'function dd($value) {' },
+        { number: 11, text: '    dd($value);' },
+        { number: 20, text: 'dd($user);' },
+      ],
+    };
+    assert.deepEqual(
+      checkFile(gapped, ALL_RULES).filter((finding) => finding.rule === 'debug-leftover').map((finding) => finding.line),
+      [20],
+    );
+  });
+  test('reads the whole file for a wrapper whose declaration is unchanged (#31)', () => {
+    const whole = ['<?php', 'class Collection', '{', '    public function dd(...$args)', '    {',
+      '        dd($this->items, ...$args);', '    }', '}', 'dd($user);'].map((text, index) => ({ number: index + 1, text }));
+    const changed = { path: 'a.php', lines: [whole[5], whole[8]], markerLines: whole };
+    assert.deepEqual(
+      checkFile(changed, ALL_RULES).filter((finding) => finding.rule === 'debug-leftover').map((finding) => finding.line),
+      [9],
+    );
+  });
+  test('leaves prefixed PHP helpers alone (out of scope for #31)', () => {
+    for (const line of ['dumpRawSql($sql);', 'ddRawSql($sql);', 'dumpSession($session);']) {
+      assertClean('debug-leftover', 'a.php', line);
+    }
+  });
 });
 
 describe('type-escape', () => {
@@ -184,6 +369,44 @@ describe('type-escape', () => {
     assertClean('type-escape', 'a.ts', "const label = 'pick: any';");
     assertClean('type-escape', 'a.tsx', 'const t = y as unknown as T;');
     assertClean('type-escape', 'test/hooks.ts', 'parent.extend((options: any) => {');
+  });
+});
+
+describe('lint-escape', () => {
+  test('flags bare lint suppressions (#189)', () => {
+    assertFlags('lint-escape', 'a.js', '// eslint-disable-next-line');
+    assertFlags('lint-escape', 'a.ts', '// eslint-disable-line');
+    assertFlags('lint-escape', 'a.js', '/* eslint-disable */');
+    assertFlags('lint-escape', 'a.tsx', '// eslint-disable-next-line -- legacy');
+    assertFlags('lint-escape', 'a.py', 'from cart import *  # noqa');
+    assertFlags('lint-escape', 'a.py', 'import os  # NOQA');
+    assertFlags('lint-escape', 'a.py', '# pylint: disable=all');
+    assertFlags('lint-escape', 'a.go', 'x := run() //nolint');
+    assertFlags('lint-escape', 'a.go', 'x := run() // nolint // legacy');
+    assertFlags('lint-escape', 'a.go', 'x := run() //nolint:all');
+    assertFlags('lint-escape', 'A.java', '@SuppressWarnings("all")');
+    assertFlags('lint-escape', 'A.java', '@SuppressWarnings({"all"})');
+    assertFlags('lint-escape', 'A.kt', '@SuppressWarnings("ALL")');
+    assertFlags('lint-escape', 'A.cs', '#pragma warning disable');
+    assertFlags('lint-escape', 'A.cs', '  #pragma warning disable // temporary');
+  });
+  test('leaves named suppressions, other languages and tests alone (#189)', () => {
+    assertClean('lint-escape', 'a.js', '// eslint-disable-next-line no-console');
+    assertClean('lint-escape', 'a.ts', '// eslint-disable-line @typescript-eslint/no-explicit-any');
+    assertClean('lint-escape', 'a.js', '/* eslint-disable no-undef */');
+    assertClean('lint-escape', 'a.js', '/* eslint-enable */');
+    assertClean('lint-escape', 'a.py', 'from cart import *  # noqa: F403');
+    assertClean('lint-escape', 'a.py', 'x = 1  # noqa: E501');
+    assertClean('lint-escape', 'a.py', '# pylint: disable=too-many-arguments');
+    assertClean('lint-escape', 'a.go', 'x := run() //nolint:errcheck');
+    assertClean('lint-escape', 'A.java', '@SuppressWarnings("unchecked")');
+    assertClean('lint-escape', 'A.java', '// @SuppressWarnings("all")');
+    assertClean('lint-escape', 'A.cs', '#pragma warning disable CS0168');
+    assertClean('lint-escape', 'A.cs', '#pragma warning restore');
+    assertClean('lint-escape', 'A.cs', '// #pragma warning disable');
+    assertClean('lint-escape', 'test/a.js', '// eslint-disable-next-line');
+    assertClean('lint-escape', 'test/a.py', 'from cart import *  # noqa');
+    assertClean('lint-escape', 'a.rb', '# noqa');
   });
 });
 
@@ -213,6 +436,9 @@ describe('change-history-comment', () => {
 describe('narration-comment', () => {
   test('flags the AI talking', () => {
     assertFlags('narration-comment', 'a.js', '// Let me check');
+    assertFlags('narration-comment', 'cart.jsx', 'const A = <p>" <_Child>child</_Child> "</p>; // Let me check');
+    assertFlags('narration-comment', 'cart.test.tsx', 'type Identity = <T>(x: T) => T; // Let me check');
+    assertFlags('narration-comment', 'cart.test.tsx', 'type F = { <T>(x: T): T }; // Let me check');
     assertFlags('narration-comment', 'a.js', '// As requested, retry twice');
     assertFlags('narration-comment', 'a.js', "// I've added a guard so this does not crash");
     assertFlags('narration-comment', 'a.js', '// I have updated the cache key');
@@ -316,6 +542,59 @@ describe('placeholder-value', () => {
     assertClean('placeholder-value', 'a.jsx', 'placeholder="Paste in your API key here"');
     assertClean('placeholder-value', 'a.py', 'c.text(x, y, "Paste in your API key here", 9, t["muted"])');
   });
+  test('flags template placeholders in Markdown (#187)', () => {
+    assertFlags('placeholder-value', 'README.md', 'git clone https://github.com/yourusername/cart.git');
+    assertFlags('placeholder-value', 'README.md', 'git clone https://github.com/your-username/cart.git');
+    assertFlags('placeholder-value', 'README.md', 'git clone git@github.com:yourusername/cart.git');
+    assertFlags('placeholder-value', 'README.md', 'git clone https://gitlab.com/yourusername/cart.git');
+    assertFlags('placeholder-value', 'README.mdx', 'git clone https://gitlab.com/your-username/cart.git');
+    assertFlags('placeholder-value', 'README.md', 'Maintained by [Your Name] (your-email@example.com).');
+    assertFlags('placeholder-value', 'README.md', 'Contact: [Your Email] at [Your Company]');
+    assertFlags('placeholder-value', 'README.md', '# [Project Name]');
+    assertFlags('placeholder-value', 'README.md', '[Insert screenshot here]');
+    assertFlags('placeholder-value', 'README.md', 'Email youremail@example.com for support.');
+    assertFlags('placeholder-value', 'README.md', 'git clone <repository-url>');
+    assertFlags('placeholder-value', 'README.md', 'git clone <your-repo-url>');
+  });
+  test('leaves CONTRIBUTING, replacement instructions, code placeholders and plain text alone in Markdown (#187)', () => {
+    assertClean('placeholder-value', 'README.md', 'export API_KEY=YOUR_API_KEY');
+    assertClean('placeholder-value', 'README.md', 'API_KEY=your-api-key-here');
+    assertClean('placeholder-value', 'README.md', 'password = "changeme"');
+    assertClean('placeholder-value', 'CONTRIBUTING.md', 'git clone https://github.com/your-username/pastey.git');
+    assertClean('placeholder-value', 'docs/CONTRIBUTING.md', 'Maintained by [Your Name] (your-email@example.com).');
+    assertClean('placeholder-value', '.github/contributing.mdx', 'git clone https://github.com/yourusername/app.git');
+    assertClean('placeholder-value', 'README.md', 'Replace `github.com/yourusername/` with your GitHub name.');
+    assertClean('placeholder-value', 'README.md', 'Replace `[Your Name]` with your name before publishing.');
+    assertClean('placeholder-value', 'README.md', 'Use your own address instead of `your-email@example.com`.');
+    assertClean('placeholder-value', 'README.md', 'Note: `<repository-url>` should be replaced with your fork URL.');
+    assertClean('placeholder-value', 'README.md', 'Press [Insert] to toggle overwrite mode.');
+    assertClean('placeholder-value', 'notes.txt', 'git clone https://github.com/yourusername/cart.git');
+    assertClean('placeholder-value', 'examples/README.md', 'git clone https://github.com/yourusername/cart.git');
+    assertClean('placeholder-value', 'test/README.md', 'Maintained by [Your Name]');
+  });
+  test('leaves email samples in code and template files alone in Markdown (#187)', () => {
+    assertClean('placeholder-value', 'docs/push.md', "  '<mailto:your-email@example.com>',");
+    assertClean('placeholder-value', 'docs/push.md', 'subject: "mailto:your-email@example.com"');
+    assertClean('placeholder-value', 'docs/push.md', "const email = 'your-email@example.com';");
+    assertClean('placeholder-value', '.github/PULL_REQUEST_TEMPLATE.md', '[Insert a short summary here]');
+    assertClean('placeholder-value', '.github/ISSUE_TEMPLATE/bug.md', '**Describe the bug** [Insert description]');
+    assertClean('placeholder-value', 'templates/README.md', '# [Project Name]');
+    assertFlags('placeholder-value', 'README.md', 'Contact: your-email@example.com');
+    assertFlags('placeholder-value', 'README.md', 'Maintained by [Your Name] (your-email@example.com).');
+  });
+  test('leaves Mermaid node labels and reference links alone in Markdown (#187)', () => {
+    assertClean('placeholder-value', 'docs/flow.md', '  F --> G[insert row into the table]');
+    assertClean('placeholder-value', 'docs/flow.md', '  A[Project Name] --> B[Your Name]');
+    assertClean('placeholder-value', 'docs/links.md', 'See [the guide][Insert here].');
+    assertFlags('placeholder-value', 'README.md', '**Author:** [Your Name]');
+    assertFlags('placeholder-value', 'README.md', 'Contact:[Insert contact method]');
+  });
+  test('words the finding for the docs when the file is Markdown (#187)', () => {
+    const markdown = checkFile({ path: 'README.md', lines: [{ number: 1, text: '# [Project Name]' }] }, new Set(['placeholder-value']));
+    assert.equal(markdown[0].message, 'Template blank left in the docs.');
+    const code = checkFile({ path: 'a.js', lines: [{ number: 1, text: "const key = 'YOUR_API_KEY';" }] }, new Set(['placeholder-value']));
+    assert.equal(code[0].message, 'Placeholder value left in real code.');
+  });
 });
 
 describe('emoji-in-code', () => {
@@ -375,6 +654,172 @@ describe('every line', () => {
   });
   test('skips lines marked slop-check-ignore', () => {
     assert.deepEqual(ruleIds('a.js', ['debugger; // slop-check-ignore']), []);
+    assert.deepEqual(ruleIds('a.js', ['debugger; // slop-check-ignore: test fixture']), []);
+  });
+  test('skips comma- or space-separated rule ids after slop-check-ignore', () => {
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore debug-leftover empty-catch']),
+      [],
+    );
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore debug-leftover, empty-catch']),
+      [],
+    );
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore debug-leftover empty-catch, restating-comment']),
+      [],
+    );
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore debug-leftover,']),
+      ['empty-catch'],
+    );
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore debug-leftover, empty-catch,']),
+      [],
+    );
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore empty-catch fixture data']),
+      ['debug-leftover'],
+    );
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore empty-catch because of a fixture']),
+      ['debug-leftover'],
+    );
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore empty-catch unknown-rule debug-leftover']),
+      ['debug-leftover'],
+    );
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore empty-catch, typo-rule, debug-leftover']),
+      [],
+    );
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore empty-catch, the debug-leftover is fine']),
+      ['debug-leftover'],
+    );
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore empty-catch, typo-rule debug-leftover']),
+      ['debug-leftover'],
+    );
+    assert.deepEqual(
+      ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore empty-catch,typo,debug-leftover']),
+      [],
+    );
+    assert.deepEqual(
+      ruleIds('a.md', [`supercharge ${EM_DASH} text <!-- slop-check-ignore buzzword em-dash -->`]),
+      [],
+    );
+    assert.deepEqual(
+      ruleIds('a.md', [`supercharge ${EM_DASH} text <!-- slop-check-ignore buzzword em-dash-->`]),
+      [],
+    );
+    assert.deepEqual(
+      ruleIds('a.md', [`supercharge ${EM_DASH} text <!-- slop-check-ignore buzzword-->`]),
+      ['em-dash'],
+    );
+    assert.deepEqual(
+      ruleIds('a.md', [`supercharge ${EM_DASH} text <!-- slop-check-ignore-->`]),
+      [],
+    );
+  });
+  test('skips a whole file marked slop-check-ignore-file (#49)', () => {
+    assert.deepEqual(ruleIds('a.js', ['debugger;', '// slop-check-ignore-file', 'const k = "YOUR_API_KEY";']), []);
+  });
+  test('skips lines between slop-check-ignore-start and slop-check-ignore-end (#49)', () => {
+    const lines = [
+      'debugger;',
+      '// slop-check-ignore-start',
+      'debugger;',
+      'const k = "YOUR_API_KEY";',
+      '// slop-check-ignore-end',
+      'const s = REPLACE_ME;',
+    ];
+    assert.deepEqual(ruleIds('a.js', lines), ['debug-leftover', 'placeholder-value']);
+  });
+  test('skips to end of file when slop-check-ignore-start has no end marker (#49)', () => {
+    const lines = ['// slop-check-ignore-start', 'debugger;', 'const s = REPLACE_ME;'];
+    assert.deepEqual(ruleIds('a.js', lines), []);
+  });
+  test('does not open an ignore block when start and end appear on the same line (#49)', () => {
+    const lines = ['// slop-check-ignore-start and slop-check-ignore-end', 'debugger;'];
+    assert.deepEqual(ruleIds('a.js', lines), ['debug-leftover']);
+  });
+  test('does not treat backticked or quoted marker names in docs as file or block directives (#49)', () => {
+    assert.deepEqual(ruleIds('README.md', ['Add `slop-check-ignore-file` to skip.', 'It is a game-changer.']), ['buzzword']);
+    assert.deepEqual(ruleIds('README.md', ['Use `slop-check-ignore-start` to begin.', 'It is a game-changer.']), ['buzzword']);
+  });
+  test('does not read prose or a string that names slop-check-ignore-file as a directive (#49)', () => {
+    assert.deepEqual(ruleIds('a.js', ['// see slop-check-ignore-file for how to skip a file', 'debugger;']), ['debug-leftover']);
+    assert.deepEqual(ruleIds('a.js', ['const n = "use slop-check-ignore-file here";', 'debugger;']), ['debug-leftover']);
+    assert.deepEqual(ruleIds('README.md', ['Use **slop-check-ignore-file** to skip.', 'It is a game-changer.']), ['buzzword']);
+  });
+  test('reads a marker that starts its own line, as plain text files have no comment syntax (#49)', () => {
+    assert.deepEqual(ruleIds('notes.txt', ['slop-check-ignore-file', 'It is a game-changer.']), []);
+    assert.deepEqual(ruleIds('notes.txt', ['  slop-check-ignore-start', 'It is a game-changer.', 'slop-check-ignore-end', 'It is a game-changer.']), ['buzzword']);
+  });
+  test('does not open an ignore block on a look-alike word such as slop-check-ignore-startup (#49)', () => {
+    assert.deepEqual(ruleIds('a.js', ['// slop-check-ignore-startup', 'debugger;']), ['debug-leftover']);
+    assert.deepEqual(ruleIds('a.js', ['// slop-check-ignore-start', '// slop-check-ignore-endpoint', 'debugger;']), []);
+  });
+  test('still reads the markers after /*, *, # and <!-- openers (#49)', () => {
+    assert.deepEqual(ruleIds('a.js', ['/* slop-check-ignore-start */', 'debugger;', ' * slop-check-ignore-end', 'debugger;']), ['debug-leftover']);
+    assert.deepEqual(ruleIds('a.py', ['#slop-check-ignore-file', 'debugger;']), []);
+    assert.deepEqual(ruleIds('README.md', ['<!-- slop-check-ignore-file -->', 'It is a game-changer.']), []);
+  });
+  test('also reads the markers after the --, --[[ and {- openers of SQL, Lua and Haskell (#49)', () => {
+    const block = (open, close) => [
+      `${open} slop-check-ignore-start ${close}`,
+      'x = "YOUR_API_KEY"',
+      `${open} slop-check-ignore-end ${close}`,
+      'y = "YOUR_API_KEY"',
+    ];
+    assert.deepEqual(ruleIds('a.sql', block('--', '')), ['placeholder-value']);
+    assert.deepEqual(ruleIds('a.lua', block('--[[', ']]')), ['placeholder-value']);
+    assert.deepEqual(ruleIds('a.hs', block('{-', '-}')), ['placeholder-value']);
+  });
+  test('does not read a marker in a string or code span that starts with a comment opener (#49)', () => {
+    assert.deepEqual(ruleIds('a.js', ["const m = '// slop-check-ignore-file';", 'debugger;']), ['debug-leftover']);
+    assert.deepEqual(ruleIds('a.js', ['const m = "/* slop-check-ignore-start */";', 'debugger;']), ['debug-leftover']);
+    assert.deepEqual(ruleIds('README.md', ['Put `<!-- slop-check-ignore-file -->` at the top.', 'It is a game-changer.']), ['buzzword']);
+  });
+  test('a second slop-check-ignore-start inside a block does not nest: the first end closes it (#49)', () => {
+    const lines = ['// slop-check-ignore-start', '// slop-check-ignore-start', 'debugger;', '// slop-check-ignore-end', 'debugger;'];
+    assert.deepEqual(ruleIds('a.js', lines), ['debug-leftover']);
+  });
+  test('slop-check-ignore-file lists rule ids like slop-check-ignore does (#49)', () => {
+    const body = ['try { f(); } catch (e) {}', 'debugger;', 'const k = "YOUR_API_KEY";'];
+    assert.deepEqual(ruleIds('a.js', ['// slop-check-ignore-file empty-catch', ...body]), ['debug-leftover', 'placeholder-value']);
+    assert.deepEqual(ruleIds('a.js', [...body, '// slop-check-ignore-file empty-catch debug-leftover']), ['placeholder-value']);
+    assert.deepEqual(ruleIds('a.js', ['// slop-check-ignore-file empty-catch, typo-rule, debug-leftover', ...body]), ['placeholder-value']);
+    assert.deepEqual(ruleIds('a.js', ['// slop-check-ignore-file empty-catch, the debug-leftover is fine', ...body]), ['debug-leftover', 'placeholder-value']);
+    assert.deepEqual(ruleIds('a.js', ['// slop-check-ignore-file empty-catch', '// slop-check-ignore-file debug-leftover', ...body]), ['placeholder-value']);
+    assert.deepEqual(ruleIds('a.js', ['// slop-check-ignore-file: generated', ...body]), []);
+    assert.deepEqual(ruleIds('a.md', ['<!-- slop-check-ignore-file buzzword -->', 'It is a game-changer.', 'It is cutting-edge.']), []);
+  });
+  test('slop-check-ignore-start lists rule ids like slop-check-ignore does (#49)', () => {
+    const lines = [
+      '// slop-check-ignore-start empty-catch, typo-rule, debug-leftover',
+      'try { f(); } catch (e) {}',
+      'debugger;',
+      'const k = "YOUR_API_KEY";',
+      '// slop-check-ignore-end',
+      'debugger;',
+    ];
+    assert.deepEqual(ruleIds('a.js', lines), ['placeholder-value', 'debug-leftover']);
+    lines[0] = '// slop-check-ignore-start empty-catch, the debug-leftover is fine';
+    assert.deepEqual(ruleIds('a.js', lines), ['debug-leftover', 'placeholder-value', 'debug-leftover']);
+  });
+  test('a file marker with rule ids and a block marker with rule ids add up (#49)', () => {
+    const lines = [
+      '// slop-check-ignore-file empty-catch',
+      '// slop-check-ignore-start debug-leftover',
+      'try { f(); } catch (e) {}',
+      'debugger;',
+      'const k = "YOUR_API_KEY";',
+      '// slop-check-ignore-end',
+      'debugger;',
+    ];
+    assert.deepEqual(ruleIds('a.js', lines), ['placeholder-value', 'debug-leftover']);
   });
   test('skips files of unknown type', () => {
     assert.deepEqual(ruleIds('a.xyz', ['debugger;']), []);
@@ -393,5 +838,125 @@ describe('speed', () => {
     const start = performance.now();
     ruleIds('main.rs', [line]);
     assert.ok(performance.now() - start < 100, `took ${performance.now() - start} ms`);
+  });
+});
+
+describe('placeholder-test', () => {
+  test('flags a test that cannot fail (#186)', () => {
+    assertFlags('placeholder-test', 'test/cart.test.js', '  expect(true).toBe(true);');
+    assertFlags('placeholder-test', 'test/cart.test.ts', 'expect(true).toEqual(true)');
+    assertFlags('placeholder-test', 'test/cart.test.js', 'expect(true).toBeTruthy();');
+    assertFlags('placeholder-test', 'test/cart.test.js', "it('removes an item', () => {});");
+    assertFlags('placeholder-test', 'test/cart.test.js', "test('adds', async () => {})");
+    assertFlags('placeholder-test', 'test/test_cart.py', 'def test_total(): pass');
+    // A trailing Python comment is an annotation, not a second statement (codex P2 on #199).
+    assertFlags('placeholder-test', 'test/test_cart.py', 'def test_total(): pass  # pending');
+    // Executable code after a leading block comment must still be inspected (codex P2 on #199).
+    assertFlags('placeholder-test', 'test/cart.test.js', "/* note */ it('x', () => {});");
+    assertFlags('placeholder-test', 'test/cart.test.js', '/* note */ expect(true).toBe(true);');
+    assertClean('placeholder-test', 'test/cart.test.js', '/* note */ expect(result).toBe(true);');
+    assertClean('placeholder-test', 'test/cart.test.js', '/* expect(true).toBe(true); */');
+  });
+
+  test('flags a Python test whose whole body is assert True (#186)', () => {
+    const flagged = (lines) => assert.deepEqual(ruleIds('test/test_cart.py', lines), ['placeholder-test'], lines.join('\n'));
+    flagged(['def test_total():', '    assert True']);
+    flagged(['def test_total():', '    assert True  # smoke test']);
+    flagged(['async def test_total() -> None:', '    assert True', '', 'def test_other():', '    assert result']);
+    flagged(['class TestCart:', '    def test_total(self):', '        assert True', '', '    def test_other(self):', '        assert result']);
+  });
+
+  test('leaves assert True outside a test body, and a test with more in it, alone (#186)', () => {
+    const clean = (lines) => assert.deepEqual(ruleIds('test/test_cart.py', lines), [], lines.join('\n'));
+    clean(['def helper():', '    assert True']);
+    clean(['def simple_script():', '    assert True']);
+    clean(['source = """', 'assert True', '"""']);
+    clean(['assert True']);
+    clean(['def test_total():', '    try:', '        assert True', '    except AssertionError:', '        fail()']);
+    clean(['def test_total():', '    setup()', '    assert True']);
+    clean(['def test_total():', '    assert True', '', '    assert result']);
+    clean(['    @unittest.skip("later")', '    def test_total(self):', '        pass']);
+    clean(['class Loader:', '    def test_total(self):', '        class Case:', '            def test_1(self): pass']);
+  });
+
+  test('does not stall on a test name full of escapes (#186)', () => {
+    // Two alternatives in the name group could each eat a backslash, so a long
+    // escaped name backtracked exponentially before the fix (codex P1).
+    const name = `${'\\\\'.repeat(72)}`;
+    const line = `it('${name}', () => { go(); });`;
+    const start = performance.now();
+    ruleIds('test/cart.test.js', [line]);
+    assert.ok(performance.now() - start < 1000, `took ${performance.now() - start} ms`);
+  });
+
+  test('ignores a placeholder inside a fixture string or a trailing comment (#186)', () => {
+    assertClean('placeholder-test', 'test/cart.test.js', "const input = 'expect(true).toBe(true)';");
+    assertClean(
+      'placeholder-test',
+      'test/cart.test.js',
+      'expect(result).toBe(true); // unlike expect(true).toBe(true)',
+    );
+    assertClean('placeholder-test', 'test/cart.test.js', 'const doc = "it(\'x\', () => {})";');
+  });
+
+  test('ignores placeholder assertions shown as JSX text but checks JSX expressions', () => {
+    assertClean('placeholder-test', 'test/cart.test.tsx', 'render(<pre>expect(true).toEqual(true)</pre>);');
+    assertClean('placeholder-test', 'test/cart.test.jsx', "render(<pre>it('x', () => {})</pre>);");
+    assertFlags('placeholder-test', 'test/cart.test.tsx', 'render(<pre>{expect(true).toEqual(true)}</pre>);');
+  });
+
+  test('preserves JSX nesting across source lines (codex P2 on #199)', () => {
+    const source = [
+      'render(',
+      '  <pre>',
+      '    expect(true).toEqual(true)',
+      '  </pre>',
+      ');',
+    ];
+    const file = {
+      path: 'test/cart.test.tsx',
+      lines: source.slice(2, 3).map((text, index) => ({ number: index + 3, text })),
+      sourceLines: source.map((text, index) => ({ number: index + 1, text })),
+    };
+    assert.deepEqual(checkFile(file, DEFAULT_RULES), []);
+  });
+
+  test('flags empty tests whose title is an interpolated template literal', () => {
+    assertFlags('placeholder-test', 'test/cart.test.js', 'it(`case ${name}`, () => {});');
+    assertFlags('placeholder-test', 'test/cart.test.js', 'test(`a ${x} b ${y}`, async function () {});');
+    assertClean('placeholder-test', 'test/cart.test.js', 'it(`case ${name}`, () => { run(); });');
+    assertClean('placeholder-test', 'test/cart.test.js', 'it(name, () => {});');
+    // A real test body with an empty callback must not be mistaken for the test callback.
+    assertClean('placeholder-test', 'test/cart.test.js', "it('checks cart', () => { expect(result).toBe(true); visit({}, () => {}); });");
+    assertClean('placeholder-test', 'test/cart.test.js', 'it(`case ${name}`, () => { expect(result).toBe(true); visit({}, () => {}); });');
+  });
+
+  test('ignores a placeholder inside a multiline template fixture (codex P2 on #199)', () => {
+    const source = [
+      'const fixture = `',
+      'expect(true).toBe(true);',
+      "it('x', () => {});",
+      '`;',
+    ];
+    const file = {
+      path: 'test/cart.test.js',
+      lines: source.slice(1, 3).map((text, index) => ({ number: index + 2, text })),
+      sourceLines: source.map((text, index) => ({ number: index + 1, text })),
+    };
+    assert.deepEqual(checkFile(file, DEFAULT_RULES), []);
+  });
+
+  test('stays quiet on a real assertion, a todo and a plain file (#186)', () => {
+    assertClean('placeholder-test', 'test/cart.test.js', "expect(result).toBe(true);");
+    // `true?` used to accept a variable named `tru`, whose value can be false
+    // (codex P2 on #199).
+    assertClean('placeholder-test', 'test/cart.test.js', 'expect(true).toBe(tru);');
+    assertClean('placeholder-test', 'test/cart.test.js', 'expect(true).toEqual(truthy);');
+    assertClean('placeholder-test', 'test/test_cart.py', 'assert result');
+    assertClean('placeholder-test', 'test/cart.test.js', "it.todo('removes an item');");
+    assertClean('placeholder-test', 'src/cart.py', 'assert True');
+    assertClean('placeholder-test', 'src/cart.py', 'def test_total(): pass');
+    assertClean('placeholder-test', 'src/cart.js', '  expect(true).toBe(true);');
+    assertClean('placeholder-test', 'test/cart.test.js', "expect(value).toBeTruthy();");
   });
 });

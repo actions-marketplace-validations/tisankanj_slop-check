@@ -4,11 +4,11 @@ const STYLE_BY_EXTENSION = {
   slash: [
     'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'java', 'kt', 'kts', 'scala',
     'go', 'rs', 'swift', 'dart', 'c', 'h', 'cc', 'cpp', 'cxx', 'hh', 'hpp', 'hxx', 'cs',
-    'php', 'groovy', 'gradle',
+    'php', 'groovy', 'gradle', 'zig', 'sol',
   ],
   hash: [
-    'py', 'rb', 'sh', 'bash', 'zsh', 'yml', 'yaml', 'toml', 'tf', 'tfvars', 'r',
-    'pl', 'pm', 'ex', 'exs', 'dockerfile',
+    'py', 'rb', 'sh', 'bash', 'zsh', 'ps1', 'psm1', 'yml', 'yaml', 'toml', 'tf', 'tfvars', 'r',
+    'pl', 'pm', 'ex', 'exs', 'jl', 'dockerfile',
   ],
   dash: ['sql', 'lua', 'hs'],
   text: ['md', 'mdx', 'txt'],
@@ -47,6 +47,8 @@ export function getLanguage(path) {
   return null;
 }
 
+const KOTLIN_TEST_SOURCE_SETS = ['androidtest', 'androidunittest', 'commontest', 'jvmtest', 'iostest', 'jstest', 'nativetest'];
+
 export function isTestFile(path) {
   const name = baseName(path);
   if (name.includes('.test.') || name.includes('.spec.')) {
@@ -64,8 +66,22 @@ export function isTestFile(path) {
   if (/^tests?\.rs$/.test(name)) {
     return true;
   }
-  // PHP projects that follow the Symfony layout keep their tests in Tests/.
+  // Kotlin and C# keep a test beside its class as CartTest.kt or CartTests.cs (a capital T,
+  // so Contest.cs and Latest.kt are not tests).
+  if (/[\w.]Tests?\.(?:kt|kts|cs)$/.test(name)) {
+    return true;
+  }
+  // .NET names a test project Cart.Tests, Cart.UnitTests or Cart.IntegrationTests.
+  const originalFolders = path.split('/').slice(0, -1);
+  if (originalFolders.some((folder) => /\.\w*Tests?$/.test(folder) || /\.tests?$/i.test(folder))) {
+    return true;
+  }
+  // PHP projects that follow the Symfony layout keep their tests in Tests/. Kotlin names its
+  // test source sets androidTest, commonTest and jvmTest.
   const folders = path.toLowerCase().split('/').slice(0, -1);
+  if (folders.some((folder) => KOTLIN_TEST_SOURCE_SETS.includes(folder))) {
+    return true;
+  }
   return ['__tests__', '__mocks__', 'cypress', 'e2e', 'test', 'tests', 'spec'].some((folder) => folders.includes(folder));
 }
 

@@ -7,6 +7,78 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Added
 
+- `placeholder-value` flags unfilled template blanks in Markdown (`.md`, `.mdx`),
+  covering template GitHub/GitLab clone URLs, bracketed author or project blanks,
+  example contact addresses and repository URL tags, while leaving `CONTRIBUTING`
+  files, replacement instructions and code-style setup examples like
+  `export API_KEY=YOUR_API_KEY` alone ([#187](https://github.com/tisankanj/slop-check/issues/187)).
+  An example address in quotes or after `mailto:` (a code sample), and any Markdown file with
+  `template` in its path (issue and pull request templates), are skipped too. The finding in
+  Markdown reads "Template blank left in the docs."
+- `placeholder-code` flags Kotlin `TODO()` calls (in `.kt` and `.kts`) and C#
+  `throw new NotImplementedException()` stubs (in `.cs`) outside test files
+  ([#188](https://github.com/tisankanj/slop-check/issues/188)).
+- Kotlin and C# test layouts are read as tests by every rule that skips tests: `CartTest.kt`,
+  `CartTests.cs`, `Cart.Tests/`, `Cart.UnitTests/` and the Kotlin source sets `androidTest`,
+  `commonTest`, `jvmTest` and the like ([#188](https://github.com/tisankanj/slop-check/issues/188)).
+- Kotlin raw strings (`"""`) are tracked across lines, so a `TODO()` or `// ...` line inside one
+  is not read as a stub or a comment ([#188](https://github.com/tisankanj/slop-check/issues/188)).
+- `slop-check-ignore-file` anywhere in a file skips the whole file, and
+  `slop-check-ignore-start` / `slop-check-ignore-end` skip the lines between them,
+  in branch, `--staged` and `--all` mode. Like `slop-check-ignore`, both markers take rule ids
+  (`slop-check-ignore-file empty-catch, debug-leftover`) to skip only those rules. A marker must
+  start a line or follow a comment opener, so prose that only names it does nothing. When every
+  file is skipped, the text report says so instead of only "Nothing to check"
+  ([#49](https://github.com/tisankanj/slop-check/issues/49)).
+- Branch mode in the CLI also checks untracked files that git does not ignore, so a file an
+  assistant just wrote is scored before `git add`. The GitHub Action does not, since there an
+  untracked file comes from an earlier workflow step
+  ([#11](https://github.com/tisankanj/slop-check/issues/11)).
+- `--path <path>` (repeatable) checks only the files under a folder, a file or a glob, so each
+  package in a monorepo gets its own score. `*` and `**` work as in `ignore`, and a commit
+  message counts only when the commit touched a selected file
+  ([#88](https://github.com/tisankanj/slop-check/issues/88)).
+- `--format gitlab` prints a GitLab Code Quality report (JSON) with one entry per file finding.
+  `--format` cannot be combined with `--json` or `--badge`.
+
+- `lint-escape` rule (low weight, on by default, skips tests) flags bare lint suppressions
+  that name no rule: `eslint-disable` / `eslint-disable-next-line` / `eslint-disable-line`
+  in JavaScript and TypeScript, `# noqa` and `# pylint: disable=all` in Python, `//nolint`
+  in Go, `@SuppressWarnings("all")` in Java and Kotlin, and `#pragma warning disable` in C#
+  ([#189](https://github.com/tisankanj/slop-check/issues/189)).
+- `slop-check --explain <rule>` prints a rule's severity, default status, reason and examples
+  from `docs/rules.md`, which is now included in the npm package. Action PR comments and
+  inline annotations link each rule to its section in `docs/rules.md` at the running version
+  tag ([#194](https://github.com/tisankanj/slop-check/issues/194)).
+- `.slopcheckrc.json` supports `overrides` to turn rules on or off for matching paths using the
+  same glob patterns as `ignore`. Later entries win over earlier ones and over top-level `rules`;
+  commit messages are unaffected ([#192](https://github.com/tisankanj/slop-check/issues/192)).
+- `--stdin` reads a unified diff from standard input without requiring a git repository
+  ([#193](https://github.com/tisankanj/slop-check/issues/193)).
+- `--commit-msg <file>` checks a commit message file before committing, skipping Git comment
+  lines (respecting `core.commentChar` and `core.commentString`) and verbose scissors diffs,
+  alongside a `slop-check-commit-msg` hook with `stages: [commit-msg]` in
+  `.pre-commit-hooks.yaml` ([#45](https://github.com/tisankanj/slop-check/issues/45)).
+- `focused-test` flags focused calls such as `it.only()` and `fdescribe()` in
+  JavaScript and TypeScript test files ([#185](https://github.com/tisankanj/slop-check/issues/185)).
+- `placeholder-test` rule (medium weight, on by default, test files only) flags a test that cannot
+  fail: `expect(true).toBe(true)` and similar, an `it` or `test` with an empty body, and a
+  Python `def test_...` whose whole body is `assert True` or `pass`
+  ([#186](https://github.com/tisankanj/slop-check/issues/186)).
+- Support for Zig (`.zig`), Solidity (`.sol`), PowerShell (`.ps1`, `.psm1`) and Julia (`.jl`) files,
+  including PowerShell `<# ... #>` and nested Julia `#= ... =#` block comments
+  ([#195](https://github.com/tisankanj/slop-check/issues/195)).
+- `npm run calibrate` ([scripts/calibrate.js](scripts/calibrate.js)) clones pinned commits of
+  express, requests, cobra and ky into `.calibrate-cache/` once and runs `slop-check --all --json`
+  with every rule turned on (`em-dash` included). Prints findings per rule, per repo and per
+  1,000 lines, and supports `--rule <id>` to inspect each finding with its file and line, plus
+  `--json` for machine-readable output ([#196](https://github.com/tisankanj/slop-check/issues/196)).
+
+- `--fail-on <high|medium|low>`, `failOn` in `.slopcheckrc.json` and a `fail-on` Action input fail
+  the run when any finding is at or above that severity, whatever the score. The flag wins over the
+  config, `--json` reports the active `failOn`, and `--max-score` still applies
+  ([#190](https://github.com/tisankanj/slop-check/issues/190)).
+
 - `debug-leftover` recognizes debug-only print messages in Java, Go, C#, Kotlin,
   Ruby, Rust and PHP ([#78](https://github.com/tisankanj/slop-check/issues/78)).
 
@@ -30,6 +102,60 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   `Fake.catch(function () {})` ([#9](https://github.com/tisankanj/slop-check/issues/9)).
 
 ### Fixed
+
+- In `.jsx` and `.tsx` files, a backtick in JSX text is a character the page shows, not the
+  start of a template literal, so the comments below it are read again. Template literals in
+  code, in a `{...}` expression, after a type argument (`styled(Button)<Props>`) and after a
+  generic arrow function (`<T,>(x: T) => `) still carry to the next line. Text that is split
+  over several lines (`<p>`, the text, `</p>`) is not read yet
+  ([#181](https://github.com/tisankanj/slop-check/issues/181)).
+- `debug-leftover` no longer flags `dd()` or `dump()` calls inside a PHP `function dd(`
+  or `function dump(` wrapper of the same name, while calls in unrelated functions or after
+  the wrapper still flag. The wrapper is read from the whole file, so an edit inside an existing
+  wrapper is not flagged either ([#31](https://github.com/tisankanj/slop-check/issues/31)).
+
+- `npm run calibrate` now caches cloned repositories in
+  `node_modules/.cache/slop-check-calibrate/` instead of `.calibrate-cache/`, so `node --test`
+  does not pick up test files inside the cloned repositories on Node 20. An existing
+  `.calibrate-cache/` folder can be deleted
+  ([#227](https://github.com/tisankanj/slop-check/issues/227)).
+
+- In the GitHub Action, `workflow_dispatch` now uses `repository.default_branch` from the event
+  payload when picking the base branch, so repositories whose default branch is not `main` or
+  `master` (such as `develop`) still diff against `origin/<default_branch>` when `origin/HEAD`
+  is unset, and fail with a hint to use `fetch-depth: 0` or `scope: all` if that ref is missing
+  from the clone ([#220](https://github.com/tisankanj/slop-check/issues/220)).
+
+- An unknown rule id in a comma-separated `slop-check-ignore` list, such as a typo, no longer
+  ends the list, so the known ids after it are still skipped. A space after that unknown word
+  does end the list, so a note such as `empty-catch, the debug-leftover is fine` does not skip
+  `debug-leftover` ([#222](https://github.com/tisankanj/slop-check/issues/222)).
+
+- `slop-check-ignore` now reads space-separated rule ids as well as comma-separated ones
+  (for example `slop-check-ignore debug-leftover empty-catch`), both on code lines and in
+  commit messages. It stops at the first word that is not a known rule id, so a trailing
+  note does not suppress other rules
+  ([#217](https://github.com/tisankanj/slop-check/issues/217)).
+
+- On macOS, a reader that closes stdout early no longer makes the CLI print a stack trace and
+  exit 2. The run ends quietly with the exit code it already had
+  ([#140](https://github.com/tisankanj/slop-check/issues/140)).
+- The Action uses `merge_group.base_sha` on `merge_group` runs instead of falling back to a
+  guessed default branch, and the README workflow example includes `merge_group`
+  ([#50](https://github.com/tisankanj/slop-check/issues/50)).
+- On a `push` event to a branch other than the default branch, the Action diffs against the
+  default-branch merge base instead of `before`, so merging the default branch into a feature
+  branch does not score teammates' lines. Pushes to the default branch still use `before`
+  ([#90](https://github.com/tisankanj/slop-check/issues/90)). Such a push now scores the whole
+  branch since the merge base and needs the default branch in the checkout: a shallow
+  single-branch checkout, such as `fetch-depth: 2`, now fails with a `fetch-depth: 0` hint instead
+  of scoring from the previous commit.
+- In the GitHub Action, a new-branch `push` (all-zero `before`) or an event with no base such as
+  `workflow_dispatch` fails with the `fetch-depth: 0` hint on a shallow clone when no default base
+  branch is present, instead of checking nothing and passing with score 0
+  ([#121](https://github.com/tisankanj/slop-check/issues/121)). A `schedule` or `workflow_dispatch`
+  run with the default `scope: diff` on a shallow checkout now fails the same way; set
+  `scope: all` there to check every file.
 
 - `empty-catch` no longer flags a catch that names only a generic type whose arguments carry a
   comma, such as `catch (MyEx<A, B>)` in C# or `catch (std::pair<int, int>)` in C++. A catch

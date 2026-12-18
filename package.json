@@ -11,11 +11,13 @@
     "src",
     "!src/action.js",
     "!src/action-main.js",
+    "docs/rules.md",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "calibrate": "node scripts/calibrate.js"
   },
   "engines": {
     "node": ">=20"

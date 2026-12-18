@@ -88,6 +88,24 @@ dropped on purpose (`_`, `_error`, `ignored`, as in `catch (ignored) {}`,
 `rescue` with a specific error class (such as `rescue LoadError`) or a comment
 explaining why the error is ignored. These are usually deliberate choices.
 
+## focused-test
+
+High. On by default.
+
+Catches `describe.only()`, `it.only()`, `test.only()`, `context.only()`,
+`suite.only()`, `test.describe.only()`, `fit()` and `fdescribe()` in JavaScript
+and TypeScript test files. Skipped and to-do tests aren't flagged.
+
+Why: focusing a test or suite can make CI pass without running the other tests.
+
+```js
+// Bad
+it.only('empties the cart', checkEmptyCart);
+
+// Good
+it('empties the cart', checkEmptyCart);
+```
+
 ## placeholder-code
 
 High. On by default.
@@ -95,17 +113,72 @@ High. On by default.
 Catches comments such as `// ... existing code ...`, `// ... rest of the code`,
 `// ... (rest of the code remains the same)`, `// Rest of the code remains unchanged`,
 `// [existing code]`, `// ... keep the rest as is`, `// TODO: implement`,
-`// your code here` and `# implementation goes here`.
+`// your code here` and `# implementation goes here`. Also catches Kotlin `TODO()`
+stubs (in `.kt` and `.kts` files) and C# `throw new NotImplementedException()`
+stubs (in `.cs` files) outside test files.
 
-Why: these come from pasting a chat answer that only showed part of the file. The
-real code is missing.
+Why: these come from pasting a chat answer that only showed part of the file, or
+leaving an IDE-generated stub that compiles and fails at run time.
 
 ```js
 // Bad
 export function saveUser(user) {
   // ... existing code ...
 }
+
+// Good
+export function saveUser(user) {
+  return db.users.save(user);
+}
 ```
+
+```kotlin
+// Bad
+override fun load(): Cart = TODO("Not yet implemented")
+```
+
+```csharp
+// Bad
+public Cart Load()
+{
+    throw new NotImplementedException();
+}
+```
+
+## placeholder-test
+
+Medium. On by default. Test files only, in JavaScript, TypeScript and Python.
+
+Catches a test whose body cannot fail:
+
+- an assertion on the literal `true`: `expect(true).toBe(true)`,
+  `expect(true).toEqual(true)`, `expect(true).toBeTruthy()`;
+- an empty test body: `it('removes an item', () => {})`,
+  `test('adds', async () => {})`;
+- Python: a `def test_...` whose only line is `assert True`, or a one-line
+  `def test_total(): pass`. `assert True` in a helper, a fixture string or a test
+  with more lines is not flagged, and a `pass` on its own line is not read.
+
+Why: when an agent cannot make a test pass, it sometimes replaces the check with
+one that cannot fail, or empties the test. The suite stays green and the feature
+is not tested.
+
+```js
+// Bad
+it('removes an item', () => {
+  expect(true).toBe(true);
+});
+
+// Good
+it('removes an item', () => {
+  expect(cart.items).toEqual([]);
+});
+```
+
+`expect(result).toBe(true)`, `assert result` and `it.todo('...')` are not
+flagged: the first two compare a real value, and the third is Jest's own way to
+list a planned test. Dart is out of scope on purpose: `expect(true, isTrue)` is
+how many published Dart tests mark that a point was reached.
 
 ## catch-rethrow
 
@@ -167,6 +240,9 @@ Why: debug output in a pull request means the change was not cleaned up.
 console.log('user:', user);
 console.log('here');
 debugger;
+
+// Good
+logger.info('user.loaded', { userId: user.id });
 ```
 
 ```python
@@ -207,6 +283,42 @@ export function saveUser(user: User) {}
 `# type: ignore[attr-defined]` is not flagged: naming the error shows it was a
 choice. `as unknown as T` is not flagged either.
 
+## lint-escape
+
+Low. On by default. JavaScript, TypeScript, Python, Go, Java, Kotlin and C#
+files only. Skips test files.
+
+Catches lint suppressions that name no rule: bare `// eslint-disable-next-line`,
+`// eslint-disable-line` and `/* eslint-disable */` in JavaScript and TypeScript,
+bare `# noqa` and `# pylint: disable=all` in Python, bare `//nolint` in Go,
+`@SuppressWarnings("all")` in Java and Kotlin, and bare `#pragma warning disable`
+in C#.
+
+Why: silencing every lint rule at once hides unrelated bugs alongside the warning
+you meant to skip.
+
+```js
+// Bad
+// eslint-disable-next-line
+const config = require(configPath);
+
+// Good
+// eslint-disable-next-line global-require
+const config = require(configPath);
+```
+
+```python
+# Bad
+from cart import *  # noqa
+
+# Good
+from cart import *  # noqa: F403
+```
+
+Not flagged: any suppression that names a rule or warning id, such as
+`// eslint-disable-next-line no-console`, `# noqa: E501`, `//nolint:errcheck`,
+`@SuppressWarnings("unchecked")` and `#pragma warning disable CS0168`.
+
 ## change-history-comment
 
 Medium. On by default.
@@ -244,6 +356,10 @@ Why: the comment was written for the chat, not for the next reader.
 // Bad
 // I've added a guard so this doesn't crash
 if (!user) return null;
+
+// Good
+// Deleted accounts resolve to null before session lookup.
+if (!user) return null;
 ```
 
 "Let's" and "here we" alone are not flagged. Human code uses them all the time.
@@ -267,20 +383,31 @@ Why: this is production code. If the thing matters, do it now or open an issue.
 // Bad
 // In a real application you would hash this password
 user.password = input.password;
+
+// Good
+user.passwordHash = await hashPassword(input.password);
 ```
 
 ## placeholder-value
 
-Medium. On by default. Skips markdown, test files, example files and files such
-as `.env.example` or `config.sample.json`. An example file is one named
+Medium. On by default. Skips test files, example files, `CONTRIBUTING` Markdown files
+and files such as `.env.example` or `config.sample.json`. An example file is one named
 `*.example.*` or `*.sample.*`, or any file inside an `example`, `examples`,
 `sample`, `samples`, `demo`, `demos` or `fixtures` folder. Folders under `java/`,
 `kotlin/`, `scala/` or `groovy/` are a package name, so `com/example/demo` is not one.
 
-Catches values like `your-api-key-here`, `YOUR_API_KEY`, `"<your-server-url>"`,
-`REPLACE_ME` and `"changeme"` in code.
+In code, catches values like `your-api-key-here`, `YOUR_API_KEY`,
+`"<your-server-url>"`, `REPLACE_ME` and `"changeme"`.
 
-Why: a placeholder that reaches main is a bug waiting for the first request.
+In Markdown (`.md`, `.mdx`), catches template blanks only:
+
+- `github.com/yourusername/`, `github.com/your-username/` and the same on `gitlab.com`;
+- `[Your Name]`, `[Your Email]`, `[Your Company]`, `[Project Name]` and `[Insert ...]`;
+- `your-email@example.com` and `youremail@example.com`;
+- `<repository-url>` and `<your-repo-url>`.
+
+Why: a placeholder in code is a bug waiting for the first request, and an unfilled
+template blank in a README ships broken instructions.
 
 ```js
 // Bad
@@ -289,6 +416,23 @@ const apiKey = 'your-api-key-here';
 // Good
 const apiKey = process.env.PAYMENTS_API_KEY;
 ```
+
+```markdown
+<!-- Bad -->
+git clone https://github.com/yourusername/cart.git
+Maintained by [Your Name] (your-email@example.com).
+
+<!-- Good -->
+git clone https://github.com/acme/cart.git
+Maintained by Jane Doe (jane@acme.example).
+```
+
+Not flagged in Markdown: setup steps like `export API_KEY=YOUR_API_KEY`, an example
+address in quotes or after `mailto:` (a code sample the reader fills in), any line
+in a `CONTRIBUTING` Markdown file (where `your-username` means the reader's own fork),
+any Markdown file with `template` in its path (`.github/PULL_REQUEST_TEMPLATE.md`,
+`.github/ISSUE_TEMPLATE/bug.md`, `templates/README.md`), and lines that tell the reader
+to replace the value. In Markdown the message reads "Template blank left in the docs."
 
 ## restating-comment
 
@@ -326,6 +470,10 @@ Why: emoji in logs break log search and look out of place in production output.
 // Bad
 console.log('✅ User saved');
 // 🚀 fast path
+
+// Good
+logger.info('user.saved', { userId: user.id });
+// Skip validation when the token signature was already verified.
 ```
 
 Emoji used as data (`const icon = '🦄'`) is not flagged.
@@ -357,6 +505,13 @@ Why it is off: plenty of careful human writers use em dashes. In calibration,
 every em dash in express, requests and ky was written by a person. Turn it on if
 your team has decided not to use them.
 
+In the Bad line, `<U+2014>` stands for the em dash character itself.
+
+```text
+Bad:  // Retry once <U+2014> wait 5s
+Good: // Retry once, then wait 5s
+```
+
 ## ai-attribution
 
 High. **Off by default.**
@@ -366,3 +521,8 @@ Catches tool credit in commit messages, such as `Co-Authored-By: Claude`,
 
 Why it is off: many teams require this disclosure, and that is a fair policy.
 Turn it on only if your team has decided commits carry no tool credit.
+
+```text
+Bad:  Co-Authored-By: Claude <noreply@anthropic.com>
+Good: fix: handle missing base branch
+```
