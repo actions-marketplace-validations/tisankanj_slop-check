@@ -74,6 +74,20 @@ function cleanBlockComment(text) {
   return text.replace(/^\/\*+/, '').replace(/^\*+/, '').replace(/\*\/\s*$/, '').trim();
 }
 
+// HTML ends a comment at `-->`, and also at `--!>`.
+const HTML_COMMENT_END = /--!?>/;
+
+// Returns the index just past the end of an HTML comment, searching from `from`, or -1 when
+// the comment runs on past this text.
+export function findHtmlCommentEnd(text, from = 0) {
+  const match = HTML_COMMENT_END.exec(text.slice(from));
+  return match === null ? -1 : from + match.index + match[0].length;
+}
+
+function cleanHtmlComment(text) {
+  return text.replace(/^<!--/, '').replace(/--!?>\s*$/, '').trim();
+}
+
 function isRegexStart(text, index) {
   let previous = index - 1;
 
@@ -757,13 +771,32 @@ export function readHashBlockLine(text, extension, state) {
 export function getComment(text, style, extension = '', state = null) {
   const trimmed = text.trimStart();
 
-  if (style === 'slash' && !state?.quote) {
+  if (style === 'html' && !state?.quote) {
+    const htmlStart = trimmed.indexOf('<!--');
+    if (htmlStart !== -1 && (htmlStart === 0 || /\s/.test(trimmed[htmlStart - 1]))) {
+      const htmlEnd = findHtmlCommentEnd(trimmed, htmlStart + 4);
+      const slice = htmlEnd === -1 ? trimmed.slice(htmlStart) : trimmed.slice(htmlStart, htmlEnd);
+      return cleanHtmlComment(slice);
+    }
+    return null;
+  }
+
+  if ((style === 'slash' || style === 'css') && !state?.quote) {
     const endTrimmed = trimmed.trimEnd();
     if (endTrimmed.startsWith('{/*') && endTrimmed.endsWith('*/}')) {
       return cleanBlockComment(endTrimmed.slice(1, -1).trim());
     }
     if (trimmed.startsWith('/*') || BLOCK_LINE_STAR.test(trimmed)) {
       return cleanBlockComment(trimmed);
+    }
+    if (style === 'css') {
+      const blockStart = trimmed.indexOf('/*');
+      if (blockStart !== -1 && /\s/.test(trimmed[blockStart - 1])) {
+        const blockEnd = trimmed.indexOf('*/', blockStart + 2);
+        const slice = blockEnd === -1 ? trimmed.slice(blockStart) : trimmed.slice(blockStart, blockEnd + 2);
+        return cleanBlockComment(slice);
+      }
+      return null;
     }
   }
   if (style === 'hash' && !state?.quote && !state?.blockDepth && trimmed.startsWith('#!')) {
@@ -774,6 +807,9 @@ export function getComment(text, style, extension = '', state = null) {
   }
 
   const marker = MARKERS[style];
+  if (!marker) {
+    return null;
+  }
   const index = findInlineMarker(trimmed, marker, extension, state);
   if (index === -1) {
     return null;

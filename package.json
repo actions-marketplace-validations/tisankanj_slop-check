@@ -1,6 +1,6 @@
 {
   "name": "@tisankan/slop-check",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Catch AI slop in your diff before your reviewer does.",
   "type": "module",
   "bin": {

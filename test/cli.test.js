@@ -126,15 +126,16 @@ test('--format gitlab prints a GitLab Code Quality report', (t) => {
 
 test('an unknown --format, or --format with --json or --badge, exits 2', (t) => {
   const dir = makeDirtyBranch(t);
-  const unknown = run(dir, ['--format', 'sarif']);
+  const unknown = run(dir, ['--format', 'xml']);
   assert.equal(unknown.code, 2);
-  assert.equal(unknown.stderr, 'slop-check: unknown --format "sarif". Use --format gitlab.\n');
+  assert.equal(unknown.stderr, 'slop-check: unknown --format "xml". Use --format gitlab or --format sarif.\n');
   for (const flag of ['--json', '--badge']) {
     const both = run(dir, ['--format', 'gitlab', flag]);
     assert.equal(both.code, 2);
     assert.equal(both.stderr, 'slop-check: use only one of --format, --json and --badge\n');
   }
   assert.equal(run(dir, ['--gitlab']).code, 2);
+  assert.equal(run(dir, ['--sarif']).code, 2);
 });
 
 test('--staged and --all together exit 2', (t) => {

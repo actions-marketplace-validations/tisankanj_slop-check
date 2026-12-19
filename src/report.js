@@ -148,6 +148,69 @@ export function formatGitlab(result) {
   return `${JSON.stringify(entries, null, 2)}\n`;
 }
 
+const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
+const REPO_URL = 'https://github.com/tisankanj/slop-check';
+
+// A SARIF `uri` is a URI reference, so a space or `#` in a file name is encoded. The slashes stay.
+function sarifUri(path) {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
+function sarifLevel(weight) {
+  if ((weight ?? 0) >= 5) {
+    return 'error';
+  }
+  return (weight ?? 0) >= 3 ? 'warning' : 'note';
+}
+
+export function formatSarif(result, options = {}) {
+  const fileFindings = result.findings.filter((finding) => finding.file);
+  const rulesById = new Map();
+  for (const finding of fileFindings) {
+    if (!rulesById.has(finding.rule)) {
+      rulesById.set(finding.rule, {
+        id: finding.rule,
+        shortDescription: { text: finding.message },
+        defaultConfiguration: { level: sarifLevel(finding.weight) },
+        helpUri: `${REPO_URL}/blob/main/docs/rules.md#${finding.rule}`,
+      });
+    }
+  }
+
+  const results = fileFindings.map((finding) => ({
+    ruleId: finding.rule,
+    level: sarifLevel(finding.weight),
+    message: { text: finding.message },
+    locations: [
+      {
+        physicalLocation: {
+          artifactLocation: { uri: sarifUri(finding.file) },
+          region: { startLine: finding.line ?? 1 },
+        },
+      },
+    ],
+  }));
+
+  const log = {
+    $schema: SARIF_SCHEMA,
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'slop-check',
+            ...(options.version ? { version: options.version } : {}),
+            informationUri: REPO_URL,
+            rules: [...rulesById.values()],
+          },
+        },
+        results,
+      },
+    ],
+  };
+  return `${JSON.stringify(log, null, 2)}\n`;
+}
+
 export function formatJson(result, options = {}) {
   const maxScore = options.maxScore ?? null;
   const failOn = options.failOn ?? null;

@@ -211,10 +211,19 @@ slop-check checks these languages and file types:
 
 | Comment style | Languages |
 | --- | --- |
-| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, C#, PHP, Groovy, Zig, Solidity |
+| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, C#, PHP, Groovy, Zig, Solidity, SCSS, Less |
+| `/* */` | CSS |
+| `<!-- -->`, plus `<script>` and `<style>` blocks | HTML, Vue, Svelte |
 | `#` | Python, Ruby, Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform, R, Perl, Elixir, Julia, Dockerfile |
 | `--` | SQL, Lua, Haskell |
 | Text | Markdown, MDX and plain text (buzzwords, plus template placeholders in Markdown) |
+
+In HTML, Vue and Svelte files, a `<script>` block is read as JavaScript (TypeScript with
+`lang="ts"`) and a `<style>` block as CSS (SCSS or Less with `lang="scss"` or `lang="less"`).
+Text and tags on the page are content, so only their `<!-- -->` comments are read.
+The block a change sits in is found from the whole file. With `--stdin` only the diff's added
+lines are seen, so a change inside a `<script>` or `<style>` block is read as script or style
+only when the diff adds its opening tag too.
 
 A few rules need to understand the code itself. `empty-catch` knows
 `catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C#, C++, Dart and PHP,
@@ -308,14 +317,14 @@ To use slop-check with the [pre-commit](https://pre-commit.com) framework, add t
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.4.0
+    rev: v1.5.0
     hooks:
       - id: slop-check
         args: [--max-score, '30']
 ```
 
-To check commit messages too, add the `slop-check-commit-msg` hook under `hooks`. It
-ships in the first release after v1.4.0, so set `rev` to that tag or a later one:
+To check commit messages too, add the `slop-check-commit-msg` hook under `hooks`. It needs
+`rev: v1.5.0` or later:
 
 ```yaml
       - id: slop-check-commit-msg
@@ -336,7 +345,7 @@ findings without a score limit, set `verbose: true` on the hook:
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.4.0
+    rev: v1.5.0
     hooks:
       - id: slop-check
         verbose: true
@@ -441,7 +450,7 @@ slop-check [base]          check the current branch against base
   --stdin                  read a unified diff from standard input
   --json                   print JSON instead of text
   --badge                  print a README badge for this score
-  --format gitlab          print a GitLab Code Quality report (JSON)
+  --format <name>          print a report in gitlab or sarif format
   --max-score <n>          exit 1 if the score is above n
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
   --ignore <glob>          skip paths matching glob (repeatable)
@@ -500,6 +509,41 @@ slop-check:
 
 Commit-level findings have no file and line, so they are not in the report. `--format` cannot be combined
 with `--json` or `--badge`; use one of them per run.
+
+## GitHub code scanning (SARIF)
+
+`--format sarif` prints a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log
+that GitHub code scanning reads: one result per file finding, with the rule id, the message, the file and the
+line. The level is `error` for weight 5 and above, `warning` for 3 and above, else `note`, the same split as
+`high`, `medium` and `low`. Each rule links to its section in [docs/rules.md](docs/rules.md).
+
+Code scanning compares a pull request's alerts with the base branch's, so check every file with `--all`, on
+pull requests and on pushes to the default branch:
+
+```yaml
+name: slop-check
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  slop-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: npx @tisankan/slop-check --all --format sarif > slop-check.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: slop-check.sarif
+```
+
+With no base and no `--all`, slop-check finds no base branch in the one-commit checkout and the report comes
+out empty. Commit-level findings have no file and line, so they are not in the report.
 
 ## FAQ
 

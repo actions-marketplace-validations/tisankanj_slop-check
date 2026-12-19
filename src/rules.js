@@ -8,7 +8,7 @@ const MEDIUM = 3;
 const LOW = 1;
 
 const TYPESCRIPT_EXTENSIONS = ['ts', 'tsx', 'mts', 'cts'];
-const JAVASCRIPT_EXTENSIONS = ['js', 'jsx', 'mjs', 'cjs', ...TYPESCRIPT_EXTENSIONS];
+const JAVASCRIPT_EXTENSIONS = ['js', 'jsx', 'mjs', 'cjs', ...TYPESCRIPT_EXTENSIONS, 'vue', 'svelte'];
 
 // A test that cannot fail tests nothing (#186). The assertions name the literal
 // `true`; `expect(result).toBe(true)` and `assert result` compare a real value

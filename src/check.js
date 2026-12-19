@@ -1,6 +1,6 @@
 // Runs the enabled rules over one file's added lines.
 
-import { BLOCK_LINE_STAR, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, tracksMultilineStrings } from './comments.js';
+import { BLOCK_LINE_STAR, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, tracksMultilineStrings } from './comments.js';
 import { getLanguage, getRuleExtension, isExampleFile, isTestFile } from './languages.js';
 import { RULES, withoutJsxTextLines } from './rules.js';
 
@@ -230,6 +230,7 @@ function readComments(lines, style, extension = '') {
   const tracksStrings = tracksMultilineStrings(extension);
   let stringState = null;
   let inBlock = false;
+  let inHtmlBlock = false;
   let inPod = false;
   let inEnd = false;
   let previousNumber = null;
@@ -238,6 +239,7 @@ function readComments(lines, style, extension = '') {
     const contiguous = previousNumber !== null && line.number === previousNumber + 1;
     if (!contiguous) {
       inBlock = false;
+      inHtmlBlock = false;
       inPod = false;
       stringState = tracksStrings ? { quote: null, interpolation: [], inBlock: false, heredocs: [], blockDepth: 0 } : null;
     }
@@ -302,22 +304,42 @@ function readComments(lines, style, extension = '') {
       inBlock = !trimmed.includes('*/');
       continue;
     }
-    if (!inString && style === 'slash' && trimmed.startsWith('/*')) {
+    if (inHtmlBlock) {
+      result.push({
+        comment: line.text.replace(/--!?>\s*$/, '').trim(),
+        isCommentLine: true,
+        isDoc: false,
+      });
+      inHtmlBlock = findHtmlCommentEnd(trimmed) === -1;
+      continue;
+    }
+    if (!inString && (style === 'slash' || style === 'css') && trimmed.startsWith('/*')) {
       inBlock = !trimmed.slice(2).includes('*/');
+    }
+    if (!inString && style === 'html' && trimmed.startsWith('<!--')) {
+      inHtmlBlock = findHtmlCommentEnd(trimmed, 4) === -1;
     }
 
     // Outside a tracked block, a `*` line right below plain code continues that code
     // (`price` then `* quantity`), since a comment block would have opened above it (#34).
     // With no code line above, it may sit inside a block the change did not touch.
-    const starIsCode = style === 'slash' && afterCode && trimmed.startsWith('*') && !trimmed.startsWith('*/');
+    const starStyle = style === 'slash' || style === 'css';
+    const starIsCode = starStyle && afterCode && trimmed.startsWith('*') && !trimmed.startsWith('*/');
     const comment = commentOf(starIsCode ? line.text.replace(LEADING_STAR, '$1 ') : line.text, style, extension, stringState);
     if (stringState?.inBlock) {
       inBlock = true;
       stringState.inBlock = false;
     }
-    const markers = { slash: ['//', '/*'], hash: ['#'], dash: ['--'], text: [] }[style];
+    const markers = {
+      slash: ['//', '/*'],
+      css: ['/*'],
+      html: ['<!--'],
+      hash: ['#'],
+      dash: ['--'],
+      text: [],
+    }[style];
     const startsWithMarker = !inString && (markers.some((marker) => trimmed.startsWith(marker))
-      || (style === 'slash' && !starIsCode && BLOCK_LINE_STAR.test(trimmed)));
+      || (starStyle && !starIsCode && BLOCK_LINE_STAR.test(trimmed)));
     result.push({ comment, isCommentLine: comment !== null && startsWithMarker, isDoc: false, startsInString: inString });
   }
   return result;
@@ -482,9 +504,162 @@ function readPhpDebugWrappers(file, info, comments) {
   return file.lines.map(({ number }) => wrappers[number - 1]);
 }
 
+// HTML, Vue and Svelte files mix markup with `<script>` and `<style>` blocks. Each block is
+// read in its own syntax. Markup is page content, not code, so only its `<!-- -->` comments
+// are read (#48).
+const MARKUP_STYLES = new Set(['html', 'sfc']);
+const MARKUP = { style: 'html', extension: 'html', isMarkup: true };
+// The `>` may sit on a later line when the attributes wrap.
+const SECTION_TAG = /<(script|style)(?=[\s>/]|$)([^>]*)(>?)/i;
+const SCRIPT_LANGS = new Set(['ts', 'tsx', 'jsx']);
+// A script whose `type` is not JavaScript holds data (`application/ld+json`) or a template
+// (`text/x-template`), so it is read like the markup around it.
+const SCRIPT_TYPE = /\btype\s*=\s*["']?([\w/+.-]+)/i;
+const JAVASCRIPT_TYPES = /^(module|(text|application)\/(javascript|ecmascript|babel|typescript))$/i;
+
+function sectionFor(tag, attributes) {
+  const lang = /\blang\s*=\s*["']?(\w+)/i.exec(attributes)?.[1].toLowerCase();
+  if (tag.toLowerCase() === 'script') {
+    const type = SCRIPT_TYPE.exec(attributes)?.[1];
+    if (type && !JAVASCRIPT_TYPES.test(type)) {
+      return MARKUP;
+    }
+    return { style: 'slash', extension: SCRIPT_LANGS.has(lang) ? lang : 'js', isMarkup: false };
+  }
+  if (lang === 'scss' || lang === 'less') {
+    return { style: 'slash', extension: lang, isMarkup: false };
+  }
+  return { style: 'css', extension: 'css', isMarkup: false };
+}
+
+// Blanks out `<!-- -->` comments, so a tag inside one is not read. A comment can run over
+// several lines.
+function hideHtmlComments(text, inComment) {
+  let visible = '';
+  let at = 0;
+  let commentOpen = inComment;
+  while (at < text.length) {
+    if (commentOpen) {
+      const end = findHtmlCommentEnd(text, at);
+      const stop = end === -1 ? text.length : end;
+      visible += ' '.repeat(stop - at);
+      at = stop;
+      commentOpen = end === -1;
+    } else {
+      const start = text.indexOf('<!--', at);
+      const stop = start === -1 ? text.length : start;
+      visible += text.slice(at, stop);
+      at = stop;
+      commentOpen = start !== -1;
+    }
+  }
+  return { text: visible, inComment: commentOpen };
+}
+
+function openBlock(name, attributes) {
+  return { section: sectionFor(name, attributes), close: new RegExp(`</${name}\\s*>`, 'i') };
+}
+
+// A line that holds a `<script>` or `<style>` tag counts as markup, so a block that opens and
+// closes on one line is markup too. One line can close a block and open the next one. A tag
+// inside an HTML comment is commented out, so it opens nothing.
+function findMarkupSections(lines) {
+  const sections = [];
+  let open = null;
+  let opener = null;
+  let inComment = false;
+  for (const { text } of lines) {
+    if (open !== null && !open.close.test(text)) {
+      sections.push(open.section);
+      continue;
+    }
+    sections.push(MARKUP);
+    let at = 0;
+    while (at < text.length) {
+      if (open !== null) {
+        const close = open.close.exec(text.slice(at));
+        if (close === null) {
+          break;
+        }
+        at += close.index + close[0].length;
+        open = null;
+      } else if (opener !== null) {
+        // An opening tag can wrap its attributes over several lines.
+        const end = text.indexOf('>', at);
+        opener.attributes += ` ${text.slice(at, end === -1 ? text.length : end)}`;
+        if (end === -1) {
+          break;
+        }
+        at = end + 1;
+        open = openBlock(opener.name, opener.attributes);
+        opener = null;
+      } else {
+        const visible = hideHtmlComments(text.slice(at), inComment);
+        const tag = SECTION_TAG.exec(visible.text);
+        if (tag === null) {
+          inComment = visible.inComment;
+          break;
+        }
+        inComment = false;
+        at += tag.index + tag[0].length;
+        if (tag[3]) {
+          open = openBlock(tag[1], tag[2]);
+        } else {
+          opener = { name: tag[1], attributes: tag[2] };
+        }
+      }
+    }
+  }
+  return sections;
+}
+
+function readMarkupLineData(lines, needsCode) {
+  const sections = findMarkupSections(lines);
+  const data = [];
+  let start = 0;
+  for (let end = 1; end <= lines.length; end += 1) {
+    if (end < lines.length && sections[end] === sections[start]) {
+      continue;
+    }
+    const part = lines.slice(start, end);
+    const { style, extension, isMarkup } = sections[start];
+    const partData = readComments(part, style, extension);
+    const isScript = !isMarkup && style === 'slash';
+    const code = needsCode && isScript ? readJavaScriptCode(part, extension) : null;
+    const jsxCode = code ? withoutJsxTextLines(code, extension) : null;
+    partData.forEach((entry, index) => {
+      if (!needsCode) {
+        data.push({ ...entry, isMarkup });
+        return;
+      }
+      data.push({ ...entry, isMarkup, code: code ? code[index] : '', jsxCode: jsxCode ? jsxCode[index] : '' });
+    });
+    start = end;
+  }
+  return data;
+}
+
+// A markup line shows the rules only its `<!-- -->` comments, so text on the page is not read
+// as code.
+function keepHtmlComments(text) {
+  let kept = '';
+  let at = 0;
+  for (const match of text.matchAll(/<!--[\s\S]*?(?:--!?>|$)/g)) {
+    kept += ' '.repeat(match.index - at) + match[0];
+    at = match.index + match[0].length;
+  }
+  return kept + ' '.repeat(text.length - at);
+}
+
 function readAddedLineData(file, info, needsCode) {
-  const useSource = file.sourceLines && file.lines.every(({ number, text }) => file.sourceLines[number - 1]?.text === text);
-  const lines = useSource ? file.sourceLines : file.lines;
+  // A hunk inside a `<script>` block needs the lines above it to know it is script.
+  const source = MARKUP_STYLES.has(info.style) ? file.markerLines || file.sourceLines : file.sourceLines;
+  const useSource = source && file.lines.every(({ number, text }) => source[number - 1]?.text === text);
+  const lines = useSource ? source : file.lines;
+  if (MARKUP_STYLES.has(info.style)) {
+    const markupData = readMarkupLineData(lines, needsCode);
+    return useSource ? file.lines.map(({ number }) => markupData[number - 1]) : markupData;
+  }
   // Unchanged lines supply lexical context, but are not passed to the rules.
   const data = readComments(lines, info.style, info.extension);
   if (needsCode) {
@@ -537,6 +712,9 @@ export function checkFile(file, allEnabled) {
     if (line.text.length > MAX_LINE_LENGTH || ignored === 'all') {
       continue;
     }
+    if (comments[i].isMarkup && comments[i].comment === null) {
+      continue;
+    }
 
     // A rule may only look ahead at a line this change also added, right below.
     const following = file.lines[i + 1];
@@ -559,7 +737,8 @@ export function checkFile(file, allEnabled) {
     // The line right above, when this change added it too. A rule that reads a header (a
     // Python `def test_...:`) needs it; unlike `next` it carries no comment data.
     const above = previous && previous.number === line.number - 1 ? { number: previous.number, text: previous.text } : null;
-    const baseCtx = { text: line.text, ...comments[i], previousIsComment, previous: above, next, lookahead: readLookahead(file.lines, comments, i), file: activeInfo, debugWrappers: debugWrappers ? debugWrappers[i] : null };
+    const text = comments[i].isMarkup && !comments[i].isCommentLine ? keepHtmlComments(line.text) : line.text;
+    const baseCtx = { text, ...comments[i], previousIsComment, previous: above, next, lookahead: readLookahead(file.lines, comments, i), file: activeInfo, debugWrappers: debugWrappers ? debugWrappers[i] : null };
     const lineComments = comments[i].comments;
     const contexts = lineComments && lineComments.length > 1
       ? lineComments.map((comment) => ({ ...baseCtx, comment }))
