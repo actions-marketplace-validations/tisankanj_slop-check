@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync, appendFileSync, mkdirSync, symlinkSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { makePathFilter, runCheck } from '../src/run.js';
-import { SlopCheckError } from '../src/git.js';
+import { git as runGit, SlopCheckError } from '../src/git.js';
 import { makeTempDir } from './helpers.js';
 
 function git(cwd, ...args) {
@@ -281,6 +281,26 @@ test('renamed files are not treated as new even when diff.renames is off', (t) =
   git(dir, 'mv', 'old.js', 'new.js');
   git(dir, 'commit', '-q', '-m', 'refactor: rename');
   assert.deepEqual(runCheck({ cwd: dir, mode: 'branch' }).findings, []);
+});
+
+test('branch mode explains when the branch and base have no common history', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'switch', '--orphan', 'fresh-start');
+  commitFile(dir, 'independent.js', 'const b = 2;\n');
+
+  assert.throws(
+    () => runCheck({ cwd: dir, mode: 'branch', ref: 'main' }),
+    (error) => error instanceof SlopCheckError &&
+      error.message === 'HEAD and "main" share no history. Choose another base or use --all.',
+  );
+});
+
+test('a git command that produces no stderr has no empty or raw error suffix', (t) => {
+  const dir = makeRepo(t);
+  assert.throws(
+    () => runGit(['show-ref', '--verify', '--quiet', 'refs/heads/missing'], dir),
+    { name: 'Error', message: 'git show-ref failed' },
+  );
 });
 
 test('a shallow clone gets a hint about fetching full history', (t) => {

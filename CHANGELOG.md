@@ -7,6 +7,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- Explain when a branch and its base share no Git history, and suggest a different base or `--all`.
 - `isExampleFile` now requires a name before `.example` or `.sample` (`*.example.*`, `*.sample.*`,
   and `.env.example`), so files named `example.js` or `sample.js` are still checked.
 - Warn when config globs use brace lists or leading negation. `[` and `]` still match

@@ -24,11 +24,13 @@ export function git(args, cwd) {
       maxBuffer: 256 * 1024 * 1024,
     });
   } catch (error) {
-    const stderr = String(error.stderr || error.message);
+    const stderr = String(error.stderr ?? '').trim();
     if (stderr.includes('not a git repository')) {
       throw new SlopCheckError('not inside a git repository');
     }
-    throw new SlopCheckError(`git ${args[0]} failed: ${stderr.trim().split('\n')[0]}`);
+    const detail = stderr.split('\n')[0];
+    const message = detail ? `: ${detail}` : '';
+    throw new SlopCheckError(`git ${args[0]} failed${message}`, { cause: error });
   }
 }
 
@@ -81,6 +83,9 @@ function mergeBase(cwd, ref) {
   } catch (error) {
     if (isShallowRepository(cwd)) {
       throw new SlopCheckError(SHALLOW_HINT);
+    }
+    if (error.cause?.status === 1 && !String(error.cause.stderr ?? '').trim()) {
+      throw new SlopCheckError(`HEAD and "${ref}" share no history. Choose another base or use --all.`);
     }
     throw error;
   }
