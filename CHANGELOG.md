@@ -5,6 +5,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Documentation
+
+- The pre-commit section says the `slop-check` hook only checks staged changes, so it checks
+  nothing under `pre-commit run --all-files` or `--from-ref`/`--to-ref`, and shows a CI job that
+  checks a branch instead.
+
 ### Fixed
 
 - `isExampleFile` now requires a name before `.example` or `.sample` (`*.example.*`, `*.sample.*`,
