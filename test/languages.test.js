@@ -80,6 +80,10 @@ test('isTestFile knows Rust unit test module files (#148)', () => {
 test('isExampleFile', () => {
   assert.equal(isExampleFile('.env.example'), true);
   assert.equal(isExampleFile('config/app.sample.json'), true);
+  assert.equal(isExampleFile('config.sample.json'), true);
+  assert.equal(isExampleFile('src/user.example.js'), true);
+  assert.equal(isExampleFile('src/example.js'), false);
+  assert.equal(isExampleFile('src/sample.js'), false);
   assert.equal(isExampleFile('src/examples.js'), false);
   // A runnable sample lives in a folder as often as in a named file (#73).
   for (const path of ['examples/basic/index.js', 'demo/app.js', 'fixtures/config.js', 'samples/a.js', 'demos/a.js', 'example/a.js', 'app/Example/Thing.ts']) {

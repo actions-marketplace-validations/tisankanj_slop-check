@@ -198,6 +198,16 @@ function readRules(rawRules, knownIds, warnings, location) {
   return rules;
 }
 
+// `[` and `]` get no warning: they match themselves, so a route folder such as Next.js
+// `app/[slug]/` can be listed as it is, and a warning there could not be acted on.
+function warnUnsupportedGlobs(patterns, warnings, location) {
+  for (const pattern of patterns) {
+    if (pattern.startsWith('!') || /[{}]/.test(pattern)) {
+      warnings.push(`pattern "${pattern}" in ${location} uses unsupported glob syntax; use **, * or ?`);
+    }
+  }
+}
+
 function readOverrides(rawOverrides, knownIds, warnings) {
   if (rawOverrides === undefined) {
     return [];
@@ -229,6 +239,10 @@ function readOverrides(rawOverrides, knownIds, warnings) {
       && entry.files.every((item) => typeof item === 'string' && item !== '');
     if (!hasFiles) {
       warnings.push(`"files" in ${location} must be a non-empty list of patterns`);
+    }
+
+    if (hasFiles) {
+      warnUnsupportedGlobs(entry.files, warnings, location);
     }
 
     let rules = {};
@@ -286,6 +300,7 @@ export function loadConfig(rootDir) {
     const isList = Array.isArray(raw.ignore) && raw.ignore.every((item) => typeof item === 'string');
     if (isList) {
       config.ignore = raw.ignore;
+      warnUnsupportedGlobs(raw.ignore, config.warnings, CONFIG_FILE);
     } else {
       config.warnings.push(`"ignore" in ${CONFIG_FILE} must be a list of patterns`);
     }

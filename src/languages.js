@@ -93,7 +93,8 @@ const JVM_SOURCE_FOLDERS = ['java', 'kotlin', 'scala', 'groovy'];
 
 export function isExampleFile(path) {
   const parts = baseName(path).toLowerCase().split('.');
-  if (parts.includes('example') || parts.includes('sample')) {
+  const suffixParts = parts.slice(1);
+  if (suffixParts.includes('example') || suffixParts.includes('sample')) {
     return true;
   }
   // Runnable samples live in a folder as often as in a named file: `examples/basic/index.js`,
