@@ -312,6 +312,13 @@ function main() {
   if (failOnHit) {
     process.stderr.write(`slop-check: a ${worst} finding is at or above --fail-on ${failOn}\n`);
   }
+  // The text report already prints the reason; the machine-readable outputs
+  // go to a file in CI, so without this line the job log shows a red step
+  // with no explanation.
+  const machineReadable = flags.format === 'gitlab' || flags.format === 'sarif' || flags.json || flags.badge;
+  if (scoreLimitHit && machineReadable) {
+    process.stderr.write(`slop-check: score ${result.score} is above --max-score ${maxScore}\n`);
+  }
 
   if (flags.format === 'gitlab') {
     process.stdout.write(formatGitlab(result));
