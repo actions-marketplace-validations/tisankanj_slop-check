@@ -59,6 +59,25 @@ test('--max-score fails when the score is above it', (t) => {
   assert.doesNotMatch(pass.stdout, /above the limit/);
 });
 
+test('--max-score explains the failure on stderr for machine-readable output', (t) => {
+  const dir = makeDirtyBranch(t);
+  for (const args of [['--format', 'gitlab'], ['--format', 'sarif'], ['--badge'], ['--json']]) {
+    const { code, stderr } = run(dir, [...args, '--max-score', '0']);
+    assert.equal(code, 1, args.join(' '));
+    assert.match(stderr, /slop-check: score 25 is above --max-score 0/, args.join(' '));
+  }
+
+  // The text report already prints the reason, so stderr stays clean there.
+  const text = run(dir, ['--max-score', '0']);
+  assert.equal(text.code, 1);
+  assert.doesNotMatch(text.stderr, /above --max-score/);
+
+  // Under the limit, nothing is printed either.
+  const passing = run(dir, ['--json', '--max-score', '25']);
+  assert.equal(passing.code, 0);
+  assert.doesNotMatch(passing.stderr, /above --max-score/);
+});
+
 test('--max-score only accepts digits', (t) => {
   const dir = makeDirtyBranch(t);
   for (const value of ['', '0x1e', '1e1', 'high', '101']) {
