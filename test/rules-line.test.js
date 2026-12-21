@@ -380,6 +380,8 @@ test('checks each Python suppression on a line once per rule (#257)', () => {
   assert.deepEqual(findings('x = f()  # noqa  # type: ignore'), both);
   assert.deepEqual(findings('x = f()  # type: ignore[attr-defined]  # noqa: E501'), []);
   assert.deepEqual(findings('x = f()  # type: ignore[attr-defined]\t# NOQA'), ['lint-escape']);
+  assert.deepEqual(findings('from vendor import helper  # type: ignore [import-untyped]  # noqa'), ['lint-escape']);
+  assert.deepEqual(findings('x = f()  # type: ignore [attr-defined]  # noqa: E501'), []);
   assert.deepEqual(findings('x = f()  # noqa: E501  # type: ignore'), ['type-escape']);
   assert.deepEqual(findings('x = f()  # type: ignore  # missing stubs'), ['type-escape']);
   assert.deepEqual(findings('x = f()  # noqa  # noqa'), ['lint-escape']);
