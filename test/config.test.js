@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { matchGlob, loadConfig, enabledRules, isIgnored } from '../src/config.js';
+import { matchGlob, loadConfig, enabledRules, isIgnored, KNOWN_KEYS, ALLOWED_KEYS } from '../src/config.js';
+import { RULES } from '../src/rules.js';
 import { makeTempDir } from './helpers.js';
 
 function dirWithConfig(t, content) {
@@ -324,4 +325,22 @@ test('config does not warn about [ and ], which match themselves', (t) => {
   }));
   const { warnings } = loadConfig(dir);
   assert.deepEqual(warnings, []);
+});
+
+test('JSON Schema stays in sync with KNOWN_KEYS, ALLOWED_KEYS and RULES (#280)', () => {
+  const schema = JSON.parse(readFileSync(new URL('../schema/slopcheckrc.schema.json', import.meta.url), 'utf8'));
+  const schemaKeys = Object.keys(schema.properties).sort();
+  const expectedKeys = [...KNOWN_KEYS, ...ALLOWED_KEYS].sort();
+  assert.deepEqual(schemaKeys, expectedKeys);
+
+  const schemaRuleIds = Object.keys(schema.$defs.rules.properties).sort();
+  const expectedRuleIds = RULES.map((rule) => rule.id).sort();
+  assert.deepEqual(schemaRuleIds, expectedRuleIds);
+
+  for (const id of expectedRuleIds) {
+    assert.deepEqual(schema.$defs.rules.properties[id].enum, ['on', 'off']);
+  }
+
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.ok(pkg.files.includes('schema'));
 });

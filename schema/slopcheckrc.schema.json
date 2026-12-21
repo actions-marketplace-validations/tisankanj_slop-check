@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.5.0/schema/slopcheckrc.schema.json",
+  "title": "slop-check configuration",
+  "description": "Configuration file (.slopcheckrc.json) for @tisankan/slop-check.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "URL or path to this JSON Schema."
+    },
+    "rules": {
+      "$ref": "#/$defs/rules",
+      "description": "Enable or disable individual rules."
+    },
+    "ignore": {
+      "type": "array",
+      "description": "Additional glob patterns to exclude from checking.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "overrides": {
+      "type": "array",
+      "description": "Override rule settings for matching file globs.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "files",
+          "rules"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "rules": {
+            "$ref": "#/$defs/rules"
+          }
+        }
+      }
+    },
+    "maxScore": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Fail with exit code 1 when the score is above this limit."
+    },
+    "failOn": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "description": "Fail with exit code 1 when any finding is at or above this severity."
+    }
+  },
+  "$defs": {
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "empty-catch": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Error swallowed. Log it, handle it, or let it throw."
+        },
+        "focused-test": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Remove the test focus so the other tests run too."
+        },
+        "placeholder-code": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Unfinished code pasted from a chat."
+        },
+        "placeholder-test": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "This test cannot fail, so it checks nothing."
+        },
+        "catch-rethrow": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "This try/catch does nothing. Remove it."
+        },
+        "debug-leftover": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Debug output left behind."
+        },
+        "type-escape": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "The type checker was silenced instead of satisfied."
+        },
+        "lint-escape": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Linter silenced without naming a rule. Name the rule or fix the warning."
+        },
+        "change-history-comment": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Comments describe the code, not your edit. Put history in the commit."
+        },
+        "narration-comment": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "The AI is talking to you, not to the next reader."
+        },
+        "disclaimer-comment": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "If it matters in production, do it now or open an issue."
+        },
+        "placeholder-value": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Placeholder value left in real code."
+        },
+        "restating-comment": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Comment repeats the next line. Say why, or delete it."
+        },
+        "emoji-in-code": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Emoji in code or logs."
+        },
+        "em-dash": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "The em dash is the best-known sign of unedited AI text."
+        },
+        "buzzword": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Marketing words where plain words would do."
+        },
+        "ai-attribution": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Tool credit in the commit message."
+        }
+      }
+    }
+  }
+}

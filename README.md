@@ -265,6 +265,7 @@ Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.5.0/schema/slopcheckrc.schema.json",
   "rules": { "em-dash": "on", "restating-comment": "off" },
   "ignore": ["docs/legacy/**", "**/*.generated.ts"],
   "overrides": [
