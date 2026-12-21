@@ -200,6 +200,22 @@ test('--ignore skips matching paths in addition to config ignore', (t) => {
   assert.deepEqual(parsed.findings.map((f) => f.file), ['keep.js']);
 });
 
+test('--all checks Makefiles, Containerfiles and Objective-C comments', (t) => {
+  const dir = makeRepo(t);
+  const narration = "I've added the build step";
+  commitFile(dir, 'Makefile', '# ' + narration + '\napp:\n\t# ' + narration + '\n\tcc -o app main.c\n');
+  commitFile(dir, 'app.mk', '# ' + narration + '\n');
+  commitFile(dir, 'Containerfile', 'FROM node:22\n# ' + narration + '\nRUN npm ci\n');
+  commitFile(dir, 'main.m', '// ' + narration + '\nint main(void) { return 0; }\n');
+  commitFile(dir, 'bridge.mm', '// ' + narration + '\n');
+
+  const { code, stdout } = run(dir, ['--all', '--json']);
+  assert.equal(code, 0);
+  const parsed = JSON.parse(stdout);
+  assert.deepEqual(parsed.findings.map((finding) => finding.file).sort(),
+    ['Containerfile', 'Makefile', 'app.mk', 'bridge.mm', 'main.m']);
+});
+
 test('an unexpected crash exits 2 and still prints its stack trace', (t) => {
   const dir = makeTempDir(t, 'slop-check-crash-');
   cpSync(fileURLToPath(new URL('../bin', import.meta.url)), join(dir, 'bin'), { recursive: true });

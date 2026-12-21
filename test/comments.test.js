@@ -115,6 +115,13 @@ test('finds hash comments and ignores # inside strings', () => {
   assert.equal(getComment('#!/usr/bin/env python', 'hash'), null);
 });
 
+test('reads Make comments outside tab-prefixed recipes', () => {
+  assert.equal(getComment('# build settings', 'hash', 'mk'), 'build settings');
+  assert.equal(getComment('CC = cc # override in CI', 'hash', 'mk'), 'override in CI');
+  assert.equal(getComment('\t# part of the recipe', 'hash', 'mk'), null);
+  assert.equal(getComment('\tcc -o app main.c # shell text', 'hash', 'mk'), null);
+});
+
 test('finds dash comments', () => {
   assert.equal(getComment('-- hi', 'dash'), 'hi');
 });

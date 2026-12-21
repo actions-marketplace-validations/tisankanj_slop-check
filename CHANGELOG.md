@@ -5,6 +5,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Added
+
+- Check Makefiles, Containerfiles, and Objective-C and Objective-C++ source files for leftover comments.
+
 ### Fixed
 
 - `isExampleFile` now requires a name before `.example` or `.sample` (`*.example.*`, `*.sample.*`,

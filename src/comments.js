@@ -769,6 +769,10 @@ export function readHashBlockLine(text, extension, state) {
 }
 
 export function getComment(text, style, extension = '', state = null) {
+  // Make passes a tab-prefixed recipe line to the shell instead of parsing it as Make syntax.
+  if (style === 'hash' && extension === 'mk' && text.startsWith('\t')) {
+    return null;
+  }
   const trimmed = text.trimStart();
 
   if (style === 'html' && !state?.quote) {
