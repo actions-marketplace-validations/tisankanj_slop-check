@@ -103,3 +103,13 @@ test('isTestFile knows Go, Python and Ruby test layouts', () => {
   }
   assert.equal(isTestFile('src/contest.py'), false);
 });
+
+
+test('isTestFile knows testdata, __fixtures__ and type test files', () => {
+  for (const path of ['testdata/main.go', '__fixtures__/bad.js', 'src/types.test-d.ts', 'src/types.spec-d.ts']) {
+    assert.equal(isTestFile(path), true, path);
+  }
+  for (const path of ['testdata-tools/main.go', 'src/real.ts', 'src/contest-d.ts']) {
+    assert.equal(isTestFile(path), false, path);
+  }
+});
