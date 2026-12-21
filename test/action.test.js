@@ -988,3 +988,23 @@ test('an untracked file a workflow step wrote is not scored as part of the pull 
   assert.doesNotMatch(summary, /build-output\.js/);
   assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\n');
 });
+
+
+test('paths narrows the Action to one package and keeps a separate comment', async (t) => {
+  const { repo, env, baseSha } = setup(t, { inputs: { INPUT_PATHS: 'packages/a' } });
+  mkdirSync(join(repo, 'packages', 'a'), { recursive: true });
+  mkdirSync(join(repo, 'packages', 'b'), { recursive: true });
+  commitFile(repo, 'packages/a/index.js', 'export const ok = 1;\n');
+  commitFile(repo, 'packages/b/index.js', 'try {\n  run();\n} catch (e) {}\n');
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ pull_request: { number: 7, base: { sha: baseSha } } }));
+  const { calls, fetchFn } = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  const result = await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 0, failed: false });
+  assert.doesNotMatch(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /packages\/b/);
+  assert.match(calls[1].body.body, /^<!-- slop-check: paths [0-9a-f]{12} -->/);
+
+  const otherEnv = setup(t, { inputs: { INPUT_PATHS: 'packages/b' } });
+  const other = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  await quietly(() => runAction({ env: otherEnv.env, fetchFn: other.fetchFn, cwd: otherEnv.repo }));
+  assert.notEqual(calls[1].body.body.split('\n')[0], other.calls[1].body.body.split('\n')[0]);
+});
