@@ -372,6 +372,25 @@ describe('type-escape', () => {
   });
 });
 
+test('checks each Python suppression on a line once per rule (#257)', () => {
+  const rules = new Set(['type-escape', 'lint-escape']);
+  const findings = (text) => ruleIds('a.py', [text], rules).sort();
+  const both = ['lint-escape', 'type-escape'];
+  assert.deepEqual(findings('x = f()  # type: ignore  # noqa'), both);
+  assert.deepEqual(findings('x = f()  # noqa  # type: ignore'), both);
+  assert.deepEqual(findings('x = f()  # type: ignore[attr-defined]  # noqa: E501'), []);
+  assert.deepEqual(findings('x = f()  # type: ignore[attr-defined]\t# NOQA'), ['lint-escape']);
+  assert.deepEqual(findings('x = f()  # noqa: E501  # type: ignore'), ['type-escape']);
+  assert.deepEqual(findings('x = f()  # type: ignore  # missing stubs'), ['type-escape']);
+  assert.deepEqual(findings('x = f()  # noqa  # noqa'), ['lint-escape']);
+  assert.deepEqual(findings('x = "# type: ignore  # noqa"'), []);
+  assert.deepEqual(findings('# Avoid a bare # noqa'), []);
+  assert.deepEqual(findings('# Noqa-style comments differ from # type: ignore'), []);
+  assert.deepEqual(findings('# type: ignore examples include # noqa'), []);
+  assert.deepEqual(findings('x = f()  # type: ignore  # prefer a specific code over # noqa'), ['type-escape']);
+  assert.deepEqual(findings('"""type: ignore  # noqa"""'), []);
+});
+
 describe('lint-escape', () => {
   test('flags bare lint suppressions (#189)', () => {
     assertFlags('lint-escape', 'a.js', '// eslint-disable-next-line');
