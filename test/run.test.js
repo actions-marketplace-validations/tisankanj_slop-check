@@ -800,10 +800,10 @@ test('a block marker on an unchanged line skips an added line in a language with
 
 test('a marker does not change how other rules read comments in a language without string tracking (#49)', (t) => {
   const dir = makeRepo(t);
-  commitFile(dir, 'A.java', '/*\nnotes\n*/\nclass A {}\n');
+  commitFile(dir, 'A.cs', '/*\nnotes\n*/\nclass A {}\n');
   git(dir, 'checkout', '-q', '-b', 'feature');
-  writeFileSync(join(dir, 'A.java'), '/*\nnotes\nSystem.out.println("debug");\n*/\nclass A {}\n');
-  git(dir, 'add', 'A.java');
+  writeFileSync(join(dir, 'A.cs'), '/*\nnotes\nConsole.WriteLine("debug");\n*/\nclass A {}\n');
+  git(dir, 'add', 'A.cs');
 
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'branch' })), ['debug-leftover']);
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), ['debug-leftover']);
