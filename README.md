@@ -300,17 +300,34 @@ A file or block marker must start a line or follow a comment opener (`//`, `/*`,
 
 ## Git pre-commit hook
 
-```bash
-# .git/hooks/pre-commit
+Save this as `.git/hooks/pre-commit`:
+
+```sh
+#!/bin/sh
 npx --yes @tisankan/slop-check --staged --max-score 30
 ```
 
-To check the commit message before the commit is created, add a `commit-msg` hook too:
+Make the hook executable from the repository root:
 
 ```bash
-# .git/hooks/commit-msg
+chmod +x .git/hooks/pre-commit
+```
+
+To check commit messages too, save this as `.git/hooks/commit-msg`:
+
+```sh
+#!/bin/sh
 npx --yes @tisankan/slop-check --commit-msg "$1" --max-score 0
 ```
+
+```bash
+chmod +x .git/hooks/commit-msg
+```
+
+Try a commit in a temporary repository with a message that triggers a finding.
+The commit-msg hook should print its findings
+and refuse the commit. The pre-commit hook likewise refuses a commit when
+the staged diff exceeds its score limit.
 
 ## pre-commit framework
 
