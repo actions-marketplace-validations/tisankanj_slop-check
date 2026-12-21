@@ -565,6 +565,21 @@ test('caps annotations at 10 and prints highest-weight findings first', async (t
   assert.match(annotations[9], /file=many\.js,line=3,title=restating-comment::/);
 });
 
+test('reports the annotation limit only when file findings exceed it', async (t) => {
+  for (const fileFindings of [10, 11]) {
+    const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+    // The fixture already has one file finding. The commit message adds a non-file finding.
+    commitFile(repo, 'more.js', 'debugger;\n'.repeat(fileFindings - 1), 'feat: supercharge everything');
+    const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), new RegExp(`^findings=${fileFindings + 1}$`, 'm'));
+    assert.equal((output.match(/^::warning file=/gm) || []).length, 10);
+    const notices = output.split('\n').filter((line) => line.startsWith('slop-check: Annotated '));
+    assert.deepEqual(notices, fileFindings === 10 ? [] : [
+      'slop-check: Annotated 10 of 11 file findings. See the job summary for the rest.',
+    ]);
+  }
+});
+
 test('escapes commas and percent signs in file paths for annotations', async (t) => {
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
   commitFile(repo, 'a,b%c.js', 'debugger;\n');
