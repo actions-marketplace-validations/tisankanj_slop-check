@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { enabledRules, loadConfig } from '../src/config.js';
 import { findRepoRoot, SlopCheckError } from '../src/git.js';
-import { formatGitlab, formatJson, formatSarif, formatText } from '../src/report.js';
+import { formatGitlab, formatJson, formatMarkdown, formatSarif, formatText } from '../src/report.js';
 import { RULES } from '../src/rules.js';
 import { runCheck } from '../src/run.js';
 import { badgeMarkdown } from '../src/score.js';
@@ -253,8 +253,8 @@ function main() {
   } else if (positionals.length > 1) {
     throw new SlopCheckError('give at most one base. Run slop-check --help.');
   }
-  if (flags.format !== undefined && flags.format !== 'gitlab' && flags.format !== 'sarif') {
-    throw new SlopCheckError(`unknown --format "${flags.format}". Use --format gitlab or --format sarif.`);
+  if (flags.format !== undefined && flags.format !== 'gitlab' && flags.format !== 'sarif' && flags.format !== 'markdown') {
+    throw new SlopCheckError(`unknown --format "${flags.format}". Use --format gitlab, --format sarif or --format markdown.`);
   }
   if (flags.format && (flags.json || flags.badge)) {
     throw new SlopCheckError('use only one of --format, --json and --badge');
@@ -317,6 +317,8 @@ function main() {
     process.stdout.write(formatGitlab(result));
   } else if (flags.format === 'sarif') {
     process.stdout.write(formatSarif(result, { version: readVersion() }));
+  } else if (flags.format === 'markdown') {
+    process.stdout.write(formatMarkdown(result, { version: readVersion() }));
   } else if (flags.json) {
     process.stdout.write(formatJson(result, { maxScore, failOn, passed }));
   } else if (flags.badge) {
