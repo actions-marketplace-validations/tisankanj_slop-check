@@ -1,48 +1,361 @@
 // Runs the enabled rules over one file's added lines.
 
-import { getComment } from './comments.js';
-import { getExtension, getLanguage, isExampleFile, isTestFile } from './languages.js';
-import { RULES } from './rules.js';
+import { BLOCK_LINE_STAR, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, tracksMultilineStrings } from './comments.js';
+import { getLanguage, getRuleExtension, isExampleFile, isTestFile } from './languages.js';
+import { RULES, withoutJsxTextLines } from './rules.js';
 
 // Very long lines are almost always minified or generated code.
 export const MAX_LINE_LENGTH = 1000;
 const IGNORE_MARKER = 'slop-check-ignore';
+const KNOWN_RULE_IDS = new Set(RULES.map((rule) => rule.id));
+// Stops before `-->` so an HTML comment closing without a space keeps the last rule id.
+const RULE_WORD = String.raw`([a-z0-9]+(?:-[a-z0-9]+)*)(?=-->|$|[^a-z0-9-])`;
+const FIRST_RULE_WORD = new RegExp(`^\\s+${RULE_WORD}`);
+const NEXT_RULE_WORD = new RegExp(`^(?:(\\s*,\\s*)|(\\s+))${RULE_WORD}`);
 
-function commentOf(text, style) {
-  return style === 'text' ? null : getComment(text, style);
+// The rule ids written after a marker: a Set of ids, or 'all' when the marker names none.
+// A line marker, a file marker and a block marker all read their list here (#49).
+function ignoredRulesAfter(text) {
+  let rest = text;
+  const first = FIRST_RULE_WORD.exec(rest);
+  if (!first || !KNOWN_RULE_IDS.has(first[1])) {
+    return 'all';
+  }
+  const ids = new Set([first[1]]);
+  rest = rest.slice(first[0].length);
+  // An unknown word after a comma is skipped, so a typo does not end the list. A space after
+  // that word ends it, so a note such as `empty-catch, the debug-leftover is fine` names no rule.
+  let afterUnknown = false;
+  while (true) {
+    const next = NEXT_RULE_WORD.exec(rest);
+    if (!next) {
+      break;
+    }
+    const afterComma = Boolean(next[1]);
+    if (afterUnknown && !afterComma) {
+      break;
+    }
+    if (!KNOWN_RULE_IDS.has(next[3])) {
+      if (!afterComma) {
+        break;
+      }
+      afterUnknown = true;
+    } else {
+      afterUnknown = false;
+      ids.add(next[3]);
+    }
+    rest = rest.slice(next[0].length);
+  }
+  return ids;
+}
+
+function ignoredRulesFor(text) {
+  // A next-line marker skips the line below it, not its own line.
+  const own = text.replace(new RegExp(`${IGNORE_MARKER}-next-line(?![\\w-])`, 'g'), '');
+  const idx = own.indexOf(IGNORE_MARKER);
+  if (idx === -1) {
+    return null;
+  }
+  return ignoredRulesAfter(own.slice(idx + IGNORE_MARKER.length));
+}
+
+// A file or block marker is read only where it starts a line or follows a comment opener
+// (`//`, `/*`, `*`, `#`, `--`, `<!--`, `{-`), and only as a whole word. Prose that names the marker
+// ("use slop-check-ignore-file to skip"), bold text, quoted names and look-alikes such as
+// `slop-check-ignore-endpoint` are not markers. An opener right after a quote or backtick is
+// text that talks about a comment (`'// slop-check-ignore-file'`), not a comment (#49).
+const AFTER_QUOTE = String.raw`(?<!['"\`][\/*#<!{\[-]{0,4})`;
+const COMMENT_OPENER = String.raw`(?:^[ \t]*|${AFTER_QUOTE}(?:\/\/|\/\*|#|--\[\[|--|<!--|\{-)[ \t]*|${AFTER_QUOTE}\*[ \t]+)`;
+const markerPattern = (kind) => new RegExp(`${COMMENT_OPENER}${IGNORE_MARKER}-${kind}(?![\\w-])`);
+const IGNORE_FILE_PATTERN = markerPattern('file');
+const IGNORE_START_PATTERN = markerPattern('start');
+const IGNORE_END_PATTERN = markerPattern('end');
+const IGNORE_NEXT_LINE_PATTERN = markerPattern('next-line');
+// A start and an end word on one line open no block, even when the end has no opener of its own.
+const IGNORE_END_WORD = new RegExp(`${IGNORE_MARKER}-end(?![\\w-])`);
+
+function readMarker(pattern, text) {
+  const match = pattern.exec(text);
+  return match ? ignoredRulesAfter(text.slice(match.index + match[0].length)) : null;
+}
+
+function mergeIgnored(first, second) {
+  if (!first || !second) {
+    return first || second || null;
+  }
+  if (first === 'all' || second === 'all') {
+    return 'all';
+  }
+  return new Set([...first, ...second]);
+}
+
+// What the file markers of a file turn off for the whole file: null, 'all' or a Set of rule ids.
+export function ignoredRulesForFile(lines) {
+  let ignored = null;
+  for (const line of lines) {
+    ignored = mergeIgnored(ignored, readMarker(IGNORE_FILE_PATTERN, line.text));
+    if (ignored === 'all') {
+      break;
+    }
+  }
+  return ignored;
+}
+
+// Maps the number of each line inside a start/end block to what the block turns off. Blocks do
+// not nest: a second start inside a block does nothing, and the first end closes it. A block
+// with no end runs to the end of the file.
+function findIgnoredBlocks(lines) {
+  const blocks = new Map();
+  let open = null;
+  for (const line of lines) {
+    const start = readMarker(IGNORE_START_PATTERN, line.text);
+    const hasEnd = IGNORE_END_PATTERN.test(line.text) || (start && IGNORE_END_WORD.test(line.text));
+    if (start && hasEnd) {
+      continue;
+    }
+    if (hasEnd) {
+      open = null;
+    } else if (start) {
+      open = open || start;
+    } else if (open) {
+      blocks.set(line.number, open);
+    }
+  }
+  return blocks;
+}
+
+// Maps the number of the line below each next-line marker to what it turns off.
+function findNextLineIgnored(lines) {
+  const ignored = new Map();
+  for (const line of lines) {
+    const rules = readMarker(IGNORE_NEXT_LINE_PATTERN, line.text);
+    if (rules) {
+      ignored.set(line.number + 1, mergeIgnored(ignored.get(line.number + 1), rules));
+    }
+  }
+  return ignored;
+}
+
+function commentOf(text, style, extension, state) {
+  return style === 'text' ? null : getComment(text, style, extension, state);
 }
 
 function cleanBlockLine(text) {
   return text.trim().replace(/^\/?\*+/, '').replace(/\*\/\s*$/, '').trim();
 }
 
+// The `*` that starts a line, after its indent. Only this one is blanked: a later `*`
+// on the line (`* quantity * 2`) is part of the code. A space keeps the columns.
+const LEADING_STAR = /^(\s*)\*/;
+
+const PERL_EXTENSIONS = new Set(['pl', 'pm']);
+const POD_START = /^=[A-Za-z]/;
+const POD_END = /^=cut(?:\s|$)/;
+const PERL_END = /^__(?:END|DATA)__[ \t]*$/;
+
+const PYTHON_HEADER = /^(?:async\s+def|def|class)\b/;
+const DOCSTRING_OPEN = /^[rRuU]?("""|''')/;
+const DOCTEST_PROMPT = /^>>>(?:\s|$)/;
+const DOCTEST_CONTINUATION = /^\.\.\.(?:\s|$)/;
+
+function bracketDepth(code) {
+  const bare = code.replace(/(["'])(?:\\.|(?!\1).)*\1/g, '');
+  return (bare.match(/[([{]/g) || []).length - (bare.match(/[)\]}]/g) || []).length;
+}
+
+// Python explains itself in docstrings, not only `#` comments (#38). A triple-quoted
+// string right after a `def` or `class` header, or at the top of a module, is read as
+// a comment, so the comment rules see it. Doctest lines (`>>>`, and `...` right after
+// one) inside it are documentation, so code rules skip them. Any other triple-quoted
+// string stays code.
+// Returns a step function: the entry for a docstring line, or null for any other line.
+function pythonDocstrings() {
+  let quote = null;
+  let allowed = false;
+  let header = false;
+  let depth = 0;
+  let example = false;
+  // A `...` line continues a doctest only right below a `>>>` line; elsewhere it is
+  // prose, such as "... rest of the class remains the same".
+  function docstringEntry(text) {
+    const trimmed = text.trim();
+    example = DOCTEST_PROMPT.test(trimmed) || (example && DOCTEST_CONTINUATION.test(trimmed));
+    if (trimmed === '' || example) {
+      return { comment: null, isCommentLine: false, isDoc: true };
+    }
+    return { comment: trimmed, isCommentLine: true, isDoc: false, isDocstring: true };
+  }
+
+  return (line, contiguous, trimmed, inString) => {
+    if (!contiguous) {
+      quote = null;
+      header = false;
+      example = false;
+      allowed = line.number === 1;
+    }
+    if (quote) {
+      const end = line.text.indexOf(quote);
+      if (end !== -1) {
+        quote = null;
+      }
+      return docstringEntry(end === -1 ? line.text : line.text.slice(0, end));
+    }
+    if (inString) {
+      allowed = false;
+      return null;
+    }
+    const open = allowed ? DOCSTRING_OPEN.exec(trimmed) : null;
+    if (open) {
+      const rest = trimmed.slice(open[0].length);
+      const end = rest.indexOf(open[1]);
+      quote = end === -1 ? open[1] : null;
+      allowed = false;
+      return docstringEntry(end === -1 ? rest : rest.slice(0, end));
+    }
+    // Blank and `#` lines keep a docstring allowed below them. A header ends where its
+    // brackets close; it may span lines, and `class A: pass` holds its body on one line.
+    if (trimmed !== '' && !trimmed.startsWith('#')) {
+      const code = trimmed.replace(/\s+#.*$/, '');
+      if (PYTHON_HEADER.test(trimmed)) {
+        header = true;
+        depth = 0;
+      }
+      allowed = false;
+      if (header) {
+        depth += bracketDepth(code);
+        if (depth <= 0) {
+          header = false;
+          allowed = code.endsWith(':');
+        }
+      }
+    }
+    return null;
+  };
+}
+
 // Works out which lines are comments, following /* ... */ blocks across lines so
-// code examples inside doc comments are not read as code.
-function readComments(lines, style) {
+// code examples inside doc comments are not read as code. For Perl files, also
+// marks POD blocks (=word ... =cut) and lines at/after __END__ or __DATA__ as
+// documentation so code rules skip them. For Python, reads docstrings as comments.
+function readComments(lines, style, extension = '') {
   const result = [];
+  const isPerl = PERL_EXTENSIONS.has(extension);
+  const docstring = extension === 'py' ? pythonDocstrings() : null;
+  const block = style === 'hash' ? getBlockCommentSyntax(extension) : null;
+  const tracksStrings = tracksMultilineStrings(extension);
+  let stringState = null;
   let inBlock = false;
+  let inHtmlBlock = false;
+  let inPod = false;
+  let inEnd = false;
   let previousNumber = null;
 
   for (const line of lines) {
-    if (previousNumber !== null && line.number !== previousNumber + 1) {
+    const contiguous = previousNumber !== null && line.number === previousNumber + 1;
+    if (!contiguous) {
       inBlock = false;
+      inHtmlBlock = false;
+      inPod = false;
+      stringState = tracksStrings ? { quote: null, interpolation: [], inBlock: false, heredocs: [], blockDepth: 0 } : null;
     }
+    const above = result[result.length - 1];
+    const afterCode = contiguous && above.comment === null && !above.isDoc;
     previousNumber = line.number;
     const trimmed = line.text.trim();
 
+    if (stringState?.heredocs.length) {
+      const { word, indent } = stringState.heredocs[0];
+      let terminator = line.text;
+      if (indent && extension === 'rb') {
+        terminator = terminator.replace(/^[ \t]*/, '');
+      } else if (indent === '-') {
+        terminator = terminator.replace(/^\t*/, '');
+      }
+      if (terminator === word) {
+        stringState.heredocs.shift();
+      }
+      result.push({ comment: null, isCommentLine: false, isDoc: false });
+      continue;
+    }
+
+    const inString = Boolean(stringState?.quote);
+    const docstringLine = docstring && docstring(line, contiguous, trimmed, inString);
+    if (docstringLine) {
+      result.push(docstringLine);
+      continue;
+    }
+
+    if (isPerl) {
+      if (inEnd) {
+        result.push({ comment: null, isCommentLine: false, isDoc: true });
+        continue;
+      }
+      if (inPod) {
+        result.push({ comment: null, isCommentLine: false, isDoc: true });
+        if (POD_END.test(line.text)) {
+          inPod = false;
+        }
+        continue;
+      }
+      if (PERL_END.test(line.text)) {
+        inEnd = true;
+        result.push({ comment: null, isCommentLine: false, isDoc: true });
+        continue;
+      }
+      if (POD_START.test(line.text)) {
+        inPod = !POD_END.test(line.text);
+        result.push({ comment: null, isCommentLine: false, isDoc: true });
+        continue;
+      }
+    }
+
+    if (block) {
+      result.push(readHashBlockLine(line.text, extension, stringState));
+      continue;
+    }
+
     if (inBlock) {
-      result.push({ comment: cleanBlockLine(line.text), isCommentLine: true });
+      result.push({ comment: cleanBlockLine(line.text), isCommentLine: true, isDoc: false });
       inBlock = !trimmed.includes('*/');
       continue;
     }
-    if (style === 'slash' && trimmed.startsWith('/*')) {
+    if (inHtmlBlock) {
+      result.push({
+        comment: line.text.replace(/--!?>\s*$/, '').trim(),
+        isCommentLine: true,
+        isDoc: false,
+      });
+      inHtmlBlock = findHtmlCommentEnd(trimmed) === -1;
+      continue;
+    }
+    if (!inString && (style === 'slash' || style === 'css') && trimmed.startsWith('/*')) {
       inBlock = !trimmed.slice(2).includes('*/');
     }
+    if (!inString && style === 'html' && trimmed.startsWith('<!--')) {
+      inHtmlBlock = findHtmlCommentEnd(trimmed, 4) === -1;
+    }
 
-    const comment = commentOf(line.text, style);
-    const markers = { slash: ['//', '/*', '*'], hash: ['#'], dash: ['--'], text: [] }[style];
-    const startsWithMarker = markers.some((marker) => trimmed.startsWith(marker));
-    result.push({ comment, isCommentLine: comment !== null && startsWithMarker });
+    // Outside a tracked block, a `*` line right below plain code continues that code
+    // (`price` then `* quantity`), since a comment block would have opened above it (#34).
+    // With no code line above, it may sit inside a block the change did not touch.
+    const starStyle = style === 'slash' || style === 'css';
+    const starIsCode = starStyle && afterCode && trimmed.startsWith('*') && !trimmed.startsWith('*/');
+    const comment = commentOf(starIsCode ? line.text.replace(LEADING_STAR, '$1 ') : line.text, style, extension, stringState);
+    if (stringState?.inBlock) {
+      inBlock = true;
+      stringState.inBlock = false;
+    }
+    const markers = {
+      slash: ['//', '/*'],
+      css: ['/*'],
+      html: ['<!--'],
+      hash: ['#'],
+      dash: ['--'],
+      text: [],
+    }[style];
+    const startsWithMarker = !inString && (markers.some((marker) => trimmed.startsWith(marker))
+      || (starStyle && !starIsCode && BLOCK_LINE_STAR.test(trimmed)));
+    result.push({ comment, isCommentLine: comment !== null && startsWithMarker, isDoc: false, startsInString: inString });
   }
   return result;
 }
@@ -64,26 +377,358 @@ function readLookahead(lines, comments, index) {
   return result;
 }
 
-export function checkFile(file, enabled) {
+const RUST_TEST_ATTR = /^#\[(?:cfg\(test\)\]|(?:[A-Za-z_][A-Za-z0-9_]*::)*test\s*(?:\(|\]))/;
+
+// Blanks Rust string and char literals and cuts a line comment, so only real braces are
+// counted. A lifetime such as `'a` has no closing quote and is left alone.
+function rustBraceCode(text) {
+  return text
+    .replace(/"(?:\\.|[^"\\])*"/g, '""')
+    .replace(/'(?:\\(?:u\{[0-9a-fA-F]+\}|.)|[^'\\])'/g, "''")
+    .split('//')[0];
+}
+
+// Rust keeps unit tests next to the code, in an item under `#[cfg(test)]` (#148),
+// `#[test]`, or a runner attribute like `#[tokio::test]` (#170). Marks the lines from
+// that attribute to the item's closing brace, or to its `;` when it has no body
+// (`mod tests;`). A gap in the line numbers hides the item's end, so it stops there.
+function findRustTestLines(lines, comments) {
+  const marked = new Set();
+  let active = false;
+  let opened = false;
+  let depth = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (active && lines[i].number !== lines[i - 1].number + 1) {
+      active = false;
+    }
+    const code = comments[i].isCommentLine ? '' : rustBraceCode(lines[i].text);
+    if (!active) {
+      if (!RUST_TEST_ATTR.test(code.trim())) {
+        continue;
+      }
+      active = true;
+      opened = false;
+      depth = 0;
+    }
+    marked.add(i);
+    for (const char of code) {
+      if (char === '{') {
+        depth += 1;
+        opened = true;
+      } else if (char === '}') {
+        depth -= 1;
+      } else if (char === ';' && !opened) {
+        active = false;
+        break;
+      }
+      if (opened && depth === 0) {
+        active = false;
+        break;
+      }
+    }
+  }
+  return marked;
+}
+
+// PHP debug helpers (`dd`, `dump`) are the debug output themselves when they live in a
+// wrapper of the same name. Only a `function dd(` or `function dump(` line can prove the
+// wrapper. It is read from the whole file when the caller has it; otherwise a declaration
+// outside the added lines keeps the call flagged (#31).
+const PHP_DEBUG_WRAPPER_START = /(?:^|[^\w$])(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?\s*(dd|dump)\s*\(/i;
+const PHP_COMMENT_OR_BLOCK = /\/\/|\/\*|#/;
+
+// Blanks strings and cuts a line comment without moving columns, so a wrapper's
+// braces line up with the text the rule reads.
+function phpCodeLine(text) {
+  const blanked = text.replace(/(['"])(?:\\.|(?!\1)[^\\])*\1/g, (literal) => ' '.repeat(literal.length));
+  const commentAt = blanked.search(PHP_COMMENT_OR_BLOCK);
+  return commentAt === -1 ? blanked : blanked.slice(0, commentAt);
+}
+
+// Returns, for each added line, the same-name wrapper bodies that cover it. A body
+// runs from its opening `{` to the matching `}`, so a call after that brace on the
+// closing line is still outside. A gap in the added lines hides the end of the body,
+// so the wrapper is dropped there. PHP heredocs, nowdocs and backtick strings are not
+// tracked, so a stray `{` in one keeps the wrapper open to the end of the file.
+function findPhpDebugWrappers(lines, comments) {
+  const result = lines.map(() => []);
+  const frames = [];
+  let depth = 0;
+  let pending = null;
+  let pendingStart = 0;
+  let previousNumber = null;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (previousNumber !== null && line.number !== previousNumber + 1) {
+      frames.length = 0;
+      depth = 0;
+      pending = null;
+    }
+    previousNumber = line.number;
+    if (comments[i].isCommentLine) {
+      continue;
+    }
+    const code = phpCodeLine(line.text);
+    const intervals = result[i];
+    for (const frame of frames) {
+      frame.current = { name: frame.name, start: 0, end: code.length };
+      intervals.push(frame.current);
+    }
+    if (pending !== null) {
+      pendingStart = 0;
+    } else {
+      const start = PHP_DEBUG_WRAPPER_START.exec(code);
+      if (start) {
+        pending = start[1].toLowerCase();
+        pendingStart = start.index;
+      }
+    }
+    for (let at = 0; at < code.length; at += 1) {
+      const char = code[at];
+      if (char === ';' && pending !== null && at >= pendingStart) {
+        pending = null;
+      } else if (char === '{') {
+        if (pending !== null && at >= pendingStart) {
+          const current = { name: pending, start: at, end: code.length };
+          intervals.push(current);
+          frames.push({ name: pending, base: depth, current });
+          pending = null;
+        }
+        depth += 1;
+      } else if (char === '}') {
+        depth -= 1;
+        while (frames.length > 0 && frames[frames.length - 1].base === depth) {
+          frames.pop().current.end = at;
+        }
+      }
+    }
+  }
+  return result;
+}
+
+// In a diff the `function dd(` line is often unchanged. The whole file, when the caller
+// has it, still shows the wrapper, so an edit inside it is not flagged (#31).
+function readPhpDebugWrappers(file, info, comments) {
+  const whole = file.markerLines;
+  const matches = whole && file.lines.every(({ number, text }) => whole[number - 1]?.text === text);
+  if (!matches) {
+    return findPhpDebugWrappers(file.lines, comments);
+  }
+  const wrappers = findPhpDebugWrappers(whole, readComments(whole, info.style, info.extension));
+  return file.lines.map(({ number }) => wrappers[number - 1]);
+}
+
+// HTML, Vue and Svelte files mix markup with `<script>` and `<style>` blocks. Each block is
+// read in its own syntax. Markup is page content, not code, so only its `<!-- -->` comments
+// are read (#48).
+const MARKUP_STYLES = new Set(['html', 'sfc']);
+const MARKUP = { style: 'html', extension: 'html', isMarkup: true };
+// The `>` may sit on a later line when the attributes wrap.
+const SECTION_TAG = /<(script|style)(?=[\s>/]|$)([^>]*)(>?)/i;
+const SCRIPT_LANGS = new Set(['ts', 'tsx', 'jsx']);
+// A script whose `type` is not JavaScript holds data (`application/ld+json`) or a template
+// (`text/x-template`), so it is read like the markup around it.
+const SCRIPT_TYPE = /\btype\s*=\s*["']?([\w/+.-]+)/i;
+const JAVASCRIPT_TYPES = /^(module|(text|application)\/(javascript|ecmascript|babel|typescript))$/i;
+
+function sectionFor(tag, attributes) {
+  const lang = /\blang\s*=\s*["']?(\w+)/i.exec(attributes)?.[1].toLowerCase();
+  if (tag.toLowerCase() === 'script') {
+    const type = SCRIPT_TYPE.exec(attributes)?.[1];
+    if (type && !JAVASCRIPT_TYPES.test(type)) {
+      return MARKUP;
+    }
+    return { style: 'slash', extension: SCRIPT_LANGS.has(lang) ? lang : 'js', isMarkup: false };
+  }
+  if (lang === 'scss' || lang === 'less') {
+    return { style: 'slash', extension: lang, isMarkup: false };
+  }
+  return { style: 'css', extension: 'css', isMarkup: false };
+}
+
+// Blanks out `<!-- -->` comments, so a tag inside one is not read. A comment can run over
+// several lines.
+function hideHtmlComments(text, inComment) {
+  let visible = '';
+  let at = 0;
+  let commentOpen = inComment;
+  while (at < text.length) {
+    if (commentOpen) {
+      const end = findHtmlCommentEnd(text, at);
+      const stop = end === -1 ? text.length : end;
+      visible += ' '.repeat(stop - at);
+      at = stop;
+      commentOpen = end === -1;
+    } else {
+      const start = text.indexOf('<!--', at);
+      const stop = start === -1 ? text.length : start;
+      visible += text.slice(at, stop);
+      at = stop;
+      commentOpen = start !== -1;
+    }
+  }
+  return { text: visible, inComment: commentOpen };
+}
+
+function openBlock(name, attributes) {
+  return { section: sectionFor(name, attributes), close: new RegExp(`</${name}\\s*>`, 'i') };
+}
+
+// A line that holds a `<script>` or `<style>` tag counts as markup, so a block that opens and
+// closes on one line is markup too. One line can close a block and open the next one. A tag
+// inside an HTML comment is commented out, so it opens nothing.
+function findMarkupSections(lines) {
+  const sections = [];
+  let open = null;
+  let opener = null;
+  let inComment = false;
+  for (const { text } of lines) {
+    if (open !== null && !open.close.test(text)) {
+      sections.push(open.section);
+      continue;
+    }
+    sections.push(MARKUP);
+    let at = 0;
+    while (at < text.length) {
+      if (open !== null) {
+        const close = open.close.exec(text.slice(at));
+        if (close === null) {
+          break;
+        }
+        at += close.index + close[0].length;
+        open = null;
+      } else if (opener !== null) {
+        // An opening tag can wrap its attributes over several lines.
+        const end = text.indexOf('>', at);
+        opener.attributes += ` ${text.slice(at, end === -1 ? text.length : end)}`;
+        if (end === -1) {
+          break;
+        }
+        at = end + 1;
+        open = openBlock(opener.name, opener.attributes);
+        opener = null;
+      } else {
+        const visible = hideHtmlComments(text.slice(at), inComment);
+        const tag = SECTION_TAG.exec(visible.text);
+        if (tag === null) {
+          inComment = visible.inComment;
+          break;
+        }
+        inComment = false;
+        at += tag.index + tag[0].length;
+        if (tag[3]) {
+          open = openBlock(tag[1], tag[2]);
+        } else {
+          opener = { name: tag[1], attributes: tag[2] };
+        }
+      }
+    }
+  }
+  return sections;
+}
+
+function readMarkupLineData(lines, needsCode) {
+  const sections = findMarkupSections(lines);
+  const data = [];
+  let start = 0;
+  for (let end = 1; end <= lines.length; end += 1) {
+    if (end < lines.length && sections[end] === sections[start]) {
+      continue;
+    }
+    const part = lines.slice(start, end);
+    const { style, extension, isMarkup } = sections[start];
+    const partData = readComments(part, style, extension);
+    const isScript = !isMarkup && style === 'slash';
+    const code = needsCode && isScript ? readJavaScriptCode(part, extension) : null;
+    const jsxCode = code ? withoutJsxTextLines(code, extension) : null;
+    partData.forEach((entry, index) => {
+      if (!needsCode) {
+        data.push({ ...entry, isMarkup });
+        return;
+      }
+      data.push({ ...entry, isMarkup, code: code ? code[index] : '', jsxCode: jsxCode ? jsxCode[index] : '' });
+    });
+    start = end;
+  }
+  return data;
+}
+
+// A markup line shows the rules only its `<!-- -->` comments, so text on the page is not read
+// as code.
+function keepHtmlComments(text) {
+  let kept = '';
+  let at = 0;
+  for (const match of text.matchAll(/<!--[\s\S]*?(?:--!?>|$)/g)) {
+    kept += ' '.repeat(match.index - at) + match[0];
+    at = match.index + match[0].length;
+  }
+  return kept + ' '.repeat(text.length - at);
+}
+
+function readAddedLineData(file, info, needsCode) {
+  // A hunk inside a `<script>` block needs the lines above it to know it is script.
+  const source = MARKUP_STYLES.has(info.style) ? file.markerLines || file.sourceLines : file.sourceLines;
+  const useSource = source && file.lines.every(({ number, text }) => source[number - 1]?.text === text);
+  const lines = useSource ? source : file.lines;
+  if (MARKUP_STYLES.has(info.style)) {
+    const markupData = readMarkupLineData(lines, needsCode);
+    return useSource ? file.lines.map(({ number }) => markupData[number - 1]) : markupData;
+  }
+  // Unchanged lines supply lexical context, but are not passed to the rules.
+  const data = readComments(lines, info.style, info.extension);
+  if (needsCode) {
+    const code = readJavaScriptCode(lines, info.extension);
+    const jsxCode = withoutJsxTextLines(code, info.extension);
+    for (let i = 0; i < lines.length; i += 1) {
+      data[i].code = code[i];
+      data[i].jsxCode = jsxCode[i];
+    }
+  }
+  return useSource ? file.lines.map(({ number }) => data[number - 1]) : data;
+}
+
+export function checkFile(file, allEnabled) {
   const language = getLanguage(file.path);
   if (!language) {
     return [];
   }
 
+  // Markers are read from the whole file when the caller has it (`markerLines`), so a marker on
+  // an unchanged line counts. `sourceLines` is separate: it only feeds the comment reader.
+  const markerLines = file.markerLines || file.sourceLines || file.lines;
+  const fileIgnored = ignoredRulesForFile(markerLines);
+  if (fileIgnored === 'all') {
+    return [];
+  }
+  const blocks = findIgnoredBlocks(markerLines);
+  const nextLine = findNextLineIgnored(markerLines);
+  const enabled = fileIgnored ? new Set([...allEnabled].filter((id) => !fileIgnored.has(id))) : allEnabled;
+
   const info = {
     path: file.path,
     style: language.style,
-    extension: getExtension(file.path),
+    extension: getRuleExtension(file.path),
     isTest: isTestFile(file.path),
     isExample: isExampleFile(file.path),
   };
+  const docInfo = { ...info, style: 'text' };
   const rules = RULES.filter((rule) => rule.scope === 'line' && enabled.has(rule.id) && rule.appliesTo(info));
-  const comments = readComments(file.lines, info.style);
+  const docRules = rules.filter((rule) => rule.appliesTo(docInfo));
+  const comments = readAddedLineData(file, info, rules.some((rule) => rule.needsCode));
+  const debugWrappers = info.extension === 'php' ? readPhpDebugWrappers(file, info, comments) : null;
+  const testInfo = { ...info, isTest: true };
+  const testRules = rules.filter((rule) => rule.appliesTo(testInfo));
+  const testLines = info.extension === 'rs' && !info.isTest ? findRustTestLines(file.lines, comments) : new Set();
   const findings = [];
 
   for (let i = 0; i < file.lines.length; i += 1) {
     const line = file.lines[i];
-    if (line.text.length > MAX_LINE_LENGTH || line.text.includes(IGNORE_MARKER)) {
+    const ignored = mergeIgnored(mergeIgnored(ignoredRulesFor(line.text), blocks.get(line.number)), nextLine.get(line.number));
+    if (line.text.length > MAX_LINE_LENGTH || ignored === 'all') {
+      continue;
+    }
+    if (comments[i].isMarkup && comments[i].comment === null) {
       continue;
     }
 
@@ -95,11 +740,31 @@ export function checkFile(file, enabled) {
     }
 
     const previous = file.lines[i - 1];
-    const previousIsComment = Boolean(previous && previous.number === line.number - 1 && comments[i - 1].isCommentLine);
-    const ctx = { text: line.text, ...comments[i], previousIsComment, next, lookahead: readLookahead(file.lines, comments, i), file: info };
-    for (const rule of rules) {
-      if (rule.check(ctx)) {
-        findings.push({ rule: rule.id, weight: rule.weight, message: rule.message, file: file.path, line: line.number });
+    // A `#` comment right below a docstring starts its own comment; it does not
+    // continue the docstring.
+    const belowDocstring = i > 0 && comments[i - 1].isDocstring && !comments[i].isDocstring;
+    const previousIsComment = Boolean(previous && previous.number === line.number - 1 && comments[i - 1].isCommentLine && !belowDocstring);
+    let activeInfo = comments[i].isDoc ? docInfo : info;
+    let activeRules = comments[i].isDoc ? docRules : rules;
+    if (testLines.has(i)) {
+      activeInfo = testInfo;
+      activeRules = testRules;
+    }
+    // The line right above, when this change added it too. A rule that reads a header (a
+    // Python `def test_...:`) needs it; unlike `next` it carries no comment data.
+    const above = previous && previous.number === line.number - 1 ? { number: previous.number, text: previous.text } : null;
+    const text = comments[i].isMarkup && !comments[i].isCommentLine ? keepHtmlComments(line.text) : line.text;
+    const baseCtx = { text, ...comments[i], previousIsComment, previous: above, next, lookahead: readLookahead(file.lines, comments, i), file: activeInfo, debugWrappers: debugWrappers ? debugWrappers[i] : null };
+    const lineComments = comments[i].comments;
+    const contexts = lineComments && lineComments.length > 1
+      ? lineComments.map((comment) => ({ ...baseCtx, comment }))
+      : [baseCtx];
+    for (const rule of activeRules) {
+      if (ignored && ignored.has(rule.id)) {
+        continue;
+      }
+      if (contexts.some((ctx) => rule.check(ctx))) {
+        findings.push({ rule: rule.id, weight: rule.weight, message: rule.messageFor?.(activeInfo) ?? rule.message, file: file.path, line: line.number });
       }
     }
   }
@@ -121,11 +786,15 @@ export function checkCommit(commit, enabled) {
   const findings = [];
 
   for (const text of commit.message.split('\n')) {
-    if (text.includes(IGNORE_MARKER)) {
+    const ignored = ignoredRulesFor(text);
+    if (ignored === 'all') {
       continue;
     }
     const ctx = { text, comment: null, isCommentLine: false, previousIsComment: false, next: null, file: COMMIT_TEXT };
     for (const rule of rules) {
+      if (ignored && ignored.has(rule.id)) {
+        continue;
+      }
       if (rule.check(ctx)) {
         findings.push({ rule: rule.id, weight: rule.weight, message: rule.message, commit: commit.sha.slice(0, 7) });
       }

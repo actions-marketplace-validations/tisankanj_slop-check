@@ -65,7 +65,9 @@ npx @tisankan/slop-check
 ```
 
 It compares your branch with `main` (or `master`, or `origin/HEAD`) and includes
-uncommitted changes to tracked files. New files count once you `git add` them.
+uncommitted changes, and new files that git does not ignore, even before you `git add` them.
+If it finds none of these bases, it says so on stderr and checks only uncommitted
+changes. Pass the base to check the branch: `slop-check trunk`.
 Needs Node.js 20 or newer. To install it once: `npm i -g @tisankan/slop-check`,
 then run `slop-check`.
 
@@ -105,7 +107,7 @@ at least 1, so `--max-score 0` always catches it.
 ```yaml
 # .github/workflows/slop-check.yml
 name: slop-check
-on: pull_request
+on: [pull_request, merge_group]
 
 permissions:
   contents: read
@@ -129,9 +131,12 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 
 | Input | Default | What it does |
 | --- | --- | --- |
+| `scope` | `diff` | What to check. `diff` checks the changes since the base, as on a pull request. `all` checks every tracked file, which a `schedule` or `workflow_dispatch` run needs, since there is no diff there. |
 | `max-score` | empty | Fail the job when the score is above this whole number from 0 to 100. An empty input uses `maxScore` from `.slopcheckrc.json` if set. With neither limit set, scores do not fail the job. |
-| `comment` | `true` | Post one PR comment and update it on every push. `false`, in any case, turns it off. |
-| `annotations` | `true` | Show findings as inline annotations on the diff. |
+| `fail-on` | empty | Fail the job when any finding is at or above this severity: `high`, `medium` or `low`, whatever the score. An empty input uses `failOn` from `.slopcheckrc.json` if set. Any other value fails the job. |
+| `working-directory` | empty | Folder inside the workspace that holds the repository to check, for a repository checked out with `actions/checkout` `path:`. It does not narrow the check to part of a repository: the whole repository that holds the folder is checked. A path outside the workspace fails the job. |
+| `comment` | `true` | Post one PR comment and update it on every push. Use `on-findings` to skip creating a comment on clean PRs while updating earlier reports, or `false` to disable comments. Takes `true`, `false` or `on-findings`, in any case; any other value fails the job. |
+| `annotations` | `true` | Show findings as inline annotations on the diff. Takes `true` or `false`, in any case; any other value fails the job. |
 | `github-token` | `github.token` | Token used for the comment. |
 
 Outputs: `score`, `findings` (the number of findings) and `label` (for example
@@ -139,19 +144,59 @@ Outputs: `score`, `findings` (the number of findings) and `label` (for example
 steps as `${{ steps.slop.outputs.score }}`. Pull requests from forks get a
 read-only token, so they get the job summary but no comment.
 
+On `push`, a branch other than the default branch is compared with its merge base with
+the default branch, so every push scores the whole branch, not only the new commits.
+That needs the default branch in the checkout: use `actions/checkout` with
+`fetch-depth: 0`. A push to the default branch is compared with the commit before the push.
+
+### Under `pull_request_target`
+
+Some teams use `pull_request_target` so fork PRs get a token that can comment. That event runs
+from the base branch, and `actions/checkout` checks the base branch out by default, so there would
+be nothing to check. slop-check stops with an error in that case instead of reporting a clean PR.
+Check out the PR head commit:
+
+```yaml
+on: pull_request_target
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  slop-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: tisankanj/slop-check@v1
+```
+
+slop-check only reads files and never runs the PR's code. Do not add steps to this workflow that
+build, test or run anything from the PR, because that code would run with a token that can write.
+
+The Action exits 1 when the score exceeds the configured limit and 2 for
+invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
+
 ## Rules: what slop-check flags
 
 | Rule | Weight | Catches |
 | --- | --- | --- |
 | `empty-catch` | high | `catch (e) {}`, `except: pass`, `if err != nil {}` and empty Ruby `rescue` |
-| `placeholder-code` | high | `// ... existing code ...`, `// TODO: implement` |
+| `focused-test` | high | Focused calls such as `it.only()`, `test.describe.only()`, `fit()` and `fdescribe()` in JavaScript and TypeScript test files |
+| `placeholder-code` | high | `// ... existing code ...`, `// TODO: implement`, Kotlin `TODO()` and C# `throw new NotImplementedException()` outside test files |
+| `placeholder-test` | medium | `expect(true).toBe(true)`, `it('...', () => {})`, `assert True`, `def test_x(): pass` |
 | `catch-rethrow` | medium | A catch block that only rethrows |
 | `debug-leftover` | medium | `debugger`, `console.log('user:', user)`, `breakpoint()`, `dbg!`, `binding.pry`, `var_dump()`, `print(f"{x=}")` |
 | `type-escape` | medium | `as any`, `: any`, `@ts-ignore`, bare `# type: ignore` |
+| `lint-escape` | low | Bare `eslint-disable`, `# noqa`, `# pylint: disable=all`, `//nolint`, `@SuppressWarnings("all")`, `#pragma warning disable` |
 | `change-history-comment` | medium | `// Updated to use ...`, `// Added error handling` |
 | `narration-comment` | medium | `// Let me ...`, `// I've added ...`, `// As requested` |
 | `disclaimer-comment` | medium | `// In a real application you would ...` |
-| `placeholder-value` | medium | `'your-api-key-here'`, `YOUR_API_KEY`, `REPLACE_ME` |
+| `placeholder-value` | medium | `'your-api-key-here'`, `YOUR_API_KEY`, `REPLACE_ME`, and Markdown template blanks |
 | `restating-comment` | low | `// get user by id` above `getUserById(id)` |
 | `emoji-in-code` | low | Emoji in log calls and at the start of comments |
 | `buzzword` | low | Brochure phrases in comments, docs and commit messages |
@@ -166,25 +211,44 @@ slop-check checks these languages and file types:
 
 | Comment style | Languages |
 | --- | --- |
-| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, C#, PHP, Groovy |
-| `#` | Python, Ruby, Shell (sh, bash, zsh), YAML, TOML, Terraform, R, Perl, Elixir, Dockerfile |
+| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, C#, PHP, Groovy, Zig, Solidity, SCSS, Less |
+| `/* */` | CSS |
+| `<!-- -->`, plus `<script>` and `<style>` blocks | HTML, Vue, Svelte |
+| `#` | Python, Ruby, Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform, R, Perl, Elixir, Julia, Dockerfile |
 | `--` | SQL, Lua, Haskell |
-| Text | Markdown, MDX and plain text, checked for buzzwords only |
+| Text | Markdown, MDX and plain text (buzzwords, plus template placeholders in Markdown) |
+
+In HTML, Vue and Svelte files, a `<script>` block is read as JavaScript (TypeScript with
+`lang="ts"`) and a `<style>` block as CSS (SCSS or Less with `lang="scss"` or `lang="less"`).
+Text and tags on the page are content, so only their `<!-- -->` comments are read.
+The block a change sits in is found from the whole file. With `--stdin` only the diff's added
+lines are seen, so a change inside a `<script>` or `<style>` block is read as script or style
+only when the diff adds its opening tag too.
 
 A few rules need to understand the code itself. `empty-catch` knows
-`catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C# and PHP, plus Python
-`except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape` covers
-TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby `binding.pry`,
-`binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and Python
-`print(f"{x=}")` and `print("here")`, each only in its own language. Files in other languages are skipped.
+`catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C#, C++, Dart and PHP,
+empty handlers on discarded promise chains in JavaScript and TypeScript,
+Python `except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape`
+covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
+`binding.pry`, `binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and
+Python `print(f"{x=}")` and `print("here")`. It also flags plain print calls
+with debug-only messages in Java, Go, C#, Kotlin, Ruby, Rust and PHP.
+Ruby checks also cover `Rakefile`, `Gemfile`, `.rake`, `.gemspec` and `.ru`
+files, and PHP checks also cover `.phtml` templates. Files in other languages
+are skipped.
 
 ## Quiet on human code
 
 Before release, every rule ran against express, requests, cobra and ky: about
 83,000 lines of code written by people. Any rule that fired on normal human code
 more than once in ten was narrowed or switched off. On those four repos the
-default rules now report 23 findings in total, almost all of them real restating
+default rules now report 19 findings in total, almost all of them real restating
 comments and real `as any` casts.
+
+To repeat that run on the pinned commits, run `npm run calibrate` from a clone
+of this repo (or `npm run calibrate -- --rule <id>` to inspect each finding).
+See [scripts/calibrate.js](scripts/calibrate.js) and
+[CONTRIBUTING.md](CONTRIBUTING.md#adding-or-changing-a-rule).
 
 If slop-check flags something a careful person wrote on purpose, that is a bug.
 Please [open an issue](https://github.com/tisankanj/slop-check/issues) with the line.
@@ -197,32 +261,56 @@ also why AI credit lines in commits are off by default: many teams require them.
 
 ## Config
 
-Optional `.slopcheckrc.json` in the repo root. Command line flags win over it.
+Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A broken config (bad JSON, a non-object, or an invalid `maxScore` or `failOn`) is a usage error: slop-check exits `2` instead of running with defaults. Unknown keys, unknown rule names, and a wrong type for `rules`, `ignore` or `overrides` only give a warning.
 
 ```json
 {
   "rules": { "em-dash": "on", "restating-comment": "off" },
   "ignore": ["docs/legacy/**", "**/*.generated.ts"],
-  "maxScore": 30
+  "overrides": [
+    { "files": ["docs/**"], "rules": { "em-dash": "off" } },
+    { "files": ["tools/dev-server/**"], "rules": { "debug-leftover": "off" } }
+  ],
+  "maxScore": 30,
+  "failOn": "high"
 }
 ```
 
 `ignore` supports `**`, `*` and `?` glob patterns. You can use folder names such as
 `docs` or `docs/` to ignore a folder and its contents, or explicit patterns
 such as `./docs/**` and `/docs/**`. A pattern without a slash matches that name
-at any depth.
+at any depth. Brace lists and leading negation are not supported and produce a
+warning in config patterns. `[` and `]` match themselves, so a route folder such as
+`app/[slug]/**` works as written, but `[abc]` ranges are not supported.
+
+`overrides` turns rules `"on"` or `"off"` for matching paths without ignoring the
+rest of the rules on those files. Each entry takes `files` (using the same glob
+patterns as `ignore`) and `rules`. Later entries win over earlier ones, and every
+matching entry wins over the top-level `rules`. Commit messages have no path, so
+`overrides` never applies to them.
 
 On the command line, `--ignore <glob>` adds a pattern on top of this list. Repeat
 it to add more: `npx @tisankan/slop-check --ignore docs --ignore "**/*.generated.ts"`.
 
-Dependencies, build output, lockfiles and minified files are skipped already.
-Add `slop-check-ignore` anywhere on a line to skip that line.
+Dependencies, build output, lockfiles, minified files and generated code (`*.pb.go`, `*_pb2.py`, `*_pb2_grpc.py`, `*.g.dart`, `*.freezed.dart`, `*.pb.dart`, `*.pbenum.dart`, `*.pbgrpc.dart`, `*.pbjson.dart`) are skipped already.
+A Go file whose header holds the [generated-code marker](https://go.dev/s/generatedcode) (`// Code generated ... DO NOT EDIT.`) is skipped too, whatever its name.
+Add `slop-check-ignore` anywhere on a line to skip that line, or list rule ids after it (`slop-check-ignore empty-catch` or `slop-check-ignore empty-catch, restating-comment`) to skip only those rules. Separate rule ids with commas or spaces. Any other text after the marker (such as `slop-check-ignore: test fixture`) still skips the whole line.
+Put `slop-check-ignore-next-line` on the line above to skip only the next line, or list rule ids after it (`slop-check-ignore-next-line empty-catch`) to skip only those rules on the next line.
+Add `slop-check-ignore-file` anywhere in a file to skip the whole file, or wrap a section in `slop-check-ignore-start` and `slop-check-ignore-end` to skip the lines between them. All three work in branch, `--staged` and `--all` mode, and the file and block markers read a rule list the same way: `slop-check-ignore-file empty-catch, debug-leftover` skips only those two rules in the file, and `slop-check-ignore-start empty-catch` skips only that rule down to the matching `slop-check-ignore-end`.
+A file or block marker must start a line or follow a comment opener (`//`, `/*`, `*`, `#`, `--`, `<!--`), so prose that only names it does nothing, and `slop-check-ignore-startup` is not a marker. A longer string that holds a comment opener and then the marker still counts. Blocks do not nest: a second `-start` inside a block does nothing, and the first `-end` closes the block. A `-start` with no `-end` skips the rest of the file. The markers are read from the whole file, so a marker on an unchanged line counts; with `--stdin` only the diff's added lines are seen. When a file is skipped and nothing else is left to check, the report says how many files the marker skipped.
 
 ## Git pre-commit hook
 
 ```bash
 # .git/hooks/pre-commit
 npx --yes @tisankan/slop-check --staged --max-score 30
+```
+
+To check the commit message before the commit is created, add a `commit-msg` hook too:
+
+```bash
+# .git/hooks/commit-msg
+npx --yes @tisankan/slop-check --commit-msg "$1" --max-score 0
 ```
 
 ## pre-commit framework
@@ -232,36 +320,233 @@ To use slop-check with the [pre-commit](https://pre-commit.com) framework, add t
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.3.0
+    rev: v1.5.0
     hooks:
       - id: slop-check
         args: [--max-score, '30']
 ```
 
-The hook checks the staged diff itself, so it does not need filenames passed by pre-commit.
-With these arguments, it blocks the commit when the score exceeds 30. Without a
-score limit in the hook arguments or project configuration, it only reports findings.
+To check commit messages too, add the `slop-check-commit-msg` hook under `hooks`. It needs
+`rev: v1.5.0` or later:
+
+```yaml
+      - id: slop-check-commit-msg
+        args: [--max-score, '0']
+```
+
+Run `pre-commit install --hook-type commit-msg` so pre-commit also runs the
+`slop-check-commit-msg` hook on commit messages (it skips Git comment lines,
+respecting `core.commentChar` and `core.commentString`, and checks commit rules
+such as `buzzword` and, when enabled, `ai-attribution`).
+
+The `slop-check` hook checks the staged diff itself, so it does not need filenames passed by pre-commit.
+With these arguments, each hook blocks the commit when the score exceeds its limit. Without a
+score limit in the hook arguments or project configuration, it only reports findings,
+and because the hook then always exits 0, pre-commit hides its output. To see the
+findings without a score limit, set `verbose: true` on the hook:
+
+```yaml
+repos:
+  - repo: https://github.com/tisankanj/slop-check
+    rev: v1.5.0
+    hooks:
+      - id: slop-check
+        verbose: true
+```
+
+## In AI coding agents
+
+An agent's own turn is the cheapest place to catch leftovers: the model is
+still in the session, so it can fix them before you read the diff. Without an
+argument, `slop-check` checks the uncommitted edits, or the branch plus the
+uncommitted edits, so the same command fits a hook that runs when a turn ends.
+
+Claude Code reads hooks from `.claude/settings.json` (or the user file of the
+same name). Run slop-check when the turn stops:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx --yes @tisankan/slop-check --max-score 30"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The output lands in the transcript next to the turn that caused it. A score
+over 30 makes the command exit 1. Whether exit 1 blocks a turn is the agent's
+own rule, so read your agent's hook docs.
+
+An agent that feeds hook failures back to the model wants exit code 2 for a
+blocked turn, and a plain exit 1 for a run you want to see but not block. A
+short wrapper gives it both, and works for any agent that reads hooks as
+commands with an exit code:
+
+```sh
+#!/bin/sh
+# check the turn, then decide whether it blocks
+input=$(cat)
+# Refuse once per turn. Claude Code marks the turn it started from this hook's
+# own refusal with "stop_hook_active": true; blocking that one too would keep the
+# model going over a finding it cannot fix.
+case "$input" in
+  *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) exit 0 ;;
+esac
+out=$(npx --yes @tisankan/slop-check --max-score 30 2>&1)
+rc=$?
+[ -n "$out" ] && printf '%s\n' "$out" >&2
+case "$rc" in
+  0) exit 0 ;;   # clean: the turn ends
+  1) exit 2 ;;   # score above 30: refuse once, the model reads the findings
+  *) exit 1 ;;   # usage or git error: show it, do not block
+esac
+```
+
+Save it as `scripts/slop-check-turn.sh`, `chmod +x` it, and point the agent's
+hook at it. With the wrapper, a turn that leaves slop behind is refused once,
+the model reads the findings in the same session, and a continuation the hook
+itself started is allowed to end. The `case` reads the flag from the hook's JSON
+on stdin without a parser, so it is a string test, not a JSON one.
+
+What each exit code does in the wrapper:
+
+- `0`: the score is at or below 30, or there was nothing to check. The turn ends.
+- `1` from slop-check (score above 30): the wrapper exits `2`, so the agent shows
+  the findings to the model once.
+- `2` from slop-check (a usage error, a git error, a broken `.slopcheckrc.json`,
+  or not inside a git repository), or `npx` not found: the wrapper exits `1`, so
+  the problem is shown but the turn is not blocked.
+
+The wrapper was run by hand in a scratch git repository with the hook's JSON on
+stdin, and it gave the exit codes above for a clean edit, a score of 100, a new
+untracked file with findings, a directory that is not a git repository, a broken
+`.slopcheckrc.json` and a missing `npx`. With `"stop_hook_active": true` (compact and spaced) it exited `0`
+even with findings. It was not run inside an agent, so what an agent does with
+exit `2`, and when it sets `stop_hook_active`, comes from the agent's hook docs and
+is not tested here.
+
+To get past a finding the model cannot fix, add `slop-check-ignore` to that line
+(see [Config](#config)) or list the file under `ignore` in `.slopcheckrc.json`.
+
+A new file the agent wrote is checked even before `git add`, as long as git
+does not ignore it ([#11](https://github.com/tisankanj/slop-check/issues/11)).
+
+`npx --yes` checks the registry on every turn. A global install
+(`npm i -g @tisankan/slop-check`, then `slop-check --max-score 30` in the hook
+and the wrapper) avoids that.
 
 ## All options
 
 ```text
 slop-check [base]          check the current branch against base
   --staged                 check staged changes only
+  --commit-msg <file>      check a commit message file (for a commit-msg hook)
   --all                    check every tracked file
+  --stdin                  read a unified diff from standard input
   --json                   print JSON instead of text
   --badge                  print a README badge for this score
+  --format <name>          print a report in gitlab or sarif format
   --max-score <n>          exit 1 if the score is above n
+  --fail-on <level>        exit 1 if a finding is at or above high, medium or low
   --ignore <glob>          skip paths matching glob (repeatable)
+  --path <path>            check only this file or folder, or a glob (repeatable)
   --list-rules             print every rule with its weight and status
+  --explain <rule>         explain a rule with examples
   --no-color               plain output (NO_COLOR is also respected)
   -h, --help               show help
   -v, --version            show the version
 ```
 
-Exit codes: `0` done, `1` score above `--max-score`, `2` usage or git error.
+In branch mode slop-check also reads the files git does not track yet (an assistant just wrote them), so an
+untracked file is checked as if every line were new. Files in `.gitignore` and your `ignore` patterns stay
+out, and `--staged` still checks staged changes only. The GitHub Action does not read untracked files, because
+in a workflow they come from earlier steps, not from the pull request.
 
-`--json` prints `{ score, label, base, mode, files, addedLines, findings }`. Each
-finding has `rule`, `weight`, `message`, and either `file` and `line` or `commit`.
+`--path` keeps only the files under the paths you give, in branch, `--staged` and `--all` mode. Paths are read
+from the folder you run the command in, and the report still shows repo-relative names. Repeat it for several
+folders. `*` and `**` work as in `ignore` (`--path 'packages/*/src'`). That gives each package in a
+monorepo its own score and its own `--max-score`. When the paths select no file to check, for example a
+package the branch did not touch, slop-check says so on stderr and exits `0`.
+
+`--fail-on <level>` (or `failOn` in the config) fails the run when any finding
+is at or above `high`, `medium` or `low`, whatever the score. A large pull
+request can hold one empty `catch` and still score under any limit a team
+picks; `--fail-on high` catches that case, and leaves the low rules alone.
+
+Exit codes: `0` done, `1` score above `--max-score` or a finding at or above `--fail-on`, `2` usage, git error, or a broken `.slopcheckrc.json`.
+
+`--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, addedLines, findings }`.
+`maxScore` is the active score limit (`number` or `null`), `failOn` is the active severity
+level (`"high"`, `"medium"`, `"low"` or `null`), and `passed` is `true` when the score does
+not exceed `maxScore` and no finding is at or above `failOn`. Each finding has `rule`, `weight`, `message`, and either `file`
+and `line` or `commit`.
+
+## GitLab Code Quality report
+
+`--format gitlab` prints a [Code Quality](https://docs.gitlab.com/ee/ci/testing/code_quality.html) report: one
+entry per file finding, with `description`, `check_name` (the rule id), `fingerprint` (a SHA-256 of rule,
+file, line and message), `severity` (`major` for weight 5 and above, `minor` for 2 and above, else `info`)
+and `location.path` with `location.lines.begin`. The fingerprint includes the line number, so a finding
+that moves to another line gets a new fingerprint.
+
+```yaml
+slop-check:
+  image: node:20
+  script:
+    # GitLab checks out only the pipeline's branch, so fetch the default branch and its history.
+    - git fetch --quiet origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
+    - git fetch --quiet --unshallow || true
+    - npx @tisankan/slop-check "origin/$CI_DEFAULT_BRANCH" --format gitlab > gl-code-quality-report.json
+  artifacts:
+    reports:
+      codequality: gl-code-quality-report.json
+```
+
+Commit-level findings have no file and line, so they are not in the report. `--format` cannot be combined
+with `--json` or `--badge`; use one of them per run.
+
+## GitHub code scanning (SARIF)
+
+`--format sarif` prints a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log
+that GitHub code scanning reads: one result per file finding, with the rule id, the message, the file and the
+line. The level is `error` for weight 5 and above, `warning` for 3 and above, else `note`, the same split as
+`high`, `medium` and `low`. Each rule links to its section in [docs/rules.md](docs/rules.md).
+
+Code scanning compares a pull request's alerts with the base branch's, so check every file with `--all`, on
+pull requests and on pushes to the default branch:
+
+```yaml
+name: slop-check
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  slop-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: npx @tisankan/slop-check --all --format sarif > slop-check.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: slop-check.sarif
+```
+
+With no base and no `--all`, slop-check finds no base branch in the one-commit checkout and the report comes
+out empty. Commit-level findings have no file and line, so they are not in the report.
 
 ## FAQ
 
@@ -285,7 +570,7 @@ assistant. Run it after an AI session, in a git hook, or on every pull request.
 ### Which languages does slop-check support?
 
 JavaScript, TypeScript, Python, Go, Java, Kotlin, Ruby, Rust, C#, PHP, Swift and
-16 more languages and file types, plus Markdown. The full list is in
+20 more languages and file types, plus Markdown. The full list is in
 [Supported languages](#supported-languages).
 
 ### How is slop-check different from ESLint?
@@ -345,8 +630,30 @@ Thank you to everyone who has made slop-check better:
 [Haekal Sandewang](https://github.com/kalongol),
 [viditsharma1405](https://github.com/viditsharma1405),
 [90053Ayush2007](https://github.com/90053Ayush2007),
-[Ammar Elkhateeb](https://github.com/AmmarBasha2011) and
-[isodev](https://github.com/iyazici00).
+[Ammar Elkhateeb](https://github.com/AmmarBasha2011),
+[isodev](https://github.com/iyazici00),
+[Panda](https://github.com/PandaHUN777),
+[Mrityunjay Tiwari](https://github.com/mrityunjay5004),
+[Rachita Laad](https://github.com/RACHITALAAD),
+[MOHAMED NDOUMGHAR](https://github.com/mndoumghar),
+[RyZe](https://github.com/ryzetv7505),
+[Belal Embaby](https://github.com/Bembaby),
+[Lucas Longo](https://github.com/monchorox),
+[yztutu](https://github.com/yztutu),
+[Shahid Shamim Shah](https://github.com/imshah-id),
+[KiranSinha](https://github.com/KiranSinha872),
+[Tanveer Singh](https://github.com/tanveerchana),
+[Tira](https://github.com/dongheun89),
+[LittlePhantom20](https://github.com/Phantom6Paradise7),
+[Hemino](https://github.com/miscos330),
+[Beehtrix](https://github.com/Beehtrix),
+[sync_riyansh](https://github.com/Riyanshverma),
+[Divyansh Gupta](https://github.com/Divyanshgupta2580),
+[Shivang Shukla](https://github.com/amshivang),
+[Polly Labs](https://github.com/pollychen-lab),
+[mizu](https://github.com/6Riemann9),
+[musaaak](https://github.com/musaaak) and
+[Dansaem Song](https://github.com/Song-d-s).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.
