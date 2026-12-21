@@ -292,6 +292,7 @@ matching entry wins over the top-level `rules`. Commit messages have no path, so
 On the command line, `--ignore <glob>` adds a pattern on top of this list. Repeat
 it to add more: `npx @tisankan/slop-check --ignore docs --ignore "**/*.generated.ts"`.
 
+Files over 1 MiB are skipped in `--all` and untracked scans, and the report names how many.
 Dependencies, build output, lockfiles, minified files and generated code (`*.pb.go`, `*_pb2.py`, `*_pb2_grpc.py`, `*.g.dart`, `*.freezed.dart`, `*.pb.dart`, `*.pbenum.dart`, `*.pbgrpc.dart`, `*.pbjson.dart`) are skipped already.
 A Go file whose header holds the [generated-code marker](https://go.dev/s/generatedcode) (`// Code generated ... DO NOT EDIT.`) is skipped too, whatever its name.
 Add `slop-check-ignore` anywhere on a line to skip that line, or list rule ids after it (`slop-check-ignore empty-catch` or `slop-check-ignore empty-catch, restating-comment`) to skip only those rules. Separate rule ids with commas or spaces. Any other text after the marker (such as `slop-check-ignore: test fixture`) still skips the whole line.
@@ -482,7 +483,7 @@ picks; `--fail-on high` catches that case, and leaves the low rules alone.
 
 Exit codes: `0` done, `1` score above `--max-score` or a finding at or above `--fail-on`, `2` usage, git error, or a broken `.slopcheckrc.json`.
 
-`--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, addedLines, findings }`.
+`--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, skippedLarge, addedLines, findings }`.
 `maxScore` is the active score limit (`number` or `null`), `failOn` is the active severity
 level (`"high"`, `"medium"`, `"low"` or `null`), and `passed` is `true` when the score does
 not exceed `maxScore` and no finding is at or above `failOn`. Each finding has `rule`, `weight`, `message`, and either `file`

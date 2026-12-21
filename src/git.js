@@ -289,8 +289,17 @@ export function readSourceLines(cwd, path, staged = false) {
   return text.split('\n').map((line, index) => ({ number: index + 1, text: line.replace(/\r$/, '') }));
 }
 
+function isOverSizeLimit(cwd, path) {
+  try {
+    const stats = lstatSync(join(cwd, path));
+    return stats.isFile() && stats.size > MAX_FILE_BYTES;
+  } catch {
+    return false;
+  }
+}
+
 // Reads tracked files from disk as if every line were added. `keep` filters paths first.
-export function getAllFiles(cwd, keep) {
+export function getAllFiles(cwd, keep, stats = { skippedLarge: 0 }) {
   const paths = git(['ls-files', '-z'], cwd).split('\0').filter(Boolean);
   const files = [];
   for (const path of paths) {
@@ -300,13 +309,15 @@ export function getAllFiles(cwd, keep) {
     const lines = readSourceLines(cwd, path);
     if (lines) {
       files.push({ path, lines });
+    } else if (isOverSizeLimit(cwd, path)) {
+      stats.skippedLarge += 1;
     }
   }
   return files;
 }
 
 // Untracked files git does not ignore, so a file an agent just wrote is still checked (#11).
-export function getUntrackedFiles(cwd, keep) {
+export function getUntrackedFiles(cwd, keep, stats = { skippedLarge: 0 }) {
   const paths = git(['ls-files', '--others', '--exclude-standard', '-z'], cwd).split('\0').filter(Boolean);
   const files = [];
   for (const path of paths) {
@@ -318,6 +329,8 @@ export function getUntrackedFiles(cwd, keep) {
     const lines = readSourceLines(cwd, path);
     if (lines) {
       files.push({ path, lines });
+    } else if (isOverSizeLimit(cwd, path)) {
+      stats.skippedLarge += 1;
     }
   }
   return files;

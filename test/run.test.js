@@ -838,3 +838,18 @@ test('a file skipped by slop-check-ignore-file is counted as skipped, not as che
   assert.equal(result.ignoredFiles, 1);
   assert.equal(result.addedLines, 0);
 });
+
+
+test('over-size files are counted when skipped in --all and untracked scans', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'big.js', `${'x'.repeat(1024 * 1024 + 1)}\n`);
+  const all = runCheck({ cwd: dir, mode: 'all' });
+  assert.equal(all.skippedLarge, 1);
+  assert.equal(all.files, 1);
+
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'small.js', 'debugger;\n');
+  writeFileSync(join(dir, 'big-untracked.js'), `${'x'.repeat(1024 * 1024 + 1)}\n`);
+  const untracked = runCheck({ cwd: dir, mode: 'branch', untracked: true });
+  assert.equal(untracked.skippedLarge, 1);
+});

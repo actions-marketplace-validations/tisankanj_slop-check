@@ -74,6 +74,9 @@ export function formatText(result, options) {
     if (result.ignoredFiles > 0) {
       out.push(`${result.ignoredFiles} ${result.ignoredFiles === 1 ? 'file' : 'files'} skipped by slop-check-ignore-file.`);
     }
+    if (result.skippedLarge > 0) {
+      out.push(`${result.skippedLarge} ${result.skippedLarge === 1 ? 'file' : 'files'} skipped: over 1 MiB.`);
+    }
     out.push('');
     return out.join('\n');
   }
@@ -110,6 +113,9 @@ export function formatText(result, options) {
   const scoreText = paint(`Slop score: ${result.score}/100  ${result.label}`, SCORE_COLORS[result.color], useColor);
   const summary = result.findings.length === 0 ? 'No slop found.' : countBySeverity(result.findings);
   out.push(scoreText, `${summary}  Run with --badge to add it to your README.`);
+  if (result.skippedLarge > 0) {
+    out.push(`${result.skippedLarge} ${result.skippedLarge === 1 ? 'file' : 'files'} skipped: over 1 MiB.`);
+  }
   // `passed` is false for a --fail-on hit too, and that is not a score-limit
   // failure: the caller says which one bit.
   const overLimit = options.scoreLimitHit ?? (options.maxScore != null && options.passed === false);
@@ -224,6 +230,7 @@ export function formatJson(result, options = {}) {
     base: result.base,
     mode: result.mode,
     files: result.files,
+    skippedLarge: result.skippedLarge ?? 0,
     addedLines: result.addedLines,
     findings: result.findings,
   };
