@@ -101,3 +101,35 @@ test('skips symlink entries', () => {
     { path: 'real.js', lines: [{ number: 1, text: 'const a = 1;' }] },
   ]);
 });
+
+
+test('strips mnemonic prefixes and keeps a real b/ folder without prefixes', () => {
+  const mnemonic = [
+    'diff --git i/pkg/a.js w/pkg/a.js',
+    '--- i/pkg/a.js',
+    '+++ w/pkg/a.js',
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+  ].join('\n');
+  assert.deepEqual(parseDiff(mnemonic).map((file) => file.path), ['pkg/a.js']);
+
+  const noPrefix = [
+    'diff --git b/c.js b/c.js',
+    '--- b/c.js',
+    '+++ b/c.js',
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+  ].join('\n');
+  assert.deepEqual(parseDiff(noPrefix).map((file) => file.path), ['b/c.js']);
+
+  const addedNoPrefix = [
+    'diff --git b/new.js b/new.js',
+    '--- /dev/null',
+    '+++ b/new.js',
+    '@@ -0,0 +1 @@',
+    '+new',
+  ].join('\n');
+  assert.deepEqual(parseDiff(addedNoPrefix).map((file) => file.path), ['b/new.js']);
+});

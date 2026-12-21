@@ -10,13 +10,43 @@ function readPath(headerLine) {
   if (path.startsWith('"') && path.endsWith('"')) {
     path = path.slice(1, -1).replace(/\\(.)/g, (match, char) => (char === 't' ? '\t' : char));
   }
-  return path.startsWith('b/') ? path.slice(2) : path;
+  return path;
+}
+
+function withoutFirstSegment(path) {
+  const slash = path.indexOf('/');
+  return slash === -1 ? path : path.slice(slash + 1);
+}
+
+// The --- and +++ sides may use a/, b/, i/, w/ or no prefix at all.
+function repoPath(rawNew, rawOld, header) {
+  if (!rawOld || rawOld === '/dev/null') {
+    const rest = header ? header.slice('diff --git '.length) : '';
+    if (rest.endsWith(` ${rawNew}`)) {
+      const oldSide = rest.slice(0, rest.length - rawNew.length).trim();
+      return oldSide && oldSide !== rawNew ? withoutFirstSegment(rawNew) : rawNew;
+    }
+    return rawNew;
+  }
+  if (rawOld === rawNew) {
+    return rawNew;
+  }
+  if (rawOld.includes('/') && rawNew.includes('/')) {
+    const oldPrefix = rawOld.slice(0, rawOld.indexOf('/'));
+    const newPrefix = rawNew.slice(0, rawNew.indexOf('/'));
+    if (oldPrefix !== newPrefix && (oldPrefix.length === 1 || newPrefix.length === 1)) {
+      return withoutFirstSegment(rawNew);
+    }
+  }
+  return rawNew;
 }
 
 export function parseDiff(text) {
   const files = [];
   let current = null;
   let skipFile = false;
+  let header = '';
+  let oldPath = null;
   let newLine = 0;
   let oldLeft = 0;
   let newLeft = 0;
@@ -47,10 +77,15 @@ export function parseDiff(text) {
     if (line.startsWith('diff --git ')) {
       current = null;
       skipFile = false;
+      header = line;
+      oldPath = null;
     } else if (line === 'new file mode 120000' || line === 'new mode 120000' || /^index \S+ 120000$/.test(line)) {
       skipFile = true;
+    } else if (line.startsWith('--- ')) {
+      oldPath = readPath(line);
     } else if (line.startsWith('+++ ')) {
-      const path = skipFile ? null : readPath(line);
+      const rawNew = readPath(line);
+      const path = skipFile || rawNew === null ? null : repoPath(rawNew, oldPath, header);
       current = path ? { path, lines: [] } : null;
       if (current) {
         files.push(current);
