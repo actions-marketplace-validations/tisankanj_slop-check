@@ -423,7 +423,18 @@ export async function runAction({ env, fetchFn, cwd }) {
     const workingDirectory = resolveWorkingDirectory(cwd, inputs.workingDirectory);
     const workdir = workingDirectory.dir;
     folder = workingDirectory.folder;
-    const root = findRepoRoot(workdir);
+    let root;
+    try {
+      root = findRepoRoot(workdir);
+    } catch (error) {
+      if (!(error instanceof SlopCheckError) || error.message !== 'not inside a git repository') {
+        throw error;
+      }
+      const location = inputs.workingDirectory ? ` (working-directory: "${inputs.workingDirectory}")` : '';
+      throw new SlopCheckError(
+        `${error.message}${location}. Add an actions/checkout step before slop-check (with fetch-depth: 0).`,
+      );
+    }
     config = loadConfig(root);
     for (const warning of config.warnings) {
       process.stdout.write(`::warning::slop-check: ${escapeMessage(warning)}\n`);

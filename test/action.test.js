@@ -349,6 +349,21 @@ function captureStdout(fn) {
   }).then((result) => ({ result, output: lines.join('') }));
 }
 
+test('a workspace without a checkout gets an Action-specific hint', async (t) => {
+  const workspace = makeTempDir(t, 'slop-check-no-checkout-');
+  mkdirSync(join(workspace, 'packages'));
+  for (const workingDirectory of ['', 'packages']) {
+    const env = { INPUT_COMMENT: 'false', 'INPUT_WORKING-DIRECTORY': workingDirectory };
+    const { result, output } = await captureStdout(() => runAction({
+      env, fetchFn: fakeFetch([]).fetchFn, cwd: workspace,
+    }));
+    assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+    const location = workingDirectory ? ' (working-directory: "packages")' : '';
+    assert.match(output, /::error::slop-check: not inside a git repository/);
+    assert.ok(output.includes(`not inside a git repository${location}. Add an actions/checkout step before slop-check (with fetch-depth: 0).`));
+  }
+});
+
 test('maxScore from .slopcheckrc.json is used when the input is empty', async (t) => {
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
   commitFile(repo, '.slopcheckrc.json', '{ "maxScore": 10, "rules": { "nope": "off" } }');
