@@ -13,6 +13,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - Check Makefiles, Containerfiles, and Objective-C and Objective-C++ source files for leftover comments.
 - `--format markdown` prints the report the Action writes to the job summary, for merge request comments
   outside GitHub.
+- Action: `paths` input to check one package or folder of a monorepo.
 
 ### Changed
 

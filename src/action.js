@@ -1,9 +1,9 @@
 // GitHub Action entry: runs the check on a pull request, writes the job summary,
 // and keeps one PR comment up to date with the score.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import { loadConfig } from './config.js';
 import { commitExists, findRepoRoot, headContains, isShallowRepository, SlopCheckError } from './git.js';
 import { formatMarkdown, formatText } from './report.js';
@@ -61,6 +61,10 @@ function readInputs(env) {
     comment: comment === 'on-findings' ? comment : parseBooleanInput(comment),
     annotations: parseBooleanInput(env.INPUT_ANNOTATIONS),
     workingDirectory: (env['INPUT_WORKING-DIRECTORY'] || '').trim(),
+    paths: (env.INPUT_PATHS || '')
+      .split(/[\n,]/)
+      .map((value) => value.trim())
+      .filter(Boolean),
     // `scope: all` checks every tracked file, for a schedule or workflow_dispatch run where
     // there is no diff to read (#91).
     scope: parseScopeInput(env.INPUT_SCOPE),
@@ -233,8 +237,14 @@ function writeAnnotations(findings) {
 // marker names the folder. It is the resolved path inside the workspace, so
 // `app`, `./app` and `app/` share one comment, and `.` shares the plain one.
 // The path is encoded so it cannot close the comment.
-function commentMarker(folder) {
-  return folder ? `<!-- slop-check: ${encodeURIComponent(folder)} -->` : MARKER;
+// `paths` gets the same treatment, so `packages/a` and `./packages/a/` share one comment too.
+function commentMarker(folder, paths = []) {
+  if (paths.length === 0) {
+    return folder ? `<!-- slop-check: ${encodeURIComponent(folder)} -->` : MARKER;
+  }
+  const selected = paths.map((path) => normalize(path).replace(/[\\/]+$/, ''));
+  const hash = createHash('sha256').update([...new Set(selected)].sort().join('\0')).digest('hex').slice(0, 12);
+  return `<!-- slop-check: ${folder ? `${encodeURIComponent(folder)} ` : ''}paths ${hash} -->`;
 }
 
 function buildReport(result, marker = MARKER) {
@@ -401,8 +411,10 @@ export async function runAction({ env, fetchFn, cwd }) {
     }
     requirePullRequestHead(env.GITHUB_EVENT_NAME, event, root);
     result = inputs.scope === 'all'
-      ? runCheck({ cwd: workdir, mode: 'all', config })
-      : runCheck({ cwd: workdir, mode: 'branch', ...pickBase(env.GITHUB_EVENT_NAME, event, root), config });
+      ? runCheck({ cwd: workdir, mode: 'all', config, paths: inputs.paths })
+      : runCheck({
+        cwd: workdir, mode: 'branch', ...pickBase(env.GITHUB_EVENT_NAME, event, root), config, paths: inputs.paths,
+      });
     // A shallow single-branch checkout has no default base ref, so events without a base
     // SHA (new-branch pushes, workflow_dispatch) would otherwise check nothing and pass (#121).
     if (result.baseMissing && isShallowRepository(root)) {
@@ -418,11 +430,16 @@ export async function runAction({ env, fetchFn, cwd }) {
     return { score: null, failed: true, exitCode: 2 };
   }
 
+  // A typo in `paths` would otherwise give a green check that read nothing. A package the pull
+  // request does not touch selects nothing too, so this is a log line and not a failure.
+  if (inputs.paths.length > 0 && result.files === 0) {
+    process.stdout.write('slop-check: paths selected no files to check\n');
+  }
   writeLog(formatText(result, { color: false, allHint: false }));
   if (inputs.annotations) {
     writeAnnotations(result.findings);
   }
-  const marker = commentMarker(folder);
+  const marker = commentMarker(folder, inputs.paths);
   const report = buildReport(result, marker);
   if (env.GITHUB_STEP_SUMMARY) {
     appendFileSync(env.GITHUB_STEP_SUMMARY, report);

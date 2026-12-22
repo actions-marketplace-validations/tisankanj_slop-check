@@ -1018,3 +1018,42 @@ test('an untracked file a workflow step wrote is not scored as part of the pull 
   assert.doesNotMatch(summary, /build-output\.js/);
   assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\n');
 });
+
+
+test('paths narrows the Action to one package and keeps a separate comment', async (t) => {
+  const { repo, env, baseSha } = setup(t, { inputs: { INPUT_PATHS: 'packages/a' } });
+  mkdirSync(join(repo, 'packages', 'a'), { recursive: true });
+  mkdirSync(join(repo, 'packages', 'b'), { recursive: true });
+  commitFile(repo, 'packages/a/index.js', 'export const ok = 1;\n');
+  commitFile(repo, 'packages/b/index.js', 'try {\n  run();\n} catch (e) {}\n');
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ pull_request: { number: 7, base: { sha: baseSha } } }));
+  const { calls, fetchFn } = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  const result = await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 0, failed: false });
+  assert.doesNotMatch(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /packages\/b/);
+  assert.match(calls[1].body.body, /^<!-- slop-check: paths [0-9a-f]{12} -->/);
+
+  const otherEnv = setup(t, { inputs: { INPUT_PATHS: 'packages/b' } });
+  const other = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  await quietly(() => runAction({ env: otherEnv.env, fetchFn: other.fetchFn, cwd: otherEnv.repo }));
+  assert.notEqual(calls[1].body.body.split('\n')[0], other.calls[1].body.body.split('\n')[0]);
+});
+
+test('paths that select no file say so in the log and do not fail', async (t) => {
+  for (const [paths, expected] of [['pakages/a', true], ['.', false], ['', false]]) {
+    const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false', INPUT_PATHS: paths } });
+    const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    assert.equal(result.failed, false);
+    assert.equal(output.includes('slop-check: paths selected no files to check\n'), expected, paths);
+  }
+});
+
+test('one paths selection written in different ways keeps one comment', async (t) => {
+  const markers = new Set();
+  for (const paths of ['packages/a, lib', './packages/a/\nlib/', 'lib\r\npackages//a', 'lib, packages/a, ./lib']) {
+    const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false', INPUT_PATHS: paths } });
+    await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    markers.add(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8').split('\n')[0]);
+  }
+  assert.equal(markers.size, 1);
+});
