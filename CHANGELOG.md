@@ -5,6 +5,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Added
+
+- `--list-rules --json` lists each rule's weight, severity, configured status,
+  message and versioned documentation link for editors and scripts.
+
 ### Fixed
 
 - `isExampleFile` now requires a name before `.example` or `.sample` (`*.example.*`, `*.sample.*`,

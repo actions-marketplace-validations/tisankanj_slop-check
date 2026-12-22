@@ -474,7 +474,7 @@ slop-check [base]          check the current branch against base
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
   --ignore <glob>          skip paths matching glob (repeatable)
   --path <path>            check only this file or folder, or a glob (repeatable)
-  --list-rules             print every rule with its weight and status
+  --list-rules             print every rule with its weight and status (supports --json)
   --explain <rule>         explain a rule with examples
   --no-color               plain output (NO_COLOR is also respected)
   -h, --help               show help
