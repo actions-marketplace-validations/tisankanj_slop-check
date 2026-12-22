@@ -6,7 +6,7 @@ import { appendFileSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { loadConfig } from './config.js';
 import { commitExists, findRepoRoot, headContains, isShallowRepository, SlopCheckError } from './git.js';
-import { formatMarkdown } from './report.js';
+import { formatMarkdown, formatText } from './report.js';
 import { runCheck } from './run.js';
 
 const MARKER = '<!-- slop-check -->';
@@ -164,15 +164,6 @@ function pickBase(eventName, event, root) {
   return {};
 }
 
-// A fence longer than any backtick run in the text, so file names cannot close it.
-function codeFence(text) {
-  let longest = 0;
-  for (const run of text.match(/`+/g) || []) {
-    longest = Math.max(longest, run.length);
-  }
-  return '`'.repeat(Math.max(3, longest + 1));
-}
-
 // File names are printed in the log. Pausing workflow commands stops a file named
 // `::error::x.js` from being run as a command.
 function writeLog(text) {
@@ -247,7 +238,7 @@ function commentMarker(folder) {
 }
 
 function buildReport(result, marker = MARKER) {
-  return formatMarkdown(result, { marker, docsUrl: docsUrl() });
+  return formatMarkdown(result, { marker, docsUrl: docsUrl(), fullReport: 'in the job log' });
 }
 
 // Only a personal access token can read /user. GITHUB_TOKEN is refused, and it posts as a bot.

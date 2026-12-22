@@ -241,7 +241,8 @@ export function formatJson(result, options = {}) {
 // GitHub rejects comments over 65536 characters.
 const MAX_REPORT_LENGTH = 60000;
 
-export function codeFence(text) {
+// A fence longer than any backtick run in the text, so file names cannot close it.
+function codeFence(text) {
   let longest = 0;
   for (const run of text.match(/`+/g) || []) {
     longest = Math.max(longest, run.length);
@@ -249,8 +250,8 @@ export function codeFence(text) {
   return '`'.repeat(Math.max(3, longest + 1));
 }
 
-function shortenReport(findings) {
-  const footer = '... report cut short; see the full report in the job log.';
+function shortenReport(findings, fullReport) {
+  const footer = `... report cut short; see the full report ${fullReport}.`;
   const lines = [countBySeverity(findings), ''];
   let remaining = MAX_REPORT_LENGTH - lines.join('\n').length - 1 - footer.length;
   for (const finding of [...findings].sort((a, b) => b.weight - a.weight)) {
@@ -271,11 +272,13 @@ function ruleDocLinks(findings, docsUrl) {
   return rules.map((rule) => `[\`${rule}\`](${docsUrl}#${encodeURIComponent(rule)})`).join(', ');
 }
 
+// The Action's job summary and pull request comment, and `--format markdown` for the same report
+// on other hosts. `marker` is the hidden first line the Action finds its own comment by.
 export function formatMarkdown(result, options = {}) {
   const version = options.version;
   const docsUrl = options.docsUrl ?? (version ? `${REPO_URL}/blob/v${version}/docs/rules.md` : `${REPO_URL}/blob/main/docs/rules.md`);
   const fullText = formatText(result, { color: false, allHint: false });
-  const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result.findings) : fullText;
+  const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result.findings, options.fullReport ?? 'in the text output') : fullText;
   const fence = codeFence(text);
   const lines = [];
   if (options.marker) {

@@ -543,6 +543,9 @@ with `--json` or `--badge`; use one of them per run.
 
 ## GitHub code scanning (SARIF)
 
+`--format markdown` prints the report the Action writes to the job summary: the score, the findings, a link
+to each rule and the badge. Use it to post a comment on GitLab, Bitbucket, Azure DevOps or Gitea.
+
 `--format sarif` prints a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log
 that GitHub code scanning reads: one result per file finding, with the rule id, the message, the file and the
 line. The level is `error` for weight 5 and above, `warning` for 3 and above, else `note`, the same split as
