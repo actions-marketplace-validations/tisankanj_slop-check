@@ -703,8 +703,9 @@ Thank you to everyone who has made slop-check better:
 [Est](https://github.com/estmdll),
 [shi-wang](https://github.com/shiwng),
 [Jay](https://github.com/jay23606),
-[Prajwal Ghadge](https://github.com/GodBoii) and
-[cyber-suraj](https://github.com/cyber-suraj).
+[Prajwal Ghadge](https://github.com/GodBoii),
+[cyber-suraj](https://github.com/cyber-suraj) and
+[Abisena Rais](https://github.com/senarais).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.
