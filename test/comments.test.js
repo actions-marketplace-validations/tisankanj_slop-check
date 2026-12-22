@@ -115,6 +115,13 @@ test('finds hash comments and ignores # inside strings', () => {
   assert.equal(getComment('#!/usr/bin/env python', 'hash'), null);
 });
 
+test('reads Make comments outside tab-prefixed recipes', () => {
+  assert.equal(getComment('# build settings', 'hash', 'mk'), 'build settings');
+  assert.equal(getComment('CC = cc # override in CI', 'hash', 'mk'), 'override in CI');
+  assert.equal(getComment('\t# part of the recipe', 'hash', 'mk'), null);
+  assert.equal(getComment('\tcc -o app main.c # shell text', 'hash', 'mk'), null);
+});
+
 test('finds dash comments', () => {
   assert.equal(getComment('-- hi', 'dash'), 'hi');
 });
@@ -427,4 +434,22 @@ test('a backtick in JSX text before a comment does not swallow the next template
   assert.equal(getComment('const A = <p>Press the ` key</p>; // note', 'slash', 'tsx', state), 'note');
   assert.equal(getComment('const t = `', 'slash', 'tsx', state), null);
   assert.equal(state.quote, '`');
+});
+
+test('Java text blocks keep escaped quotes and comment markers inside the string', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  assert.equal(getComment('String example = """ \t', 'slash', 'java', state), null);
+  assert.equal(getComment('  \\""" // inside the block', 'slash', 'java', state), null);
+  assert.equal(getComment('  /* also text */', 'slash', 'java', state), null);
+  assert.equal(getComment('  """; // outside the block', 'slash', 'java', state), 'outside the block');
+  assert.equal(state.quote, null);
+});
+
+test('same-line triple quotes do not carry Java text block state', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  for (const line of ['String example = """not a text block""";', 'String example = """unfinished']) {
+    getComment(line, 'slash', 'java', state);
+    assert.equal(state.quote, null, line);
+    assert.equal(getComment('// real comment', 'slash', 'java', state), 'real comment');
+  }
 });
