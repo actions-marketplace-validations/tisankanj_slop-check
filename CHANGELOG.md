@@ -5,6 +5,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- `restating-comment` leaves numbered spec-step comments such as `// 4. Return headers.` alone.
+
 ## [1.6.0] - 2026-12-22
 
 ### Added
