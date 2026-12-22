@@ -77,7 +77,7 @@ test('--max-score fails when the score is above it', (t) => {
 
 test('--max-score explains the failure on stderr for machine-readable output', (t) => {
   const dir = makeDirtyBranch(t);
-  for (const args of [['--format', 'gitlab'], ['--format', 'sarif'], ['--badge'], ['--json']]) {
+  for (const args of [['--format', 'gitlab'], ['--format', 'sarif'], ['--format', 'markdown'], ['--badge'], ['--json']]) {
     const { code, stderr } = run(dir, [...args, '--max-score', '0']);
     assert.equal(code, 1, args.join(' '));
     assert.match(stderr, /slop-check: score 25 is above --max-score 0/, args.join(' '));
@@ -293,7 +293,7 @@ test('a closed stdout pipe keeps exit 1 when the score is above --max-score', as
   const { code, stderr } = await runWithClosedPipe(t, ['--max-score', '0']);
 
   assert.equal(code, 1);
-  assert.equal(stderr, '');
+  assert.equal(stderr, 'slop-check: score 100 is above --max-score 0\n');
 });
 
 // Linux never reports ENOTCONN on its own, so a preload makes the first stdout
