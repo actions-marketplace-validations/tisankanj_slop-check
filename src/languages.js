@@ -57,7 +57,7 @@ const KOTLIN_TEST_SOURCE_SETS = ['androidtest', 'androidunittest', 'commontest',
 
 export function isTestFile(path) {
   const name = baseName(path);
-  if (name.includes('.test.') || name.includes('.spec.')) {
+  if (name.includes('.test.') || name.includes('.spec.') || name.includes('.test-d.') || name.includes('.spec-d.')) {
     return true;
   }
   if (/_test\.(?:go|py)$/.test(name) || /^test_.*\.py$/.test(name) || /_spec\.rb$/.test(name)) {
@@ -88,7 +88,7 @@ export function isTestFile(path) {
   if (folders.some((folder) => KOTLIN_TEST_SOURCE_SETS.includes(folder))) {
     return true;
   }
-  return ['__tests__', '__mocks__', 'cypress', 'e2e', 'test', 'tests', 'spec'].some((folder) => folders.includes(folder));
+  return ['__tests__', '__mocks__', '__fixtures__', 'testdata', 'cypress', 'e2e', 'test', 'tests', 'spec'].some((folder) => folders.includes(folder));
 }
 
 const EXAMPLE_FOLDERS = ['example', 'examples', 'sample', 'samples', 'demo', 'demos', 'fixtures'];
