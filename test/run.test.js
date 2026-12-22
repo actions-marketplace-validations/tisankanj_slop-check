@@ -390,6 +390,45 @@ test('slop-check-ignore skips only named rules when followed by known rule ids',
   );
 });
 
+test('slop-check-ignore-next-line skips exactly the next line, or only named rules (#278)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(
+    dir,
+    'ignore.js',
+    [
+      '// slop-check-ignore-next-line',
+      'try { b(); } catch (e) {}',
+      '// slop-check-ignore-next-line empty-catch',
+      'try { c(); } catch (e) {} // TODO: implement',
+      'debugger;',
+      '// slop-check-ignore-next-line',
+      'const x = 1;',
+      'debugger;',
+    ].join('\n') + '\n',
+  );
+
+  const branch = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(
+    branch.findings.map((f) => [f.rule, f.file, f.line]),
+    [
+      ['placeholder-code', 'ignore.js', 4],
+      ['debug-leftover', 'ignore.js', 5],
+      ['debug-leftover', 'ignore.js', 8],
+    ],
+  );
+});
+
+test('slop-check-ignore-next-line on an unchanged line covers an added line below it (#278)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'app.js', '// slop-check-ignore-next-line\nconst a = 1;\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'app.js'), '// slop-check-ignore-next-line\ndebugger;\n');
+  git(dir, 'add', 'app.js');
+
+  assert.deepEqual(runCheck({ cwd: dir, mode: 'branch' }).findings, []);
+});
+
 const EM_DASH = String.fromCharCode(0x2014);
 
 test('slop-check-ignore supports comma- and space-separated rule ids in commit messages', (t) => {
