@@ -28,6 +28,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - The GitHub Action now reports when more than 10 file findings qualify for inline annotations.
 - The Action says to add an `actions/checkout` step when the workspace is not a Git repository, and
   names the `working-directory` it tried.
+- Ignore comment markers inside Java text blocks without hiding real comments after them.
 
 ## [1.5.0] - 2026-12-19
 
