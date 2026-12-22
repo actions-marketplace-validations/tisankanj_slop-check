@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { enabledRules, loadConfig } from '../src/config.js';
 import { findRepoRoot, SlopCheckError } from '../src/git.js';
-import { formatGitlab, formatJson, formatSarif, formatText } from '../src/report.js';
+import { formatGitlab, formatJson, formatMarkdown, formatSarif, formatText } from '../src/report.js';
 import { RULES } from '../src/rules.js';
 import { runCheck } from '../src/run.js';
 import { badgeMarkdown } from '../src/score.js';
@@ -22,7 +22,7 @@ Options:
   --stdin                  read a unified diff from standard input
   --json                   print JSON instead of text
   --badge                  print a README badge for this score
-  --format <name>          print a report in gitlab or sarif format
+  --format <name>          print a report in gitlab, sarif or markdown format
   --max-score <n>          exit 1 if the score is above n
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
   --ignore <glob>          skip paths matching glob (repeatable)
@@ -265,8 +265,8 @@ function main() {
   } else if (positionals.length > 1) {
     throw new SlopCheckError('give at most one base. Run slop-check --help.');
   }
-  if (flags.format !== undefined && flags.format !== 'gitlab' && flags.format !== 'sarif') {
-    throw new SlopCheckError(`unknown --format "${flags.format}". Use --format gitlab or --format sarif.`);
+  if (flags.format !== undefined && flags.format !== 'gitlab' && flags.format !== 'sarif' && flags.format !== 'markdown') {
+    throw new SlopCheckError(`unknown --format "${flags.format}". Use --format gitlab, --format sarif or --format markdown.`);
   }
   if (flags.format && (flags.json || flags.badge)) {
     throw new SlopCheckError('use only one of --format, --json and --badge');
@@ -305,7 +305,13 @@ function main() {
     mode = 'commit-msg';
   }
   const diffText = flags.stdin ? readFileSync(0, 'utf8') : undefined;
-  const result = runCheck({ cwd: process.cwd(), mode, ref: positionals[0], commitMsg: commitMsgFile, config, diffText, paths: flags.path, untracked: true });
+  const result = runCheck({
+    cwd: process.cwd(), mode, ref: positionals[0], commitMsg: commitMsgFile, config, diffText,
+    paths: flags.path, untracked: true, notebooks: flags.format !== 'gitlab' && flags.format !== 'sarif',
+  });
+  for (const warning of result.notebookWarnings || []) {
+    process.stderr.write(`slop-check: warning: ${warning}\n`);
+  }
   if (result.baseMissing) {
     process.stderr.write(
       'slop-check: no base branch found, checking uncommitted changes only. Pass a base, for example: slop-check trunk\n',
@@ -324,11 +330,19 @@ function main() {
   if (failOnHit) {
     process.stderr.write(`slop-check: a ${worst} finding is at or above --fail-on ${failOn}\n`);
   }
+  // The text report already prints the reason. Every other output usually goes to a
+  // file in CI, so without this line the job log shows a red step with no explanation.
+  const isTextReport = !flags.format && !flags.json && !flags.badge;
+  if (scoreLimitHit && !isTextReport) {
+    process.stderr.write(`slop-check: score ${result.score} is above --max-score ${maxScore}\n`);
+  }
 
   if (flags.format === 'gitlab') {
     process.stdout.write(formatGitlab(result));
   } else if (flags.format === 'sarif') {
     process.stdout.write(formatSarif(result, { version: readVersion() }));
+  } else if (flags.format === 'markdown') {
+    process.stdout.write(formatMarkdown(result, { version: readVersion() }));
   } else if (flags.json) {
     process.stdout.write(formatJson(result, { maxScore, failOn, passed }));
   } else if (flags.badge) {

@@ -9,6 +9,7 @@
   "files": [
     "bin",
     "src",
+    "schema",
     "!src/action.js",
     "!src/action-main.js",
     "docs/rules.md",

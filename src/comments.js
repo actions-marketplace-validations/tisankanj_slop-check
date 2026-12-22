@@ -50,7 +50,7 @@ function scanBlockComment(text, start, block, initialDepth = 1) {
 }
 
 export function tracksMultilineStrings(extension) {
-  return extension === 'py' || extension === 'jl' || KOTLIN_EXTENSIONS.has(extension) || POWERSHELL_EXTENSIONS.has(extension)
+  return extension === 'py' || extension === 'jl' || extension === 'java' || KOTLIN_EXTENSIONS.has(extension) || POWERSHELL_EXTENSIONS.has(extension)
     || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension);
 }
 
@@ -563,7 +563,9 @@ function findInlineMarker(text, marker, extension, state, code) {
         continue;
       }
       const triple = char.repeat(3);
-      const tripleQuoted = extension === 'py' ? char !== '`' : KOTLIN_EXTENSIONS.has(extension) && char === '"';
+      const javaTextBlock = extension === 'java' && char === '"' && /^[ \t\f]*$/.test(text.slice(i + 3));
+      const tripleQuoted = extension === 'py' ? char !== '`'
+        : javaTextBlock || (KOTLIN_EXTENSIONS.has(extension) && char === '"');
       if (state && tripleQuoted && text.startsWith(triple, i)) {
         quote = triple;
         i += 2;
@@ -769,6 +771,10 @@ export function readHashBlockLine(text, extension, state) {
 }
 
 export function getComment(text, style, extension = '', state = null) {
+  // Make passes a tab-prefixed recipe line to the shell instead of parsing it as Make syntax.
+  if (style === 'hash' && extension === 'mk' && text.startsWith('\t')) {
+    return null;
+  }
   const trimmed = text.trimStart();
 
   if (style === 'html' && !state?.quote) {

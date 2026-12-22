@@ -75,6 +75,25 @@ test('--max-score fails when the score is above it', (t) => {
   assert.doesNotMatch(pass.stdout, /above the limit/);
 });
 
+test('--max-score explains the failure on stderr for machine-readable output', (t) => {
+  const dir = makeDirtyBranch(t);
+  for (const args of [['--format', 'gitlab'], ['--format', 'sarif'], ['--format', 'markdown'], ['--badge'], ['--json']]) {
+    const { code, stderr } = run(dir, [...args, '--max-score', '0']);
+    assert.equal(code, 1, args.join(' '));
+    assert.match(stderr, /slop-check: score 25 is above --max-score 0/, args.join(' '));
+  }
+
+  // The text report already prints the reason, so stderr stays clean there.
+  const text = run(dir, ['--max-score', '0']);
+  assert.equal(text.code, 1);
+  assert.doesNotMatch(text.stderr, /above --max-score/);
+
+  // Under the limit, nothing is printed either.
+  const passing = run(dir, ['--json', '--max-score', '25']);
+  assert.equal(passing.code, 0);
+  assert.doesNotMatch(passing.stderr, /above --max-score/);
+});
+
 test('--max-score only accepts digits', (t) => {
   const dir = makeDirtyBranch(t);
   for (const value of ['', '0x1e', '1e1', 'high', '101']) {
@@ -144,7 +163,7 @@ test('an unknown --format, or --format with --json or --badge, exits 2', (t) => 
   const dir = makeDirtyBranch(t);
   const unknown = run(dir, ['--format', 'xml']);
   assert.equal(unknown.code, 2);
-  assert.equal(unknown.stderr, 'slop-check: unknown --format "xml". Use --format gitlab or --format sarif.\n');
+  assert.equal(unknown.stderr, 'slop-check: unknown --format "xml". Use --format gitlab, --format sarif or --format markdown.\n');
   for (const flag of ['--json', '--badge']) {
     const both = run(dir, ['--format', 'gitlab', flag]);
     assert.equal(both.code, 2);
@@ -216,6 +235,22 @@ test('--ignore skips matching paths in addition to config ignore', (t) => {
   assert.deepEqual(parsed.findings.map((f) => f.file), ['keep.js']);
 });
 
+test('--all checks Makefiles, Containerfiles and Objective-C comments', (t) => {
+  const dir = makeRepo(t);
+  const narration = "I've added the build step";
+  commitFile(dir, 'Makefile', '# ' + narration + '\napp:\n\t# ' + narration + '\n\tcc -o app main.c\n');
+  commitFile(dir, 'app.mk', '# ' + narration + '\n');
+  commitFile(dir, 'Containerfile', 'FROM node:22\n# ' + narration + '\nRUN npm ci\n');
+  commitFile(dir, 'main.m', '// ' + narration + '\nint main(void) { return 0; }\n');
+  commitFile(dir, 'bridge.mm', '// ' + narration + '\n');
+
+  const { code, stdout } = run(dir, ['--all', '--json']);
+  assert.equal(code, 0);
+  const parsed = JSON.parse(stdout);
+  assert.deepEqual(parsed.findings.map((finding) => finding.file).sort(),
+    ['Containerfile', 'Makefile', 'app.mk', 'bridge.mm', 'main.m']);
+});
+
 test('an unexpected crash exits 2 and still prints its stack trace', (t) => {
   const dir = makeTempDir(t, 'slop-check-crash-');
   cpSync(fileURLToPath(new URL('../bin', import.meta.url)), join(dir, 'bin'), { recursive: true });
@@ -258,7 +293,7 @@ test('a closed stdout pipe keeps exit 1 when the score is above --max-score', as
   const { code, stderr } = await runWithClosedPipe(t, ['--max-score', '0']);
 
   assert.equal(code, 1);
-  assert.equal(stderr, '');
+  assert.equal(stderr, 'slop-check: score 100 is above --max-score 0\n');
 });
 
 // Linux never reports ENOTCONN on its own, so a preload makes the first stdout
@@ -933,4 +968,32 @@ test('--path that matches no files says so on stderr and still exits 0', (t) => 
   assert.match(result.stderr, /--path selected no files to check/);
   const some = run(repo, ['--all', '--path', '.', '--max-score', '0']);
   assert.doesNotMatch(some.stderr, /--path selected no files to check/);
+});
+
+test('the README says the pre-commit hook checks only staged changes and shows a CI alternative', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const start = readme.indexOf('## pre-commit framework');
+  const section = readme.slice(start, readme.indexOf('## In AI coding agents'));
+  assert.ok(start > 0, 'the pre-commit section is missing');
+  assert.match(section, /for the commit stage only/);
+  assert.match(section, /pre-commit run --all-files/);
+  assert.match(section, /fetch-depth: 0/);
+  assert.ok(section.includes('npx @tisankan/slop-check origin/main --max-score 30'));
+});
+
+test('--format markdown prints the report with links to the docs of this version', (t) => {
+  const { stdout, code } = run(makeDirtyBranch(t), ['--format', 'markdown']);
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(code, 0);
+  assert.match(stdout, /^### Slop score: 25\/100 \(Needs a once-over\)\n\n```text\n/);
+  assert.ok(stdout.includes(`/blob/v${version}/docs/rules.md#empty-catch`));
+  assert.doesNotMatch(stdout, /<!-- slop-check/);
+});
+
+test('--format markdown checks notebooks, and gitlab and sarif do not', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'a.ipynb', JSON.stringify({ cells: [{ cell_type: 'code', source: 'print("here")' }] }));
+  assert.match(run(dir, ['--all', '--format', 'markdown']).stdout, /a\.ipynb\n {2}cell 1, line 1 {2}debug-leftover/);
+  assert.equal(run(dir, ['--all', '--format', 'gitlab']).stdout, '[]\n');
+  assert.deepEqual(JSON.parse(run(dir, ['--all', '--format', 'sarif']).stdout).runs[0].results, []);
 });
