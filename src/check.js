@@ -645,10 +645,10 @@ function readMarkupLineData(lines, needsCode) {
     const jsxCode = code ? withoutJsxTextLines(code, extension) : null;
     partData.forEach((entry, index) => {
       if (!needsCode) {
-        data.push({ ...entry, isMarkup });
+        data.push({ ...entry, isMarkup, blockExtension: extension });
         return;
       }
-      data.push({ ...entry, isMarkup, code: code ? code[index] : '', jsxCode: jsxCode ? jsxCode[index] : '' });
+      data.push({ ...entry, isMarkup, blockExtension: extension, code: code ? code[index] : '', jsxCode: jsxCode ? jsxCode[index] : '' });
     });
     start = end;
   }
