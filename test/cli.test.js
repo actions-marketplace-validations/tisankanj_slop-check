@@ -997,3 +997,27 @@ test('--format markdown checks notebooks, and gitlab and sarif do not', (t) => {
   assert.equal(run(dir, ['--all', '--format', 'gitlab']).stdout, '[]\n');
   assert.deepEqual(JSON.parse(run(dir, ['--all', '--format', 'sarif']).stdout).runs[0].results, []);
 });
+
+test('--stdin reads .slopcheckrc.json from the repository root when run from a subfolder (#246)', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({ ignore: ['pkg/**'] }));
+  const pkgDir = join(dir, 'pkg');
+  mkdirSync(pkgDir, { recursive: true });
+  const diff = [
+    'diff --git a/pkg/a.js b/pkg/a.js',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/pkg/a.js',
+    '@@ -0,0 +1 @@',
+    '+try { work(); } catch (e) {}',
+    '',
+  ].join('\n');
+  const res = run(pkgDir, ['--stdin', '--json'], {}, diff);
+  assert.equal(res.code, 0);
+  assert.equal(JSON.parse(res.stdout).files, 0);
+
+  const otherDiff = diff.replaceAll('pkg/a.js', 'other/a.js');
+  const otherRes = run(pkgDir, ['--stdin', '--json'], {}, otherDiff);
+  assert.equal(otherRes.code, 0);
+  assert.equal(JSON.parse(otherRes.stdout).files, 1);
+});
