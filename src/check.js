@@ -1,7 +1,7 @@
 // Runs the enabled rules over one file's added lines.
 
 import { BLOCK_LINE_STAR, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, tracksMultilineStrings } from './comments.js';
-import { getLanguage, getRuleExtension, isExampleFile, isTestFile } from './languages.js';
+import { getLanguage, getRuleExtension, isExampleFile, isFixtureFile, isTestFile } from './languages.js';
 import { RULES, withoutJsxTextLines } from './rules.js';
 
 // Very long lines are almost always minified or generated code.
@@ -694,6 +694,7 @@ export function checkFile(file, allEnabled) {
     style: language.style,
     extension: getRuleExtension(file.path),
     isTest: isTestFile(file.path),
+    isFixture: isFixtureFile(file.path),
     isExample: isExampleFile(file.path),
   };
   const docInfo = { ...info, style: 'text' };

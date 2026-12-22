@@ -88,8 +88,14 @@ export function isTestFile(path) {
   return ['__tests__', '__mocks__', 'cypress', 'e2e', 'test', 'tests', 'spec'].some((folder) => folders.includes(folder));
 }
 
+const FIXTURE_FOLDERS = ['fixtures', '__fixtures__', 'testdata'];
 const EXAMPLE_FOLDERS = ['example', 'examples', 'sample', 'samples', 'demo', 'demos', 'fixtures'];
 const JVM_SOURCE_FOLDERS = ['java', 'kotlin', 'scala', 'groovy'];
+
+export function isFixtureFile(path) {
+  const folders = path.toLowerCase().split('/').slice(0, -1);
+  return FIXTURE_FOLDERS.some((folder) => folders.includes(folder));
+}
 
 export function isExampleFile(path) {
   const parts = baseName(path).toLowerCase().split('.');
