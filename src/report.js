@@ -258,7 +258,8 @@ function shortenReport(findings, fullReport) {
   const lines = [countBySeverity(findings), ''];
   let remaining = MAX_REPORT_LENGTH - lines.join('\n').length - 1 - footer.length;
   for (const finding of [...findings].sort((a, b) => b.weight - a.weight)) {
-    const location = finding.file ? `${finding.file}:${finding.line}` : `commit ${finding.commit}`;
+    const place = finding.cell ? ` cell ${finding.cell}, line ${finding.line}` : `:${finding.line}`;
+    const location = finding.file ? `${finding.file}${place}` : `commit ${finding.commit}`;
     const row = `${location}  ${finding.rule}  ${finding.message}`;
     if (row.length + 1 > remaining) {
       break;

@@ -307,7 +307,7 @@ function main() {
   const diffText = flags.stdin ? readFileSync(0, 'utf8') : undefined;
   const result = runCheck({
     cwd: process.cwd(), mode, ref: positionals[0], commitMsg: commitMsgFile, config, diffText,
-    paths: flags.path, untracked: true, notebooks: !flags.format,
+    paths: flags.path, untracked: true, notebooks: flags.format !== 'gitlab' && flags.format !== 'sarif',
   });
   for (const warning of result.notebookWarnings || []) {
     process.stderr.write(`slop-check: warning: ${warning}\n`);

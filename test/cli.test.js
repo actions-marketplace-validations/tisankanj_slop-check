@@ -989,3 +989,11 @@ test('--format markdown prints the report with links to the docs of this version
   assert.ok(stdout.includes(`/blob/v${version}/docs/rules.md#empty-catch`));
   assert.doesNotMatch(stdout, /<!-- slop-check/);
 });
+
+test('--format markdown checks notebooks, and gitlab and sarif do not', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'a.ipynb', JSON.stringify({ cells: [{ cell_type: 'code', source: 'print("here")' }] }));
+  assert.match(run(dir, ['--all', '--format', 'markdown']).stdout, /a\.ipynb\n {2}cell 1, line 1 {2}debug-leftover/);
+  assert.equal(run(dir, ['--all', '--format', 'gitlab']).stdout, '[]\n');
+  assert.deepEqual(JSON.parse(run(dir, ['--all', '--format', 'sarif']).stdout).runs[0].results, []);
+});

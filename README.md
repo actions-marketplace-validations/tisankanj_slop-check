@@ -241,8 +241,8 @@ are skipped.
 
 For Jupyter notebooks (`.ipynb`), the CLI checks code cells with `--all` or `--staged`
 (including runs scoped with `--path`). It uses the kernel language, defaulting to
-Python if none is recorded. Text and `--json` reports use one-based cell and
-cell-local line numbers. Markdown, cell output, and notebook metadata are not
+Python if none is recorded. Text, Markdown and `--json` reports use one-based cell
+and cell-local line numbers. `slop-check-ignore-file` in any code cell counts for the whole notebook. Markdown, cell output, and notebook metadata are not
 linted, and no cell is executed. The same 1 MiB source-file limit applies to notebooks.
 Branch and stdin diffs, the GitHub Action, and SARIF and GitLab reports do not check notebooks.
 

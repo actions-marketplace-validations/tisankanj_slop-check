@@ -7,7 +7,7 @@ import { tracksMultilineStrings } from './comments.js';
 import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
 import { parseDiff } from './diff.js';
 import { hasGoGeneratedHeader } from './generated.js';
-import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
+import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, isOverSizeLimit, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
 import { getExtension, getLanguage, getRuleExtension } from './languages.js';
 import { readNotebook } from './notebooks.js';
 import { scoreFindings } from './score.js';
@@ -136,7 +136,11 @@ export function runCheck(options) {
       for (const path of getStagedPaths(root)) {
         if (!isNotebook(path) || !isChecked(path)) continue;
         const lines = readSourceLines(root, path, true);
-        if (lines) files.push({ path, lines });
+        if (lines) {
+          files.push({ path, lines });
+        } else if (isOverSizeLimit(root, path, true)) {
+          scanStats.skippedLarge += 1;
+        }
       }
     }
   } else {
@@ -188,11 +192,17 @@ export function runCheck(options) {
         continue;
       }
       const fileEnabled = hasOverrides ? enabledRules(config, file.path) : enabled;
-      const cells = notebook.files.filter((cell) => ignoredRulesForFile(cell.lines) !== 'all');
-      const lines = cells.flatMap((cell) => cell.lines);
+      const lines = notebook.files.flatMap((cell) => cell.lines);
+      // A file marker in one cell counts for the whole notebook, as it does for a source file.
+      const ignored = ignoredRulesForFile(lines);
+      if (ignored === 'all') {
+        ignoredFiles += 1;
+        continue;
+      }
+      const cellEnabled = ignored ? new Set([...fileEnabled].filter((id) => !ignored.has(id))) : fileEnabled;
       checkedFiles.push({ path: file.path, lines });
-      for (const cell of cells) {
-        for (const finding of checkFile(cell, fileEnabled)) {
+      for (const cell of notebook.files) {
+        for (const finding of checkFile(cell, cellEnabled)) {
           findings.push({ ...finding, file: file.path, cell: cell.cell });
         }
       }

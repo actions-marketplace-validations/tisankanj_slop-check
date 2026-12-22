@@ -185,8 +185,24 @@ test('oversized notebooks stay outside the source file limit', (t) => {
       appendFileSync(join(dir, 'large.ipynb'), '\n');
       git(dir, 'add', 'large.ipynb');
     }
-    assert.equal(runCheck({ cwd: dir, mode, paths: ['large.ipynb'], notebooks: true }).files, 0);
+    const result = runCheck({ cwd: dir, mode, paths: ['large.ipynb'], notebooks: true });
+    assert.equal(result.files, 0);
+    assert.equal(result.skippedLarge, 1, mode);
   }
+});
+
+test('slop-check-ignore-file in one cell counts for the whole notebook', (t) => {
+  const dir = makeRepo(t);
+  const code = 'try:\n    load()\nexcept:\n    pass\nprint("here")';
+  const notebook = (marker) => JSON.stringify({
+    cells: [{ cell_type: 'code', source: code }, { cell_type: 'code', source: marker }],
+  });
+  commitFile(dir, 'a.ipynb', notebook('# slop-check-ignore-file'));
+  const skipped = runCheck({ cwd: dir, mode: 'all', paths: ['a.ipynb'], notebooks: true });
+  assert.deepEqual([skipped.files, skipped.ignoredFiles, skipped.findings.length], [0, 1, 0]);
+
+  commitFile(dir, 'a.ipynb', notebook('# slop-check-ignore-file empty-catch'));
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'all', paths: ['a.ipynb'], notebooks: true })), ['debug-leftover']);
 });
 
 test('a malformed notebook is skipped with a warning and does not suppress other files', (t) => {
