@@ -15,6 +15,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   outside GitHub.
 - Action: `paths` input to check one package or folder of a monorepo.
 - A JSON Schema for `.slopcheckrc.json` ships with the package, for completion and typo warnings in editors.
+- Check Jupyter notebook code cells in CLI `--all` and `--staged` runs with text, Markdown or JSON output.
 
 ### Changed
 

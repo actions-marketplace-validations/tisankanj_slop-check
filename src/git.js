@@ -296,8 +296,16 @@ export function readSourceLines(cwd, path, staged = false) {
   return text.split('\n').map((line, index) => ({ number: index + 1, text: line.replace(/\r$/, '') }));
 }
 
-function isOverSizeLimit(cwd, path) {
+// A whole-file check also needs staged paths whose diff only removed lines.
+export function getStagedPaths(cwd) {
+  return git(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], cwd).split('\0').filter(Boolean);
+}
+
+export function isOverSizeLimit(cwd, path, staged = false) {
   try {
+    if (staged) {
+      return Number(git(['cat-file', '-s', `:0:${path}`], cwd)) > MAX_FILE_BYTES;
+    }
     const stats = lstatSync(join(cwd, path));
     return stats.isFile() && stats.size > MAX_FILE_BYTES;
   } catch {

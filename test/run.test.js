@@ -5,6 +5,7 @@ import { writeFileSync, appendFileSync, mkdirSync, symlinkSync, chmodSync } from
 import { join } from 'node:path';
 import { makePathFilter, runCheck } from '../src/run.js';
 import { git as runGit, SlopCheckError } from '../src/git.js';
+import { formatJson, formatText } from '../src/report.js';
 import { makeTempDir } from './helpers.js';
 
 function git(cwd, ...args) {
@@ -110,6 +111,106 @@ test('staged mode ignores unstaged edits', (t) => {
   git(dir, 'add', 'staged.js');
   appendFileSync(join(dir, 'clean.js'), '// Let me check this\n');
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), ['debug-leftover']);
+});
+
+test('all mode checks notebook code cells and reports one-based cell/line locations', (t) => {
+  const dir = makeRepo(t);
+  const code = ['try:\n', '    load()\n', 'except:\n', '    pass\n', 'print("here")'];
+  commitFile(dir, 'same.py', code.join(''));
+  commitFile(dir, 'example.ipynb', JSON.stringify({
+    cells: [
+      { cell_type: 'markdown', source: code },
+      { cell_type: 'code', source: code, outputs: [{ text: code }] },
+      { cell_type: 'code', source: code.join('') },
+    ],
+  }));
+  const result = runCheck({ cwd: dir, mode: 'all', paths: ['example.ipynb'], notebooks: true });
+  assert.equal(result.files, 1);
+  assert.equal(result.addedLines, 10);
+  const json = JSON.parse(formatJson(result));
+  const locations = json.findings.map(({ file, cell, line, rule }) => [file, cell, line, rule]);
+  const sameRules = runCheck({ cwd: dir, mode: 'all', paths: ['same.py'] }).findings;
+  assert.deepEqual(locations, [2, 3].flatMap((cell) =>
+    sameRules.map(({ line, rule }) => ['example.ipynb', cell, line, rule])));
+  const text = formatText(result, { color: false });
+  assert.match(text, /cell 2, line 3 {2}empty-catch/);
+  assert.match(text, /cell 3, line 3 {2}empty-catch/);
+  assert.match(text, /cell 3, line 5 {2}debug-leftover/);
+});
+
+test('staged notebooks read the index, not the worktree, and keep original path configuration', (t) => {
+  const dir = makeRepo(t);
+  const path = join(dir, 'staged.ipynb');
+  const notebook = (source) => JSON.stringify({
+    metadata: { kernelspec: { language: 'javascript' } },
+    cells: [{ cell_type: 'code', source }],
+  });
+  writeFileSync(path, notebook('debugger;\n'));
+  git(dir, 'add', 'staged.ipynb');
+  writeFileSync(path, notebook('const x = 1;\n'));
+  const result = runCheck({ cwd: dir, mode: 'staged', notebooks: true });
+  assert.deepEqual(result.findings.map(({ file, cell, line, rule }) => [file, cell, line, rule]),
+    [['staged.ipynb', 1, 1, 'debug-leftover']]);
+
+  const branch = runCheck({ cwd: dir, mode: 'branch', notebooks: true });
+  assert.deepEqual(branch.findings, []);
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({
+    overrides: [{ files: ['staged.ipynb'], rules: { 'debug-leftover': 'off' } }],
+  }));
+  const overridden = runCheck({ cwd: dir, mode: 'staged', notebooks: true });
+  assert.equal(overridden.files, 1);
+  assert.deepEqual(overridden.findings, []);
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({ ignore: ['staged.ipynb'] }));
+  assert.equal(runCheck({ cwd: dir, mode: 'staged', notebooks: true }).files, 0);
+});
+
+test('staged notebook deletion-only edits still check the whole index copy', (t) => {
+  const dir = makeRepo(t);
+  const notebook = JSON.stringify({ cells: [{ cell_type: 'code', source: 'print("here")' }] });
+  commitFile(dir, 'trimmed.ipynb', notebook + '\n\n');
+  writeFileSync(join(dir, 'trimmed.ipynb'), notebook + '\n');
+  git(dir, 'add', 'trimmed.ipynb');
+  const result = runCheck({ cwd: dir, mode: 'staged', notebooks: true });
+  assert.deepEqual(result.findings.map(({ file, cell, line }) => [file, cell, line]),
+    [['trimmed.ipynb', 1, 1]]);
+});
+
+test('oversized notebooks stay outside the source file limit', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'large.ipynb', JSON.stringify({
+    cells: [{ cell_type: 'code', source: 'print("here")', outputs: ['x'.repeat(1024 * 1024)] }],
+  }));
+  for (const mode of ['all', 'staged']) {
+    if (mode === 'staged') {
+      appendFileSync(join(dir, 'large.ipynb'), '\n');
+      git(dir, 'add', 'large.ipynb');
+    }
+    const result = runCheck({ cwd: dir, mode, paths: ['large.ipynb'], notebooks: true });
+    assert.equal(result.files, 0);
+    assert.equal(result.skippedLarge, 1, mode);
+  }
+});
+
+test('slop-check-ignore-file in one cell counts for the whole notebook', (t) => {
+  const dir = makeRepo(t);
+  const code = 'try:\n    load()\nexcept:\n    pass\nprint("here")';
+  const notebook = (marker) => JSON.stringify({
+    cells: [{ cell_type: 'code', source: code }, { cell_type: 'code', source: marker }],
+  });
+  commitFile(dir, 'a.ipynb', notebook('# slop-check-ignore-file'));
+  const skipped = runCheck({ cwd: dir, mode: 'all', paths: ['a.ipynb'], notebooks: true });
+  assert.deepEqual([skipped.files, skipped.ignoredFiles, skipped.findings.length], [0, 1, 0]);
+
+  commitFile(dir, 'a.ipynb', notebook('# slop-check-ignore-file empty-catch'));
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'all', paths: ['a.ipynb'], notebooks: true })), ['debug-leftover']);
+});
+
+test('a malformed notebook is skipped with a warning and does not suppress other files', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'broken.ipynb', '{invalid');
+  const result = runCheck({ cwd: dir, mode: 'all', notebooks: true });
+  assert.deepEqual(result.notebookWarnings, ['broken.ipynb: not valid notebook JSON']);
+  assert.equal(result.files, 1);
 });
 
 test('focused tests are flagged in branch, staged and all modes', (t) => {
