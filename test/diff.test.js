@@ -140,3 +140,57 @@ test('decodes quote, backslash, tab and newline escapes in quoted diff paths', (
     { path: 'q"b\\t\tn\n.js', lines: [{ number: 1, text: 'const x = 1;' }] },
   ]);
 });
+
+test('strips mnemonic prefixes and keeps a real b/ folder without prefixes', () => {
+  const mnemonic = [
+    'diff --git i/pkg/a.js w/pkg/a.js',
+    '--- i/pkg/a.js',
+    '+++ w/pkg/a.js',
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+  ].join('\n');
+  assert.deepEqual(parseDiff(mnemonic).map((file) => file.path), ['pkg/a.js']);
+
+  const noPrefix = [
+    'diff --git b/c.js b/c.js',
+    '--- b/c.js',
+    '+++ b/c.js',
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+  ].join('\n');
+  assert.deepEqual(parseDiff(noPrefix).map((file) => file.path), ['b/c.js']);
+
+  const addedNoPrefix = [
+    'diff --git b/new.js b/new.js',
+    '--- /dev/null',
+    '+++ b/new.js',
+    '@@ -0,0 +1 @@',
+    '+new',
+  ].join('\n');
+  assert.deepEqual(parseDiff(addedNoPrefix).map((file) => file.path), ['b/new.js']);
+});
+
+test('reads the path of added and renamed files with every prefix style', () => {
+  const added = (header, path) => [`diff --git ${header}`, 'new file mode 100644', '--- /dev/null', `+++ ${path}`];
+  const renamed = (from, to, oldSide, newSide) => [
+    `diff --git ${oldSide} ${newSide}`, `rename from ${from}`, `rename to ${to}`, `--- ${oldSide}`, `+++ ${newSide}`,
+  ];
+  const cases = [
+    ['new.js', added('a/new.js b/new.js', 'b/new.js')],
+    ['new.js', added('i/new.js w/new.js', 'w/new.js')],
+    ['src/new.js', added('src/new.js src/new.js', 'src/new.js')],
+    ['a b.js', added('a/a b.js b/a b.js', 'b/a b.js\t')],
+    ['a\tb.js', added('"a/a\\tb.js" "b/a\\tb.js"', '"b/a\\tb.js"')],
+    ['new.js', ['--- /dev/null', '+++ b/new.js']],
+    ['x.js', ['--- a/x.js\t2026-12-22 10:04:26', '+++ b/x.js\t2026-12-22 10:04:26']],
+    ['lib/x.js', renamed('src/x.js', 'lib/x.js', 'a/src/x.js', 'b/lib/x.js')],
+    ['src/x.js', renamed('a/x.js', 'src/x.js', 'a/x.js', 'src/x.js')],
+    ['b/x.js', renamed('a/x.js', 'b/x.js', 'a/x.js', 'b/x.js')],
+  ];
+  for (const [path, header] of cases) {
+    const diff = [...header, '@@ -0,0 +1 @@', '+x'].join('\n');
+    assert.deepEqual(parseDiff(diff).map((file) => file.path), [path], header.join(' | '));
+  }
+});

@@ -9,6 +9,19 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 - `--list-rules --json` lists each rule's weight, severity, configured status,
   message and versioned documentation link for editors and scripts.
+- `slop-check-ignore-next-line` on the line above skips only the next line, or only the rules it names.
+- Check Makefiles, Containerfiles, and Objective-C and Objective-C++ source files for leftover comments.
+- `--format markdown` prints the report the Action writes to the job summary, for merge request comments
+  outside GitHub.
+- Action: `paths` input to check one package or folder of a monorepo.
+- A JSON Schema for `.slopcheckrc.json` ships with the package, for completion and typo warnings in editors.
+- Check Jupyter notebook code cells in CLI `--all` and `--staged` runs with text, Markdown or JSON output.
+
+### Changed
+
+- The pre-commit section says the `slop-check` hook only checks staged changes, so it checks
+  nothing under `pre-commit run --all-files` or `--from-ref`/`--to-ref`, and shows a CI job that
+  checks a branch instead.
 
 ### Fixed
 
@@ -18,6 +31,17 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   and `.env.example`), so files named `example.js` or `sample.js` are still checked.
 - Warn when config globs use brace lists or leading negation. `[` and `]` still match
   themselves, so route folders such as `app/[slug]/` work as written.
+- The GitHub Action now reports when more than 10 file findings qualify for inline annotations.
+- The Action says to add an `actions/checkout` step when the workspace is not a Git repository, and
+  names the `working-directory` it tried.
+- Ignore comment markers inside Java text blocks without hiding real comments after them.
+- `testdata/`, `__fixtures__/` and `*.test-d.ts` / `*.spec-d.ts` files are treated as test code.
+- Explain when a branch and its base share no Git history, and suggest a different base or `--all`.
+- Files over 1 MiB skipped in `--all` and untracked scans are counted in the text report and the JSON output.
+- `--format`, `--badge` and `--json` print the reason on stderr when the score is above `--max-score`.
+- `--stdin` reads repo-relative paths from diffs with mnemonic prefixes or no prefix.
+- `--stdin` checks the files of a plain `diff -u`, which writes a date after each name.
+- `focused-test` and `placeholder-test` skip sample files in `fixtures/`, `__fixtures__/` and `testdata/`.
 
 ## [1.5.0] - 2026-12-19
 

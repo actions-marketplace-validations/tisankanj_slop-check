@@ -1,7 +1,7 @@
 // Runs the enabled rules over one file's added lines.
 
 import { BLOCK_LINE_STAR, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, tracksMultilineStrings } from './comments.js';
-import { getLanguage, getRuleExtension, isExampleFile, isTestFile } from './languages.js';
+import { getLanguage, getRuleExtension, isExampleFile, isFixtureFile, isTestFile } from './languages.js';
 import { RULES, withoutJsxTextLines } from './rules.js';
 
 // Very long lines are almost always minified or generated code.
@@ -11,6 +11,8 @@ const KNOWN_RULE_IDS = new Set(RULES.map((rule) => rule.id));
 // Stops before `-->` so an HTML comment closing without a space keeps the last rule id.
 const RULE_WORD = String.raw`([a-z0-9]+(?:-[a-z0-9]+)*)(?=-->|$|[^a-z0-9-])`;
 const FIRST_RULE_WORD = new RegExp(`^\\s+${RULE_WORD}`);
+// A next-line marker skips the line below it, not its own line.
+const NEXT_LINE_MARKER = new RegExp(`${IGNORE_MARKER}-next-line(?![\\w-])`, 'g');
 const NEXT_RULE_WORD = new RegExp(`^(?:(\\s*,\\s*)|(\\s+))${RULE_WORD}`);
 
 // The rule ids written after a marker: a Set of ids, or 'all' when the marker names none.
@@ -50,11 +52,12 @@ function ignoredRulesAfter(text) {
 }
 
 function ignoredRulesFor(text) {
-  const idx = text.indexOf(IGNORE_MARKER);
+  const own = text.replace(NEXT_LINE_MARKER, '');
+  const idx = own.indexOf(IGNORE_MARKER);
   if (idx === -1) {
     return null;
   }
-  return ignoredRulesAfter(text.slice(idx + IGNORE_MARKER.length));
+  return ignoredRulesAfter(own.slice(idx + IGNORE_MARKER.length));
 }
 
 // A file or block marker is read only where it starts a line or follows a comment opener
@@ -68,6 +71,7 @@ const markerPattern = (kind) => new RegExp(`${COMMENT_OPENER}${IGNORE_MARKER}-${
 const IGNORE_FILE_PATTERN = markerPattern('file');
 const IGNORE_START_PATTERN = markerPattern('start');
 const IGNORE_END_PATTERN = markerPattern('end');
+const IGNORE_NEXT_LINE_PATTERN = markerPattern('next-line');
 // A start and an end word on one line open no block, even when the end has no opener of its own.
 const IGNORE_END_WORD = new RegExp(`${IGNORE_MARKER}-end(?![\\w-])`);
 
@@ -119,6 +123,18 @@ function findIgnoredBlocks(lines) {
     }
   }
   return blocks;
+}
+
+// Maps the number of the line below each next-line marker to what it turns off.
+function findNextLineIgnored(lines) {
+  const ignored = new Map();
+  for (const line of lines) {
+    const rules = readMarker(IGNORE_NEXT_LINE_PATTERN, line.text);
+    if (rules) {
+      ignored.set(line.number + 1, mergeIgnored(ignored.get(line.number + 1), rules));
+    }
+  }
+  return ignored;
 }
 
 function commentOf(text, style, extension, state) {
@@ -687,6 +703,7 @@ export function checkFile(file, allEnabled) {
     return [];
   }
   const blocks = findIgnoredBlocks(markerLines);
+  const nextLine = findNextLineIgnored(markerLines);
   const enabled = fileIgnored ? new Set([...allEnabled].filter((id) => !fileIgnored.has(id))) : allEnabled;
 
   const info = {
@@ -694,6 +711,7 @@ export function checkFile(file, allEnabled) {
     style: language.style,
     extension: getRuleExtension(file.path),
     isTest: isTestFile(file.path),
+    isFixture: isFixtureFile(file.path),
     isExample: isExampleFile(file.path),
   };
   const docInfo = { ...info, style: 'text' };
@@ -708,7 +726,7 @@ export function checkFile(file, allEnabled) {
 
   for (let i = 0; i < file.lines.length; i += 1) {
     const line = file.lines[i];
-    const ignored = mergeIgnored(ignoredRulesFor(line.text), blocks.get(line.number));
+    const ignored = mergeIgnored(mergeIgnored(ignoredRulesFor(line.text), blocks.get(line.number)), nextLine.get(line.number));
     if (line.text.length > MAX_LINE_LENGTH || ignored === 'all') {
       continue;
     }
