@@ -43,6 +43,22 @@ test('--list-rules lists all 17 rules with weight and status', () => {
   assert.match(stdout, /ai-attribution\s+high\s+off/);
 });
 
+test('--list-rules --json includes every rule and its configured status', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, '.slopcheckrc.json'), '{"rules":{"empty-catch":"off"}}');
+  const { stdout, code } = run(dir, ['--list-rules', '--json']);
+  assert.equal(code, 0);
+  const rules = JSON.parse(stdout);
+  assert.deepEqual(rules.map((rule) => rule.id), RULES.map((rule) => rule.id));
+  const { id, weight, message } = RULES.find((rule) => rule.id === 'empty-catch');
+  const version = run(dir, ['--version']).stdout.trim();
+  assert.deepEqual(rules.find((rule) => rule.id === id), {
+    id, weight, severity: 'high', enabled: false, message,
+    docs: `https://github.com/tisankanj/slop-check/blob/v${version}/docs/rules.md#empty-catch`,
+  });
+  assert.equal(rules.find((rule) => rule.id === 'focused-test').enabled, true);
+});
+
 test('a dirty branch prints the score and exits 0', (t) => {
   const { stdout, code } = run(makeDirtyBranch(t), []);
   assert.equal(code, 0);
@@ -147,7 +163,7 @@ test('an unknown --format, or --format with --json or --badge, exits 2', (t) => 
   const dir = makeDirtyBranch(t);
   const unknown = run(dir, ['--format', 'xml']);
   assert.equal(unknown.code, 2);
-  assert.equal(unknown.stderr, 'slop-check: unknown --format "xml". Use --format gitlab or --format sarif.\n');
+  assert.equal(unknown.stderr, 'slop-check: unknown --format "xml". Use --format gitlab, --format sarif or --format markdown.\n');
   for (const flag of ['--json', '--badge']) {
     const both = run(dir, ['--format', 'gitlab', flag]);
     assert.equal(both.code, 2);
@@ -217,6 +233,22 @@ test('--ignore skips matching paths in addition to config ignore', (t) => {
   assert.equal(code, 0);
   const parsed = JSON.parse(stdout);
   assert.deepEqual(parsed.findings.map((f) => f.file), ['keep.js']);
+});
+
+test('--all checks Makefiles, Containerfiles and Objective-C comments', (t) => {
+  const dir = makeRepo(t);
+  const narration = "I've added the build step";
+  commitFile(dir, 'Makefile', '# ' + narration + '\napp:\n\t# ' + narration + '\n\tcc -o app main.c\n');
+  commitFile(dir, 'app.mk', '# ' + narration + '\n');
+  commitFile(dir, 'Containerfile', 'FROM node:22\n# ' + narration + '\nRUN npm ci\n');
+  commitFile(dir, 'main.m', '// ' + narration + '\nint main(void) { return 0; }\n');
+  commitFile(dir, 'bridge.mm', '// ' + narration + '\n');
+
+  const { code, stdout } = run(dir, ['--all', '--json']);
+  assert.equal(code, 0);
+  const parsed = JSON.parse(stdout);
+  assert.deepEqual(parsed.findings.map((finding) => finding.file).sort(),
+    ['Containerfile', 'Makefile', 'app.mk', 'bridge.mm', 'main.m']);
 });
 
 test('an unexpected crash exits 2 and still prints its stack trace', (t) => {
@@ -936,4 +968,24 @@ test('--path that matches no files says so on stderr and still exits 0', (t) => 
   assert.match(result.stderr, /--path selected no files to check/);
   const some = run(repo, ['--all', '--path', '.', '--max-score', '0']);
   assert.doesNotMatch(some.stderr, /--path selected no files to check/);
+});
+
+test('the README says the pre-commit hook checks only staged changes and shows a CI alternative', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const start = readme.indexOf('## pre-commit framework');
+  const section = readme.slice(start, readme.indexOf('## In AI coding agents'));
+  assert.ok(start > 0, 'the pre-commit section is missing');
+  assert.match(section, /for the commit stage only/);
+  assert.match(section, /pre-commit run --all-files/);
+  assert.match(section, /fetch-depth: 0/);
+  assert.ok(section.includes('npx @tisankan/slop-check origin/main --max-score 30'));
+});
+
+test('--format markdown prints the report with links to the docs of this version', (t) => {
+  const { stdout, code } = run(makeDirtyBranch(t), ['--format', 'markdown']);
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(code, 0);
+  assert.match(stdout, /^### Slop score: 25\/100 \(Needs a once-over\)\n\n```text\n/);
+  assert.ok(stdout.includes(`/blob/v${version}/docs/rules.md#empty-catch`));
+  assert.doesNotMatch(stdout, /<!-- slop-check/);
 });

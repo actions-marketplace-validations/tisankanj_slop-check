@@ -136,7 +136,7 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 | `fail-on` | empty | Fail the job when any finding is at or above this severity: `high`, `medium` or `low`, whatever the score. An empty input uses `failOn` from `.slopcheckrc.json` if set. Any other value fails the job. |
 | `working-directory` | empty | Folder inside the workspace that holds the repository to check, for a repository checked out with `actions/checkout` `path:`. It does not narrow the check to part of a repository: the whole repository that holds the folder is checked. A path outside the workspace fails the job. |
 | `comment` | `true` | Post one PR comment and update it on every push. Use `on-findings` to skip creating a comment on clean PRs while updating earlier reports, or `false` to disable comments. Takes `true`, `false` or `on-findings`, in any case; any other value fails the job. |
-| `annotations` | `true` | Show findings as inline annotations on the diff. Takes `true` or `false`, in any case; any other value fails the job. |
+| `annotations` | `true` | Show up to 10 file findings as inline annotations on the diff. When more qualify, the log shows the count. Takes `true` or `false`, in any case; any other value fails the job. |
 | `github-token` | `github.token` | Token used for the comment. |
 
 Outputs: `score`, `findings` (the number of findings) and `label` (for example
@@ -211,10 +211,10 @@ slop-check checks these languages and file types:
 
 | Comment style | Languages |
 | --- | --- |
-| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, C#, PHP, Groovy, Zig, Solidity, SCSS, Less |
+| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, Objective-C and Objective-C++ (.m, .mm), C#, PHP, Groovy, Zig, Solidity, SCSS, Less |
 | `/* */` | CSS |
 | `<!-- -->`, plus `<script>` and `<style>` blocks | HTML, Vue, Svelte |
-| `#` | Python, Ruby, Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform, R, Perl, Elixir, Julia, Dockerfile |
+| `#` | Python, Ruby, Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform, R, Perl, Elixir, Julia, Dockerfile, Containerfile, Makefile (.mk) |
 | `--` | SQL, Lua, Haskell |
 | Text | Markdown, MDX and plain text (buzzwords, plus template placeholders in Markdown) |
 
@@ -292,25 +292,44 @@ matching entry wins over the top-level `rules`. Commit messages have no path, so
 On the command line, `--ignore <glob>` adds a pattern on top of this list. Repeat
 it to add more: `npx @tisankan/slop-check --ignore docs --ignore "**/*.generated.ts"`.
 
+Files over 1 MiB are skipped in `--all` and untracked scans, and the report names how many.
 Dependencies, build output, lockfiles, minified files and generated code (`*.pb.go`, `*_pb2.py`, `*_pb2_grpc.py`, `*.g.dart`, `*.freezed.dart`, `*.pb.dart`, `*.pbenum.dart`, `*.pbgrpc.dart`, `*.pbjson.dart`) are skipped already.
 A Go file whose header holds the [generated-code marker](https://go.dev/s/generatedcode) (`// Code generated ... DO NOT EDIT.`) is skipped too, whatever its name.
 Add `slop-check-ignore` anywhere on a line to skip that line, or list rule ids after it (`slop-check-ignore empty-catch` or `slop-check-ignore empty-catch, restating-comment`) to skip only those rules. Separate rule ids with commas or spaces. Any other text after the marker (such as `slop-check-ignore: test fixture`) still skips the whole line.
-Add `slop-check-ignore-file` anywhere in a file to skip the whole file, or wrap a section in `slop-check-ignore-start` and `slop-check-ignore-end` to skip the lines between them. All three work in branch, `--staged` and `--all` mode, and the file and block markers read a rule list the same way: `slop-check-ignore-file empty-catch, debug-leftover` skips only those two rules in the file, and `slop-check-ignore-start empty-catch` skips only that rule down to the matching `slop-check-ignore-end`.
-A file or block marker must start a line or follow a comment opener (`//`, `/*`, `*`, `#`, `--`, `<!--`), so prose that only names it does nothing, and `slop-check-ignore-startup` is not a marker. A longer string that holds a comment opener and then the marker still counts. Blocks do not nest: a second `-start` inside a block does nothing, and the first `-end` closes the block. A `-start` with no `-end` skips the rest of the file. The markers are read from the whole file, so a marker on an unchanged line counts; with `--stdin` only the diff's added lines are seen. When a file is skipped and nothing else is left to check, the report says how many files the marker skipped.
+Put `slop-check-ignore-next-line` on the line above to skip only the next line, or list rule ids after it (`slop-check-ignore-next-line empty-catch`) to skip only those rules on the next line.
+Add `slop-check-ignore-file` anywhere in a file to skip the whole file, or wrap a section in `slop-check-ignore-start` and `slop-check-ignore-end` to skip the lines between them. They all work in branch, `--staged` and `--all` mode, and the file and block markers read a rule list the same way: `slop-check-ignore-file empty-catch, debug-leftover` skips only those two rules in the file, and `slop-check-ignore-start empty-catch` skips only that rule down to the matching `slop-check-ignore-end`.
+A next-line, file or block marker must start a line or follow a comment opener (`//`, `/*`, `*`, `#`, `--`, `<!--`), so prose that only names it does nothing, and `slop-check-ignore-startup` is not a marker. A longer string that holds a comment opener and then the marker still counts. Blocks do not nest: a second `-start` inside a block does nothing, and the first `-end` closes the block. A `-start` with no `-end` skips the rest of the file. The markers are read from the whole file, so a marker on an unchanged line counts; with `--stdin` only the diff's added lines are seen. When a file is skipped and nothing else is left to check, the report says how many files the marker skipped.
 
 ## Git pre-commit hook
 
-```bash
-# .git/hooks/pre-commit
+Save this as `.git/hooks/pre-commit`:
+
+```sh
+#!/bin/sh
 npx --yes @tisankan/slop-check --staged --max-score 30
 ```
 
-To check the commit message before the commit is created, add a `commit-msg` hook too:
+Make the hook executable from the repository root:
 
 ```bash
-# .git/hooks/commit-msg
+chmod +x .git/hooks/pre-commit
+```
+
+To check commit messages too, save this as `.git/hooks/commit-msg`:
+
+```sh
+#!/bin/sh
 npx --yes @tisankan/slop-check --commit-msg "$1" --max-score 0
 ```
+
+```bash
+chmod +x .git/hooks/commit-msg
+```
+
+Try a commit in a temporary repository with a message that triggers a finding.
+The commit-msg hook should print its findings
+and refuse the commit. The pre-commit hook likewise refuses a commit when
+the staged diff exceeds its score limit.
 
 ## pre-commit framework
 
@@ -351,6 +370,16 @@ repos:
     hooks:
       - id: slop-check
         verbose: true
+```
+
+The `slop-check` hook is for the commit stage only. It checks what is staged, so under
+`pre-commit run --all-files` or `pre-commit run --from-ref X --to-ref Y` nothing is staged and the
+hook prints "Nothing to check" and passes. It does not check the repository or a commit range in
+those runs. To check a branch in CI, run slop-check directly in a job that fetches full history
+(`fetch-depth: 0` in `actions/checkout`):
+
+```yaml
+- run: npx @tisankan/slop-check origin/main --max-score 30
 ```
 
 ## In AI coding agents
@@ -452,12 +481,12 @@ slop-check [base]          check the current branch against base
   --stdin                  read a unified diff from standard input
   --json                   print JSON instead of text
   --badge                  print a README badge for this score
-  --format <name>          print a report in gitlab or sarif format
+  --format <name>          print a report in gitlab, sarif or markdown format
   --max-score <n>          exit 1 if the score is above n
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
   --ignore <glob>          skip paths matching glob (repeatable)
   --path <path>            check only this file or folder, or a glob (repeatable)
-  --list-rules             print every rule with its weight and status
+  --list-rules             print every rule with its weight and status (supports --json)
   --explain <rule>         explain a rule with examples
   --no-color               plain output (NO_COLOR is also respected)
   -h, --help               show help
@@ -482,7 +511,7 @@ picks; `--fail-on high` catches that case, and leaves the low rules alone.
 
 Exit codes: `0` done, `1` score above `--max-score` or a finding at or above `--fail-on`, `2` usage, git error, or a broken `.slopcheckrc.json`.
 
-`--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, addedLines, findings }`.
+`--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, skippedLarge, addedLines, findings }`.
 `maxScore` is the active score limit (`number` or `null`), `failOn` is the active severity
 level (`"high"`, `"medium"`, `"low"` or `null`), and `passed` is `true` when the score does
 not exceed `maxScore` and no finding is at or above `failOn`. Each finding has `rule`, `weight`, `message`, and either `file`
@@ -513,6 +542,9 @@ Commit-level findings have no file and line, so they are not in the report. `--f
 with `--json` or `--badge`; use one of them per run.
 
 ## GitHub code scanning (SARIF)
+
+`--format markdown` prints the report the Action writes to the job summary: the score, the findings, a link
+to each rule and the badge. Use it to post a comment on GitLab, Bitbucket, Azure DevOps or Gitea.
 
 `--format sarif` prints a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log
 that GitHub code scanning reads: one result per file finding, with the rule id, the message, the file and the
@@ -651,8 +683,11 @@ Thank you to everyone who has made slop-check better:
 [Shivang Shukla](https://github.com/amshivang),
 [Polly Labs](https://github.com/pollychen-lab),
 [mizu](https://github.com/6Riemann9),
-[musaaak](https://github.com/musaaak) and
-[Dansaem Song](https://github.com/Song-d-s).
+[musaaak](https://github.com/musaaak),
+[Dansaem Song](https://github.com/Song-d-s),
+[Alphan Özcan](https://github.com/alphan3231),
+[Rajveer Chiranjeev Shekhawat](https://github.com/rajvveer) and
+[Est](https://github.com/estmdll).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.
