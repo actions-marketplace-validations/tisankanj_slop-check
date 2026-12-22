@@ -11,6 +11,8 @@ const KNOWN_RULE_IDS = new Set(RULES.map((rule) => rule.id));
 // Stops before `-->` so an HTML comment closing without a space keeps the last rule id.
 const RULE_WORD = String.raw`([a-z0-9]+(?:-[a-z0-9]+)*)(?=-->|$|[^a-z0-9-])`;
 const FIRST_RULE_WORD = new RegExp(`^\\s+${RULE_WORD}`);
+// A next-line marker skips the line below it, not its own line.
+const NEXT_LINE_MARKER = new RegExp(`${IGNORE_MARKER}-next-line(?![\\w-])`, 'g');
 const NEXT_RULE_WORD = new RegExp(`^(?:(\\s*,\\s*)|(\\s+))${RULE_WORD}`);
 
 // The rule ids written after a marker: a Set of ids, or 'all' when the marker names none.
@@ -50,8 +52,7 @@ function ignoredRulesAfter(text) {
 }
 
 function ignoredRulesFor(text) {
-  // A next-line marker skips the line below it, not its own line.
-  const own = text.replace(new RegExp(`${IGNORE_MARKER}-next-line(?![\\w-])`, 'g'), '');
+  const own = text.replace(NEXT_LINE_MARKER, '');
   const idx = own.indexOf(IGNORE_MARKER);
   if (idx === -1) {
     return null;

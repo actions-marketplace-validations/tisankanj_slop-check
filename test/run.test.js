@@ -400,7 +400,7 @@ test('slop-check-ignore-next-line skips exactly the next line, or only named rul
       '// slop-check-ignore-next-line',
       'try { b(); } catch (e) {}',
       '// slop-check-ignore-next-line empty-catch',
-      'try { c(); } catch (e) { debugger; }',
+      'try { c(); } catch (e) {} // TODO: implement',
       'debugger;',
       '// slop-check-ignore-next-line',
       'const x = 1;',
@@ -412,7 +412,7 @@ test('slop-check-ignore-next-line skips exactly the next line, or only named rul
   assert.deepEqual(
     branch.findings.map((f) => [f.rule, f.file, f.line]),
     [
-      ['debug-leftover', 'ignore.js', 4],
+      ['placeholder-code', 'ignore.js', 4],
       ['debug-leftover', 'ignore.js', 5],
       ['debug-leftover', 'ignore.js', 8],
     ],
