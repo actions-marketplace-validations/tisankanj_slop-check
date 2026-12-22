@@ -934,3 +934,14 @@ test('--path that matches no files says so on stderr and still exits 0', (t) => 
   const some = run(repo, ['--all', '--path', '.', '--max-score', '0']);
   assert.doesNotMatch(some.stderr, /--path selected no files to check/);
 });
+
+test('the README says the pre-commit hook checks only staged changes and shows a CI alternative', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const start = readme.indexOf('## pre-commit framework');
+  const section = readme.slice(start, readme.indexOf('## In AI coding agents'));
+  assert.ok(start > 0, 'the pre-commit section is missing');
+  assert.match(section, /for the commit stage only/);
+  assert.match(section, /pre-commit run --all-files/);
+  assert.match(section, /fetch-depth: 0/);
+  assert.ok(section.includes('npx @tisankan/slop-check origin/main --max-score 30'));
+});

@@ -11,6 +11,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   message and versioned documentation link for editors and scripts.
 - `slop-check-ignore-next-line` on the line above skips only the next line, or only the rules it names.
 
+### Changed
+
+- The pre-commit section says the `slop-check` hook only checks staged changes, so it checks
+  nothing under `pre-commit run --all-files` or `--from-ref`/`--to-ref`, and shows a CI job that
+  checks a branch instead.
+
 ### Fixed
 
 - Catch bare Python `# type: ignore` and `# noqa` even when another comment follows

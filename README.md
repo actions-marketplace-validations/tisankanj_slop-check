@@ -371,6 +371,16 @@ repos:
         verbose: true
 ```
 
+The `slop-check` hook is for the commit stage only. It checks what is staged, so under
+`pre-commit run --all-files` or `pre-commit run --from-ref X --to-ref Y` nothing is staged and the
+hook prints "Nothing to check" and passes. It does not check the repository or a commit range in
+those runs. To check a branch in CI, run slop-check directly in a job that fetches full history
+(`fetch-depth: 0` in `actions/checkout`):
+
+```yaml
+- run: npx @tisankan/slop-check origin/main --max-score 30
+```
+
 ## In AI coding agents
 
 An agent's own turn is the cheapest place to catch leftovers: the model is
