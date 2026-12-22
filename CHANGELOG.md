@@ -5,7 +5,13 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
-### Documentation
+### Added
+
+- `--list-rules --json` lists each rule's weight, severity, configured status,
+  message and versioned documentation link for editors and scripts.
+- `slop-check-ignore-next-line` on the line above skips only the next line, or only the rules it names.
+
+### Changed
 
 - The pre-commit section says the `slop-check` hook only checks staged changes, so it checks
   nothing under `pre-commit run --all-files` or `--from-ref`/`--to-ref`, and shows a CI job that
@@ -13,6 +19,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- Catch bare Python `# type: ignore` and `# noqa` even when another comment follows
+  on the same line ([#257](https://github.com/tisankanj/slop-check/issues/257)).
 - `isExampleFile` now requires a name before `.example` or `.sample` (`*.example.*`, `*.sample.*`,
   and `.env.example`), so files named `example.js` or `sample.js` are still checked.
 - Warn when config globs use brace lists or leading negation. `[` and `]` still match

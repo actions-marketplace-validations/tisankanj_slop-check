@@ -283,6 +283,12 @@ export function saveUser(user: User) {}
 `# type: ignore[attr-defined]` is not flagged: naming the error shows it was a
 choice. `as unknown as T` is not flagged either.
 
+In Python, `# type: ignore  # noqa` triggers both `type-escape` and
+[`lint-escape`](#lint-escape), in either order. A trailing reason like
+`# type: ignore  # missing stubs` still names no error code, so it is flagged.
+The scan stops at the explanation, so mentioning `# noqa` in it adds no warning.
+`# type: ignore[attr-defined]  # noqa: E501` names both codes and triggers neither.
+
 ## lint-escape
 
 Low. On by default. JavaScript, TypeScript, Python, Go, Java, Kotlin and C#

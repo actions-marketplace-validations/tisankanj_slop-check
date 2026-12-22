@@ -295,22 +295,40 @@ it to add more: `npx @tisankan/slop-check --ignore docs --ignore "**/*.generated
 Dependencies, build output, lockfiles, minified files and generated code (`*.pb.go`, `*_pb2.py`, `*_pb2_grpc.py`, `*.g.dart`, `*.freezed.dart`, `*.pb.dart`, `*.pbenum.dart`, `*.pbgrpc.dart`, `*.pbjson.dart`) are skipped already.
 A Go file whose header holds the [generated-code marker](https://go.dev/s/generatedcode) (`// Code generated ... DO NOT EDIT.`) is skipped too, whatever its name.
 Add `slop-check-ignore` anywhere on a line to skip that line, or list rule ids after it (`slop-check-ignore empty-catch` or `slop-check-ignore empty-catch, restating-comment`) to skip only those rules. Separate rule ids with commas or spaces. Any other text after the marker (such as `slop-check-ignore: test fixture`) still skips the whole line.
-Add `slop-check-ignore-file` anywhere in a file to skip the whole file, or wrap a section in `slop-check-ignore-start` and `slop-check-ignore-end` to skip the lines between them. All three work in branch, `--staged` and `--all` mode, and the file and block markers read a rule list the same way: `slop-check-ignore-file empty-catch, debug-leftover` skips only those two rules in the file, and `slop-check-ignore-start empty-catch` skips only that rule down to the matching `slop-check-ignore-end`.
-A file or block marker must start a line or follow a comment opener (`//`, `/*`, `*`, `#`, `--`, `<!--`), so prose that only names it does nothing, and `slop-check-ignore-startup` is not a marker. A longer string that holds a comment opener and then the marker still counts. Blocks do not nest: a second `-start` inside a block does nothing, and the first `-end` closes the block. A `-start` with no `-end` skips the rest of the file. The markers are read from the whole file, so a marker on an unchanged line counts; with `--stdin` only the diff's added lines are seen. When a file is skipped and nothing else is left to check, the report says how many files the marker skipped.
+Put `slop-check-ignore-next-line` on the line above to skip only the next line, or list rule ids after it (`slop-check-ignore-next-line empty-catch`) to skip only those rules on the next line.
+Add `slop-check-ignore-file` anywhere in a file to skip the whole file, or wrap a section in `slop-check-ignore-start` and `slop-check-ignore-end` to skip the lines between them. They all work in branch, `--staged` and `--all` mode, and the file and block markers read a rule list the same way: `slop-check-ignore-file empty-catch, debug-leftover` skips only those two rules in the file, and `slop-check-ignore-start empty-catch` skips only that rule down to the matching `slop-check-ignore-end`.
+A next-line, file or block marker must start a line or follow a comment opener (`//`, `/*`, `*`, `#`, `--`, `<!--`), so prose that only names it does nothing, and `slop-check-ignore-startup` is not a marker. A longer string that holds a comment opener and then the marker still counts. Blocks do not nest: a second `-start` inside a block does nothing, and the first `-end` closes the block. A `-start` with no `-end` skips the rest of the file. The markers are read from the whole file, so a marker on an unchanged line counts; with `--stdin` only the diff's added lines are seen. When a file is skipped and nothing else is left to check, the report says how many files the marker skipped.
 
 ## Git pre-commit hook
 
-```bash
-# .git/hooks/pre-commit
+Save this as `.git/hooks/pre-commit`:
+
+```sh
+#!/bin/sh
 npx --yes @tisankan/slop-check --staged --max-score 30
 ```
 
-To check the commit message before the commit is created, add a `commit-msg` hook too:
+Make the hook executable from the repository root:
 
 ```bash
-# .git/hooks/commit-msg
+chmod +x .git/hooks/pre-commit
+```
+
+To check commit messages too, save this as `.git/hooks/commit-msg`:
+
+```sh
+#!/bin/sh
 npx --yes @tisankan/slop-check --commit-msg "$1" --max-score 0
 ```
+
+```bash
+chmod +x .git/hooks/commit-msg
+```
+
+Try a commit in a temporary repository with a message that triggers a finding.
+The commit-msg hook should print its findings
+and refuse the commit. The pre-commit hook likewise refuses a commit when
+the staged diff exceeds its score limit.
 
 ## pre-commit framework
 
@@ -467,7 +485,7 @@ slop-check [base]          check the current branch against base
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
   --ignore <glob>          skip paths matching glob (repeatable)
   --path <path>            check only this file or folder, or a glob (repeatable)
-  --list-rules             print every rule with its weight and status
+  --list-rules             print every rule with its weight and status (supports --json)
   --explain <rule>         explain a rule with examples
   --no-color               plain output (NO_COLOR is also respected)
   -h, --help               show help
@@ -661,8 +679,11 @@ Thank you to everyone who has made slop-check better:
 [Shivang Shukla](https://github.com/amshivang),
 [Polly Labs](https://github.com/pollychen-lab),
 [mizu](https://github.com/6Riemann9),
-[musaaak](https://github.com/musaaak) and
-[Dansaem Song](https://github.com/Song-d-s).
+[musaaak](https://github.com/musaaak),
+[Dansaem Song](https://github.com/Song-d-s),
+[Alphan Özcan](https://github.com/alphan3231),
+[Rajveer Chiranjeev Shekhawat](https://github.com/rajvveer) and
+[Est](https://github.com/estmdll).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.
