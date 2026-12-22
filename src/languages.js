@@ -3,11 +3,15 @@
 const STYLE_BY_EXTENSION = {
   slash: [
     'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'java', 'kt', 'kts', 'scala',
-    'go', 'rs', 'swift', 'dart', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'php', 'groovy',
+    'go', 'rs', 'swift', 'dart', 'c', 'h', 'cc', 'cpp', 'cxx', 'hh', 'hpp', 'hxx', 'cs',
+    'php', 'groovy', 'gradle', 'zig', 'sol', 'scss', 'less',
   ],
+  css: ['css'],
+  html: ['html', 'htm'],
+  sfc: ['vue', 'svelte'],
   hash: [
-    'py', 'rb', 'sh', 'bash', 'zsh', 'yml', 'yaml', 'toml', 'tf', 'r', 'pl', 'ex', 'exs',
-    'dockerfile',
+    'py', 'rb', 'sh', 'bash', 'zsh', 'ps1', 'psm1', 'yml', 'yaml', 'toml', 'tf', 'tfvars', 'r',
+    'pl', 'pm', 'ex', 'exs', 'jl', 'dockerfile',
   ],
   dash: ['sql', 'lua', 'hs'],
   text: ['md', 'mdx', 'txt'],
@@ -23,11 +27,21 @@ export function getExtension(path) {
   return dot === -1 ? '' : name.slice(dot + 1).toLowerCase();
 }
 
+export function getRuleExtension(path) {
+  const name = baseName(path);
+  const extension = getExtension(path);
+  if (name === 'Rakefile' || name === 'Gemfile' || ['rake', 'gemspec', 'ru'].includes(extension)) {
+    return 'rb';
+  }
+  return extension === 'phtml' ? 'php' : extension;
+}
+
 export function getLanguage(path) {
-  if (baseName(path) === 'Dockerfile') {
+  const name = baseName(path);
+  if (name === 'Dockerfile' || name.startsWith('Dockerfile.')) {
     return { style: 'hash' };
   }
-  const extension = getExtension(path);
+  const extension = getRuleExtension(path);
   for (const style of Object.keys(STYLE_BY_EXTENSION)) {
     if (STYLE_BY_EXTENSION[style].includes(extension)) {
       return { style };
@@ -35,6 +49,8 @@ export function getLanguage(path) {
   }
   return null;
 }
+
+const KOTLIN_TEST_SOURCE_SETS = ['androidtest', 'androidunittest', 'commontest', 'jvmtest', 'iostest', 'jstest', 'nativetest'];
 
 export function isTestFile(path) {
   const name = baseName(path);
@@ -44,12 +60,50 @@ export function isTestFile(path) {
   if (/_test\.(?:go|py)$/.test(name) || /^test_.*\.py$/.test(name) || /_spec\.rb$/.test(name)) {
     return true;
   }
-  // PHP projects that follow the Symfony layout keep their tests in Tests/.
+  // pytest keeps `tests.py`, `conftest.py` and `order_tests.py` beside the code, and Cypress keeps
+  // `.cy.ts` files anywhere. Jest and Vitest keep manual mocks in `__mocks__/`.
+  if (/(?:^|_)tests\.py$/.test(name) || /^conftest\.py$/.test(name) || /\.cy\.[jt]sx?$/.test(name)) {
+    return true;
+  }
+  // Rust keeps a unit test module in its own `tests.rs` or `test.rs` file beside the code (#148).
+  if (/^tests?\.rs$/.test(name)) {
+    return true;
+  }
+  // Kotlin and C# keep a test beside its class as CartTest.kt or CartTests.cs (a capital T,
+  // so Contest.cs and Latest.kt are not tests).
+  if (/[\w.]Tests?\.(?:kt|kts|cs)$/.test(name)) {
+    return true;
+  }
+  // .NET names a test project Cart.Tests, Cart.UnitTests or Cart.IntegrationTests.
+  const originalFolders = path.split('/').slice(0, -1);
+  if (originalFolders.some((folder) => /\.\w*Tests?$/.test(folder) || /\.tests?$/i.test(folder))) {
+    return true;
+  }
+  // PHP projects that follow the Symfony layout keep their tests in Tests/. Kotlin names its
+  // test source sets androidTest, commonTest and jvmTest.
   const folders = path.toLowerCase().split('/').slice(0, -1);
-  return ['__tests__', 'test', 'tests', 'spec'].some((folder) => folders.includes(folder));
+  if (folders.some((folder) => KOTLIN_TEST_SOURCE_SETS.includes(folder))) {
+    return true;
+  }
+  return ['__tests__', '__mocks__', 'cypress', 'e2e', 'test', 'tests', 'spec'].some((folder) => folders.includes(folder));
 }
+
+const EXAMPLE_FOLDERS = ['example', 'examples', 'sample', 'samples', 'demo', 'demos', 'fixtures'];
+const JVM_SOURCE_FOLDERS = ['java', 'kotlin', 'scala', 'groovy'];
 
 export function isExampleFile(path) {
   const parts = baseName(path).toLowerCase().split('.');
-  return parts.includes('example') || parts.includes('sample');
+  const suffixParts = parts.slice(1);
+  if (suffixParts.includes('example') || suffixParts.includes('sample')) {
+    return true;
+  }
+  // Runnable samples live in a folder as often as in a named file: `examples/basic/index.js`,
+  // `demo/app.js`, `fixtures/config.js`. They hold `YOUR_API_KEY` and print on purpose, so every
+  // edit to one used to add findings (#73).
+  const folders = path.toLowerCase().split('/').slice(0, -1);
+  // Under `java/`, `kotlin/`, `scala/` or `groovy/` the folders are a package name.
+  // `com/example/demo` is the default package of a new Spring Boot or Android app, not a sample.
+  const packageStart = folders.findIndex((folder) => JVM_SOURCE_FOLDERS.includes(folder));
+  const outsidePackage = packageStart === -1 ? folders : folders.slice(0, packageStart);
+  return EXAMPLE_FOLDERS.some((folder) => outsidePackage.includes(folder));
 }

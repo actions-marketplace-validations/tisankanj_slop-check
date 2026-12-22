@@ -301,17 +301,34 @@ A file or block marker must start a line or follow a comment opener (`//`, `/*`,
 
 ## Git pre-commit hook
 
-```bash
-# .git/hooks/pre-commit
+Save this as `.git/hooks/pre-commit`:
+
+```sh
+#!/bin/sh
 npx --yes @tisankan/slop-check --staged --max-score 30
 ```
 
-To check the commit message before the commit is created, add a `commit-msg` hook too:
+Make the hook executable from the repository root:
 
 ```bash
-# .git/hooks/commit-msg
+chmod +x .git/hooks/pre-commit
+```
+
+To check commit messages too, save this as `.git/hooks/commit-msg`:
+
+```sh
+#!/bin/sh
 npx --yes @tisankan/slop-check --commit-msg "$1" --max-score 0
 ```
+
+```bash
+chmod +x .git/hooks/commit-msg
+```
+
+Try a commit in a temporary repository with a message that triggers a finding.
+The commit-msg hook should print its findings
+and refuse the commit. The pre-commit hook likewise refuses a commit when
+the staged diff exceeds its score limit.
 
 ## pre-commit framework
 
@@ -458,7 +475,7 @@ slop-check [base]          check the current branch against base
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
   --ignore <glob>          skip paths matching glob (repeatable)
   --path <path>            check only this file or folder, or a glob (repeatable)
-  --list-rules             print every rule with its weight and status
+  --list-rules             print every rule with its weight and status (supports --json)
   --explain <rule>         explain a rule with examples
   --no-color               plain output (NO_COLOR is also respected)
   -h, --help               show help
@@ -652,8 +669,11 @@ Thank you to everyone who has made slop-check better:
 [Shivang Shukla](https://github.com/amshivang),
 [Polly Labs](https://github.com/pollychen-lab),
 [mizu](https://github.com/6Riemann9),
-[musaaak](https://github.com/musaaak) and
-[Dansaem Song](https://github.com/Song-d-s).
+[musaaak](https://github.com/musaaak),
+[Dansaem Song](https://github.com/Song-d-s),
+[Alphan Özcan](https://github.com/alphan3231),
+[Rajveer Chiranjeev Shekhawat](https://github.com/rajvveer) and
+[Est](https://github.com/estmdll).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.

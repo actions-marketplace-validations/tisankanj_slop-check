@@ -76,3 +76,28 @@ test('does not treat a "+++" content line inside a hunk as a header', () => {
     { path: 'a.js', lines: [{ number: 1, text: '++counter;' }, { number: 2, text: 'done' }] },
   ]);
 });
+
+test('skips symlink entries', () => {
+  const text = [
+    'diff --git a/new-link.js b/new-link.js',
+    'new file mode 120000',
+    'index 0000000..1111111',
+    '--- /dev/null',
+    '+++ b/new-link.js',
+    '@@ -0,0 +1 @@',
+    '+real.js',
+    '\\ No newline at end of file',
+    'diff --git a/moved-link.js b/moved-link.js',
+    'index 1111111..2222222 120000',
+    '--- a/moved-link.js',
+    '+++ b/moved-link.js',
+    '@@ -1 +1 @@',
+    '-old.js',
+    '+real.js',
+    '\\ No newline at end of file',
+    fileDiff('real.js', ['@@ -0,0 +1 @@', '+const a = 1;']),
+  ].join('\n');
+  assert.deepEqual(parseDiff(text), [
+    { path: 'real.js', lines: [{ number: 1, text: 'const a = 1;' }] },
+  ]);
+});

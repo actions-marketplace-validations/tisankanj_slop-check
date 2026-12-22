@@ -1,7 +1,7 @@
 // Everything slop-check asks git: where the repo is, what the base is, what changed.
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const BASE_CANDIDATES = ['origin/main', 'origin/master', 'main', 'master'];
@@ -56,24 +56,44 @@ export function commitExists(cwd, sha) {
   return refExists(cwd, sha);
 }
 
+// True when `ancestor` is HEAD or in its history. A commit this clone does not have is not an ancestor.
+export function headContains(cwd, ancestor) {
+  if (!refExists(cwd, ancestor)) {
+    return false;
+  }
+  try {
+    git(['merge-base', '--is-ancestor', ancestor, 'HEAD'], cwd);
+    return true;
+  } catch {
+    // merge-base exits 1 when it is not an ancestor; that is the answer, not an error.
+    return false;
+  }
+}
+
+export function isShallowRepository(cwd) {
+  return git(['rev-parse', '--is-shallow-repository'], cwd).trim() === 'true';
+}
+
 // merge-base fails in a shallow clone when history stops before the fork point.
 function mergeBase(cwd, ref) {
   try {
     return git(['merge-base', 'HEAD', ref], cwd).trim();
   } catch (error) {
-    if (git(['rev-parse', '--is-shallow-repository'], cwd).trim() === 'true') {
+    if (isShallowRepository(cwd)) {
       throw new SlopCheckError(SHALLOW_HINT);
     }
     throw error;
   }
 }
 
-function defaultBaseRef(cwd) {
+export function defaultBaseRef(cwd) {
   try {
     const originHead = git(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], cwd).trim();
-    return originHead.replace('refs/remotes/', '');
+    if (refExists(cwd, originHead)) {
+      return originHead.replace('refs/remotes/', '');
+    }
   } catch {
-    // No origin/HEAD is normal for local-only repos; fall through to the usual names.
+    // No origin/HEAD is normal for local-only repos.
   }
   for (const candidate of BASE_CANDIDATES) {
     if (refExists(cwd, candidate)) {
@@ -132,8 +152,141 @@ export function getCommits(cwd, base) {
   return commits;
 }
 
+const AUTO_COMMENT_CHARS = '#;@!$%^&|:';
+const SCISSORS_BODY = /^ -+ >8 -+[ \t]*$/;
+const GIT_COMMENT_HINT = /^([#;@!$%^&|:]) (?:Please enter the commit message|On branch |HEAD detached |Changes to be committed:|Changes not staged|Untracked files:|Conflicts:|All conflicts fixed|You are currently |Interactive rebase |Initial commit|No changes)/;
+
+// Git treats core.commentChar and core.commentString as aliases where the last
+// matching entry across config files wins.
+export function getCommentPrefix(cwd) {
+  let raw;
+  try {
+    raw = git(['config', '--get-regexp', '--null', '^core\\.comment(char|string)$'], cwd);
+  } catch {
+    // Unset exits 1; outside a repo or without config, Git defaults to `#`.
+    return '#';
+  }
+  const entries = raw.split('\0').filter(Boolean);
+  const last = entries[entries.length - 1];
+  const nl = last ? last.indexOf('\n') : -1;
+  const value = nl === -1 ? '' : last.slice(nl + 1).replace(/\r$/, '');
+  return value === '' ? '#' : value;
+}
+
+// Under core.commentChar=auto, Git picks a character from AUTO_COMMENT_CHARS
+// that did not start any message line before appending its comment block.
+function resolveAutoCommentPrefix(lines) {
+  for (const line of lines) {
+    if (line.length > 1 && AUTO_COMMENT_CHARS.includes(line[0]) && SCISSORS_BODY.test(line.slice(1))) {
+      return line[0];
+    }
+  }
+  for (const line of lines) {
+    const match = GIT_COMMENT_HINT.exec(line);
+    if (match) {
+      return match[1];
+    }
+  }
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i];
+    if (line.trim() === '') {
+      continue;
+    }
+    if (AUTO_COMMENT_CHARS.includes(line[0]) && (line.length === 1 || line[1] === ' ' || line[1] === '\t')) {
+      return line[0];
+    }
+    break;
+  }
+  return '#';
+}
+
+// Drops the comment lines git adds to COMMIT_EDITMSG (respecting core.commentChar
+// and core.commentString), and everything below a `git commit -v` scissors line.
+export function stripCommitComments(text, commentPrefix = '#') {
+  const lines = text.replace(/^\uFEFF/, '').split('\n').map((line) => line.replace(/\r$/, ''));
+  let prefix = commentPrefix || '#';
+  if (prefix === 'auto') {
+    prefix = resolveAutoCommentPrefix(lines);
+  }
+  const kept = [];
+  for (const line of lines) {
+    if (line.startsWith(prefix) && SCISSORS_BODY.test(line.slice(prefix.length))) {
+      break;
+    }
+    if (line.startsWith(prefix)) {
+      continue;
+    }
+    kept.push(line);
+  }
+  return kept.join('\n');
+}
+
+export function readCommitMessage(filePath, label = filePath, commentPrefix = '#') {
+  let raw;
+  try {
+    raw = readFileSync(filePath, 'utf8');
+  } catch (error) {
+    throw new SlopCheckError(`could not read commit message file "${label}": ${error.message}`);
+  }
+  return stripCommitComments(raw, commentPrefix);
+}
+
+// The paths every commit in `base..HEAD` changed, for a `--path` filter to skip a commit that
+// touches nothing it selects. One git call for the branch, NUL-delimited so a quoted name stays
+// whole, and without rename detection so the old side of a rename counts too.
+export function getCommitFiles(cwd, base) {
+  const output = git(['log', '--no-merges', '--no-renames', '--name-only', '-z', '--format=%x1e%H', `${base}..HEAD`], cwd);
+  const filesBySha = new Map();
+  for (const entry of output.split('\x1e')) {
+    const end = entry.indexOf('\0');
+    if (end === -1) {
+      continue;
+    }
+    // After the hash comes one newline, then the paths.
+    const paths = entry.slice(end + 1).replace(/^\n/, '').split('\0').filter(Boolean);
+    filesBySha.set(entry.slice(0, end), paths);
+  }
+  return filesBySha;
+}
+
 function isBinary(buffer) {
   return buffer.subarray(0, 8000).includes(0);
+}
+
+// Reads a whole file, or null when there is nothing to read. In staged mode it reads the
+// staged copy. A file that exists but cannot be read is an error, so `--all` never leaves
+// it out of the score without a word.
+export function readSourceLines(cwd, path, staged = false) {
+  let text;
+  if (staged) {
+    try {
+      text = git(['show', `:0:${path}`], cwd);
+    } catch {
+      // Only context for the staged lines: without it they are read on their own.
+      return null;
+    }
+    if (Buffer.byteLength(text) > MAX_FILE_BYTES || text.slice(0, 8000).includes('\0')) {
+      return null;
+    }
+  } else {
+    const fullPath = join(cwd, path);
+    let stats;
+    try {
+      stats = lstatSync(fullPath);
+    } catch {
+      // Tracked but deleted in the working tree: nothing to read.
+      return null;
+    }
+    if (!stats.isFile() || stats.size > MAX_FILE_BYTES) {
+      return null;
+    }
+    const buffer = readFileSync(fullPath);
+    if (isBinary(buffer)) {
+      return null;
+    }
+    text = buffer.toString('utf8');
+  }
+  return text.split('\n').map((line, index) => ({ number: index + 1, text: line.replace(/\r$/, '') }));
 }
 
 // Reads tracked files from disk as if every line were added. `keep` filters paths first.
@@ -144,23 +297,28 @@ export function getAllFiles(cwd, keep) {
     if (!keep(path)) {
       continue;
     }
-    const fullPath = join(cwd, path);
-    let stats;
-    try {
-      stats = statSync(fullPath);
-    } catch {
-      // Tracked but deleted in the working tree: nothing to read.
+    const lines = readSourceLines(cwd, path);
+    if (lines) {
+      files.push({ path, lines });
+    }
+  }
+  return files;
+}
+
+// Untracked files git does not ignore, so a file an agent just wrote is still checked (#11).
+export function getUntrackedFiles(cwd, keep) {
+  const paths = git(['ls-files', '--others', '--exclude-standard', '-z'], cwd).split('\0').filter(Boolean);
+  const files = [];
+  for (const path of paths) {
+    if (!keep(path)) {
       continue;
     }
-    if (!stats.isFile() || stats.size > MAX_FILE_BYTES) {
-      continue;
+    // A file the working tree lost between the listing and the read is skipped, not
+    // reported as unreadable.
+    const lines = readSourceLines(cwd, path);
+    if (lines) {
+      files.push({ path, lines });
     }
-    const buffer = readFileSync(fullPath);
-    if (isBinary(buffer)) {
-      continue;
-    }
-    const lines = buffer.toString('utf8').split('\n').map((text, index) => ({ number: index + 1, text: text.replace(/\r$/, '') }));
-    files.push({ path, lines });
   }
   return files;
 }

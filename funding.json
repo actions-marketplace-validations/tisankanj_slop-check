@@ -1,0 +1,68 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.0.json",
+  "version": "v1.0.0",
+  "entity": {
+    "type": "individual",
+    "role": "maintainer",
+    "name": "Tisankan Jeyakumar",
+    "email": "hello@tisankan.dev",
+    "phone": "",
+    "description": "I am a software engineer based in Sri Lanka. I wrote slop-check and maintain it in my own time, together with a growing group of contributors.",
+    "webpageUrl": {
+      "url": "https://github.com/tisankanj"
+    }
+  },
+  "projects": [
+    {
+      "guid": "slop-check",
+      "name": "slop-check",
+      "description": "slop-check is a free, zero-dependency linter for the leftovers of AI-generated code. It reads only the lines a git diff adds and flags swallowed errors, placeholder code pasted from a chat, comments that narrate the edit, type escapes and debug output, with a one-line reason for each. It gives the change one number, the slop score.\n\nIt runs as a command line tool from npm, as a GitHub Action that comments on pull requests, and as a pre-commit hook. It works the same whether the code came from an AI tool or a person, and every rule is tuned to stay quiet on code people write.",
+      "webpageUrl": {
+        "url": "https://github.com/tisankanj/slop-check"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/tisankanj/slop-check"
+      },
+      "licenses": ["spdx:MIT"],
+      "tags": ["developer-tools", "linter", "static-analysis", "code-quality", "code-review", "github-actions", "ci", "ai"]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank",
+        "type": "bank",
+        "address": "",
+        "description": "Direct bank transfer. Please email hello@tisankan.dev for the account details."
+      },
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://github.com/sponsors/tisankanj",
+        "description": "One-time or monthly sponsorship through GitHub Sponsors."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "benchmark-and-action-tests",
+        "status": "active",
+        "name": "False-positive benchmark and GitHub Action tests",
+        "description": "Maintainer time for two pieces of work. First, a public false-positive benchmark: a fixed set of human-written open source repositories, run on every release, with each rule's false-positive rate published, so teams can judge a rule before making it a CI gate. Second, end-to-end tests for the GitHub Action on pull requests, pushes, merge queues and forks with read-only tokens. Unit tests with a fake API and this repository's own CI have missed several of these cases.",
+        "amount": 10000,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": ["bank"]
+      },
+      {
+        "guid": "goodwill",
+        "status": "active",
+        "name": "Goodwill support",
+        "description": "Any amount, once or every month, to help keep slop-check maintained.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "monthly",
+        "channels": ["github-sponsors"]
+      }
+    ]
+  }
+}

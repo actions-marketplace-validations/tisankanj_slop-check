@@ -16,6 +16,7 @@ function readPath(headerLine) {
 export function parseDiff(text) {
   const files = [];
   let current = null;
+  let skipFile = false;
   let newLine = 0;
   let oldLeft = 0;
   let newLeft = 0;
@@ -45,8 +46,11 @@ export function parseDiff(text) {
 
     if (line.startsWith('diff --git ')) {
       current = null;
+      skipFile = false;
+    } else if (line === 'new file mode 120000' || line === 'new mode 120000' || /^index \S+ 120000$/.test(line)) {
+      skipFile = true;
     } else if (line.startsWith('+++ ')) {
-      const path = readPath(line);
+      const path = skipFile ? null : readPath(line);
       current = path ? { path, lines: [] } : null;
       if (current) {
         files.push(current);

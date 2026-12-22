@@ -5,5 +5,5 @@ import { runAction } from './action.js';
 const cwd = process.env.GITHUB_WORKSPACE || process.cwd();
 const outcome = await runAction({ env: process.env, fetchFn: fetch, cwd });
 if (outcome.failed) {
-  process.exitCode = 1;
+  process.exitCode = outcome.exitCode ?? 1;
 }
