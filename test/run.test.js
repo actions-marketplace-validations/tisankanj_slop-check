@@ -273,6 +273,13 @@ test('all mode skips tracked directories such as submodules or symlinks', (t) =>
   assert.doesNotThrow(() => runCheck({ cwd: dir, mode: 'all' }));
 });
 
+test('a new file with a tab in its name keeps its path in branch mode', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'a\tb.js', 'debugger;\n');
+  assert.deepEqual(runCheck({ cwd: dir, mode: 'branch' }).findings.map((f) => f.file), ['a\tb.js']);
+});
+
 test('renamed files are not treated as new even when diff.renames is off', (t) => {
   const dir = makeRepo(t);
   commitFile(dir, 'old.js', 'debugger;\n');
