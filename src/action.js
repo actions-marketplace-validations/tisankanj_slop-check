@@ -220,12 +220,16 @@ function ruleDocUrl(rule) {
 export function formatAnnotations(findings) {
   const fileFindings = findings.filter((finding) => finding.file && Number.isInteger(finding.line));
   fileFindings.sort(byWeightThenLocation);
-  return fileFindings.slice(0, MAX_ANNOTATIONS).map((finding) => {
+  const lines = fileFindings.slice(0, MAX_ANNOTATIONS).map((finding) => {
     const file = escapeProperty(finding.file);
     const title = escapeProperty(finding.rule);
     const message = escapeMessage(`${finding.message} ${ruleDocUrl(finding.rule)}`);
     return `::warning file=${file},line=${finding.line},title=${title}::${message}`;
   });
+  if (lines.length < fileFindings.length) {
+    lines.push(`slop-check: Annotated ${lines.length} of ${fileFindings.length} file findings. See the job summary for the rest.`);
+  }
+  return lines;
 }
 
 function writeAnnotations(findings) {
@@ -382,7 +386,18 @@ export async function runAction({ env, fetchFn, cwd }) {
     const workingDirectory = resolveWorkingDirectory(cwd, inputs.workingDirectory);
     const workdir = workingDirectory.dir;
     folder = workingDirectory.folder;
-    const root = findRepoRoot(workdir);
+    let root;
+    try {
+      root = findRepoRoot(workdir);
+    } catch (error) {
+      if (!(error instanceof SlopCheckError) || error.message !== 'not inside a git repository') {
+        throw error;
+      }
+      const location = inputs.workingDirectory ? ` (working-directory: "${inputs.workingDirectory}")` : '';
+      throw new SlopCheckError(
+        `${error.message}${location}. Add an actions/checkout step before slop-check (with fetch-depth: 0).`,
+      );
+    }
     config = loadConfig(root);
     for (const warning of config.warnings) {
       process.stdout.write(`::warning::slop-check: ${escapeMessage(warning)}\n`);

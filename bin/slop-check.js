@@ -27,7 +27,7 @@ Options:
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
   --ignore <glob>          skip paths matching glob (repeatable)
   --path <path>            check only this file or folder, or a glob (repeatable)
-  --list-rules             print every rule with its weight and status
+  --list-rules             print every rule with its weight and status (supports --json)
   --explain <rule>         explain a rule with examples
   --no-color               plain output (NO_COLOR is also respected)
   -h, --help               show this help
@@ -74,8 +74,20 @@ function loadConfigIfInRepo() {
   }
 }
 
-function listRules() {
+function listRules(json) {
   const enabled = enabledRules(loadConfigIfInRepo());
+  if (json) {
+    const version = readVersion();
+    const rules = RULES.map(({ id, weight, message }) => ({
+      id,
+      weight,
+      severity: weightName(weight),
+      enabled: enabled.has(id),
+      message,
+      docs: `https://github.com/tisankanj/slop-check/blob/v${version}/docs/rules.md#${id}`,
+    }));
+    return `${JSON.stringify(rules, null, 2)}\n`;
+  }
   const rows = [];
   for (const rule of RULES) {
     const status = enabled.has(rule.id) ? 'on' : 'off';
@@ -215,7 +227,7 @@ function main() {
     return 0;
   }
   if (flags['list-rules']) {
-    process.stdout.write(listRules());
+    process.stdout.write(listRules(flags.json));
     return 0;
   }
   if (flags.explain !== undefined) {
