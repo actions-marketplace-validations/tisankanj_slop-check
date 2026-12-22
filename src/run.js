@@ -6,7 +6,7 @@ import { checkCommit, checkFile, ignoredRulesForFile, MAX_LINE_LENGTH } from './
 import { tracksMultilineStrings } from './comments.js';
 import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
 import { parseDiff } from './diff.js';
-import { hasGoGeneratedHeader } from './generated.js';
+import { hasGeneratedHeader, hasGoGeneratedHeader } from './generated.js';
 import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, isOverSizeLimit, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
 import { getExtension, getLanguage, getRuleExtension } from './languages.js';
 import { readNotebook } from './notebooks.js';
@@ -172,11 +172,12 @@ export function runCheck(options) {
   // A generated Go file is named by a comment line, not by its path, so the skip comes after
   // the paths are known and the header has been read (#152).
   files = files.filter((file) => {
-    if (getExtension(file.path) !== 'go') {
-      return true;
-    }
+    const ext = getExtension(file.path);
     const lines = options.mode === 'all' || isStdin ? file.lines : headerLines(root, file);
-    return !hasGoGeneratedHeader(lines);
+    if (ext === 'go') {
+      return !hasGoGeneratedHeader(lines);
+    }
+    return !hasGeneratedHeader(lines);
   });
 
   const hasOverrides = Boolean(config.overrides?.length);
