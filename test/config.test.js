@@ -344,3 +344,13 @@ test('JSON Schema stays in sync with KNOWN_KEYS, ALLOWED_KEYS and RULES (#280)',
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.ok(pkg.files.includes('schema'));
 });
+
+test('the README and the schema name one schema URL, for this version or the next', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const { $id } = JSON.parse(read('../schema/slopcheckrc.schema.json'));
+  assert.ok(read('../README.md').includes(`"$schema": "${$id}"`));
+  // A tag before the schema existed answers 404, and an old one misses newer rules.
+  const pinned = $id.match(/\/v(\d+\.\d+\.\d+)\/schema\//)[1];
+  const { version } = JSON.parse(read('../package.json'));
+  assert.ok(pinned.localeCompare(version, 'en', { numeric: true }) >= 0, `${pinned} is older than ${version}`);
+});

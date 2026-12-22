@@ -7,7 +7,7 @@ import { RULES } from './rules.js';
 const CONFIG_FILE = '.slopcheckrc.json';
 
 export const KNOWN_KEYS = ['rules', 'ignore', 'overrides', 'maxScore', 'failOn'];
-// Allowed so a config can point at a JSON schema if the project adds one later.
+// Allowed so a config can point at schema/slopcheckrc.schema.json for editor completion.
 export const ALLOWED_KEYS = ['$schema'];
 const OVERRIDE_KEYS = ['files', 'rules'];
 
