@@ -491,6 +491,7 @@ slop-check [base]          check the current branch against base
   --staged                 check staged changes only
   --commit-msg <file>      check a commit message file (for a commit-msg hook)
   --all                    check every tracked file
+  --no-untracked           skip untracked files in branch mode
   --stdin                  read a unified diff from standard input
   --json                   print JSON instead of text
   --badge                  print a README badge for this score

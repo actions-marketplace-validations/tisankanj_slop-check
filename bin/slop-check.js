@@ -19,6 +19,7 @@ Options:
   --staged                 check staged changes only
   --commit-msg <file>      check a commit message file (for a commit-msg hook)
   --all                    check every tracked file
+  --no-untracked           skip untracked files in branch mode
   --stdin                  read a unified diff from standard input
   --json                   print JSON instead of text
   --badge                  print a README badge for this score
@@ -38,6 +39,7 @@ const OPTIONS = {
   staged: { type: 'boolean' },
   'commit-msg': { type: 'boolean' },
   all: { type: 'boolean' },
+  'no-untracked': { type: 'boolean' },
   stdin: { type: 'boolean' },
   json: { type: 'boolean' },
   badge: { type: 'boolean' },
@@ -307,7 +309,7 @@ function main() {
   const diffText = flags.stdin ? readFileSync(0, 'utf8') : undefined;
   const result = runCheck({
     cwd: process.cwd(), mode, ref: positionals[0], commitMsg: commitMsgFile, config, diffText,
-    paths: flags.path, untracked: true, notebooks: flags.format !== 'gitlab' && flags.format !== 'sarif',
+    paths: flags.path, untracked: !flags['no-untracked'], notebooks: flags.format !== 'gitlab' && flags.format !== 'sarif',
   });
   for (const warning of result.notebookWarnings || []) {
     process.stderr.write(`slop-check: warning: ${warning}\n`);

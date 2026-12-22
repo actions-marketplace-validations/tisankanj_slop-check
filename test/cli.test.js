@@ -997,3 +997,21 @@ test('--format markdown checks notebooks, and gitlab and sarif do not', (t) => {
   assert.equal(run(dir, ['--all', '--format', 'gitlab']).stdout, '[]\n');
   assert.deepEqual(JSON.parse(run(dir, ['--all', '--format', 'sarif']).stdout).runs[0].results, []);
 });
+
+test('--no-untracked skips untracked files in branch mode while default includes them (#263)', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, 'generated.js'), 'try { work(); } catch (e) {}\n');
+
+  const withDefault = run(dir, ['--max-score', '0']);
+  assert.equal(withDefault.code, 1);
+  assert.match(withDefault.stdout, /generated\.js/);
+  assert.match(withDefault.stdout, /empty-catch/);
+
+  const skipped = run(dir, ['--no-untracked', '--max-score', '0']);
+  assert.equal(skipped.code, 0);
+  assert.match(skipped.stdout, /Nothing to check\./);
+  assert.doesNotMatch(skipped.stdout, /generated\.js/);
+
+  const help = run(dir, ['--help']);
+  assert.match(help.stdout, /--no-untracked/);
+});
