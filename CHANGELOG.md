@@ -5,13 +5,27 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Added
+
+- `--list-rules --json` lists each rule's weight, severity, configured status,
+  message and versioned documentation link for editors and scripts.
+- `slop-check-ignore-next-line` on the line above skips only the next line, or only the rules it names.
+
+### Changed
+
+- The pre-commit section says the `slop-check` hook only checks staged changes, so it checks
+  nothing under `pre-commit run --all-files` or `--from-ref`/`--to-ref`, and shows a CI job that
+  checks a branch instead.
+
 ### Fixed
 
-- The GitHub Action now reports when more than 10 file findings qualify for inline annotations.
+- Catch bare Python `# type: ignore` and `# noqa` even when another comment follows
+  on the same line ([#257](https://github.com/tisankanj/slop-check/issues/257)).
 - `isExampleFile` now requires a name before `.example` or `.sample` (`*.example.*`, `*.sample.*`,
   and `.env.example`), so files named `example.js` or `sample.js` are still checked.
 - Warn when config globs use brace lists or leading negation. `[` and `]` still match
   themselves, so route folders such as `app/[slug]/` work as written.
+- The GitHub Action now reports when more than 10 file findings qualify for inline annotations.
 
 ## [1.5.0] - 2026-12-19
 
