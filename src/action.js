@@ -1,20 +1,17 @@
 // GitHub Action entry: runs the check on a pull request, writes the job summary,
 // and keeps one PR comment up to date with the score.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import { loadConfig } from './config.js';
 import { commitExists, findRepoRoot, headContains, isShallowRepository, SlopCheckError } from './git.js';
-import { countBySeverity, formatText } from './report.js';
+import { formatMarkdown, formatText } from './report.js';
 import { runCheck } from './run.js';
-import { badgeMarkdown } from './score.js';
 
 const MARKER = '<!-- slop-check -->';
 const REPO_URL = 'https://github.com/tisankanj/slop-check';
 const ZERO_SHA = '0'.repeat(40);
-// GitHub rejects comments over 65536 characters.
-const MAX_REPORT_LENGTH = 60000;
 // GitHub shows at most 10 warning annotations per step.
 const MAX_ANNOTATIONS = 10;
 const API_TIMEOUT_MS = 10000;
@@ -64,6 +61,10 @@ function readInputs(env) {
     comment: comment === 'on-findings' ? comment : parseBooleanInput(comment),
     annotations: parseBooleanInput(env.INPUT_ANNOTATIONS),
     workingDirectory: (env['INPUT_WORKING-DIRECTORY'] || '').trim(),
+    paths: (env.INPUT_PATHS || '')
+      .split(/[\n,]/)
+      .map((value) => value.trim())
+      .filter(Boolean),
     // `scope: all` checks every tracked file, for a schedule or workflow_dispatch run where
     // there is no diff to read (#91).
     scope: parseScopeInput(env.INPUT_SCOPE),
@@ -167,15 +168,6 @@ function pickBase(eventName, event, root) {
   return {};
 }
 
-// A fence longer than any backtick run in the text, so file names cannot close it.
-function codeFence(text) {
-  let longest = 0;
-  for (const run of text.match(/`+/g) || []) {
-    longest = Math.max(longest, run.length);
-  }
-  return '`'.repeat(Math.max(3, longest + 1));
-}
-
 // File names are printed in the log. Pausing workflow commands stops a file named
 // `::error::x.js` from being run as a command.
 function writeLog(text) {
@@ -223,12 +215,16 @@ function ruleDocUrl(rule) {
 export function formatAnnotations(findings) {
   const fileFindings = findings.filter((finding) => finding.file && Number.isInteger(finding.line));
   fileFindings.sort(byWeightThenLocation);
-  return fileFindings.slice(0, MAX_ANNOTATIONS).map((finding) => {
+  const lines = fileFindings.slice(0, MAX_ANNOTATIONS).map((finding) => {
     const file = escapeProperty(finding.file);
     const title = escapeProperty(finding.rule);
     const message = escapeMessage(`${finding.message} ${ruleDocUrl(finding.rule)}`);
     return `::warning file=${file},line=${finding.line},title=${title}::${message}`;
   });
+  if (lines.length < fileFindings.length) {
+    lines.push(`slop-check: Annotated ${lines.length} of ${fileFindings.length} file findings. See the job summary for the rest.`);
+  }
+  return lines;
 }
 
 function writeAnnotations(findings) {
@@ -237,54 +233,22 @@ function writeAnnotations(findings) {
   }
 }
 
-function shortenReport(findings) {
-  const footer = '... report cut short; see the full report in the job log.';
-  const lines = [countBySeverity(findings), ''];
-  let remaining = MAX_REPORT_LENGTH - lines.join('\n').length - 1 - footer.length;
-  for (const finding of [...findings].sort((a, b) => b.weight - a.weight)) {
-    const location = finding.file ? `${finding.file}:${finding.line}` : `commit ${finding.commit}`;
-    const row = `${location}  ${finding.rule}  ${finding.message}`;
-    if (row.length + 1 > remaining) {
-      break;
-    }
-    lines.push(row);
-    remaining -= row.length + 1;
-  }
-  lines.push(footer);
-  return lines.join('\n');
-}
-
 // A second step checking another folder keeps its own PR comment, so the
 // marker names the folder. It is the resolved path inside the workspace, so
 // `app`, `./app` and `app/` share one comment, and `.` shares the plain one.
 // The path is encoded so it cannot close the comment.
-function commentMarker(folder) {
-  return folder ? `<!-- slop-check: ${encodeURIComponent(folder)} -->` : MARKER;
-}
-
-function ruleDocLinks(findings) {
-  const rules = [...new Set(findings.map((finding) => finding.rule))];
-  return rules.map((rule) => `[\`${rule}\`](${ruleDocUrl(rule)})`).join(', ');
+// `paths` gets the same treatment, so `packages/a` and `./packages/a/` share one comment too.
+function commentMarker(folder, paths = []) {
+  if (paths.length === 0) {
+    return folder ? `<!-- slop-check: ${encodeURIComponent(folder)} -->` : MARKER;
+  }
+  const selected = paths.map((path) => normalize(path).replace(/[\\/]+$/, ''));
+  const hash = createHash('sha256').update([...new Set(selected)].sort().join('\0')).digest('hex').slice(0, 12);
+  return `<!-- slop-check: ${folder ? `${encodeURIComponent(folder)} ` : ''}paths ${hash} -->`;
 }
 
 function buildReport(result, marker = MARKER) {
-  const fullText = formatText(result, { color: false, allHint: false });
-  const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result.findings) : fullText;
-  const fence = codeFence(text);
-  const lines = [
-    marker,
-    `### Slop score: ${result.score}/100 (${result.label})`,
-    '',
-    `${fence}text`,
-    text.trimEnd(),
-    fence,
-    '',
-  ];
-  if (result.findings.length > 0) {
-    lines.push(`Rules: ${ruleDocLinks(result.findings)}`, '');
-  }
-  lines.push(badgeMarkdown(result.score, result.color), '');
-  return lines.join('\n');
+  return formatMarkdown(result, { marker, docsUrl: docsUrl(), fullReport: 'in the job log' });
 }
 
 // Only a personal access token can read /user. GITHUB_TOKEN is refused, and it posts as a bot.
@@ -423,7 +387,18 @@ export async function runAction({ env, fetchFn, cwd }) {
     const workingDirectory = resolveWorkingDirectory(cwd, inputs.workingDirectory);
     const workdir = workingDirectory.dir;
     folder = workingDirectory.folder;
-    const root = findRepoRoot(workdir);
+    let root;
+    try {
+      root = findRepoRoot(workdir);
+    } catch (error) {
+      if (!(error instanceof SlopCheckError) || error.message !== 'not inside a git repository') {
+        throw error;
+      }
+      const location = inputs.workingDirectory ? ` (working-directory: "${inputs.workingDirectory}")` : '';
+      throw new SlopCheckError(
+        `${error.message}${location}. Add an actions/checkout step before slop-check (with fetch-depth: 0).`,
+      );
+    }
     config = loadConfig(root);
     for (const warning of config.warnings) {
       process.stdout.write(`::warning::slop-check: ${escapeMessage(warning)}\n`);
@@ -436,8 +411,10 @@ export async function runAction({ env, fetchFn, cwd }) {
     }
     requirePullRequestHead(env.GITHUB_EVENT_NAME, event, root);
     result = inputs.scope === 'all'
-      ? runCheck({ cwd: workdir, mode: 'all', config })
-      : runCheck({ cwd: workdir, mode: 'branch', ...pickBase(env.GITHUB_EVENT_NAME, event, root), config });
+      ? runCheck({ cwd: workdir, mode: 'all', config, paths: inputs.paths })
+      : runCheck({
+        cwd: workdir, mode: 'branch', ...pickBase(env.GITHUB_EVENT_NAME, event, root), config, paths: inputs.paths,
+      });
     // A shallow single-branch checkout has no default base ref, so events without a base
     // SHA (new-branch pushes, workflow_dispatch) would otherwise check nothing and pass (#121).
     if (result.baseMissing && isShallowRepository(root)) {
@@ -453,11 +430,16 @@ export async function runAction({ env, fetchFn, cwd }) {
     return { score: null, failed: true, exitCode: 2 };
   }
 
+  // A typo in `paths` would otherwise give a green check that read nothing. A package the pull
+  // request does not touch selects nothing too, so this is a log line and not a failure.
+  if (inputs.paths.length > 0 && result.files === 0) {
+    process.stdout.write('slop-check: paths selected no files to check\n');
+  }
   writeLog(formatText(result, { color: false, allHint: false }));
   if (inputs.annotations) {
     writeAnnotations(result.findings);
   }
-  const marker = commentMarker(folder);
+  const marker = commentMarker(folder, inputs.paths);
   const report = buildReport(result, marker);
   if (env.GITHUB_STEP_SUMMARY) {
     appendFileSync(env.GITHUB_STEP_SUMMARY, report);
