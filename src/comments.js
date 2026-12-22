@@ -578,7 +578,9 @@ function findInlineMarker(text, marker, extension, state, code) {
       continue;
     }
 
-    const startsHere = text.startsWith(marker, i);
+    const phpHash = (extension === 'php' || extension === 'phtml')
+      && text[i] === '#' && text[i + 1] !== '[';
+    const startsHere = text.startsWith(marker, i) || phpHash;
     const afterSpace = i === 0 || text[i - 1] === ' ' || text[i - 1] === '\t';
 
     // In shell, # inside a word (including $#) is not a comment marker.
@@ -822,7 +824,8 @@ export function getComment(text, style, extension = '', state = null) {
   }
   // Zig `//!` is a doc comment, so its `!` is dropped. Other languages keep their reading.
   const leading = style === 'slash' && extension === 'zig' ? /^[/!#-]+/ : /^[/#-]+/;
-  return trimmed.slice(index + marker.length).replace(leading, '').trim();
+  const markerLen = (extension === 'php' || extension === 'phtml') && trimmed[index] === '#' ? 1 : marker.length;
+  return trimmed.slice(index + markerLen).replace(leading, '').trim();
 }
 
 // Unlike comment text, code can resume on the same line after a block comment.

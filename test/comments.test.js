@@ -453,3 +453,12 @@ test('same-line triple quotes do not carry Java text block state', () => {
     assert.equal(getComment('// real comment', 'slash', 'java', state), 'real comment');
   }
 });
+
+test('PHP reads # comments while keeping #[Attribute] and strings as code (#256)', () => {
+  assert.equal(getComment('# Added error handling for the save call', 'slash', 'php'), 'Added error handling for the save call');
+  assert.equal(getComment('$user->save(); # Added error handling', 'slash', 'php'), 'Added error handling');
+  assert.equal(getComment('#note', 'slash', 'phtml'), 'note');
+  assert.equal(getComment('#[Attribute]', 'slash', 'php'), null);
+  assert.equal(getComment('$s = "color #fff";', 'slash', 'php'), null);
+  assert.equal(getComment('$s = "# not a comment";', 'slash', 'php'), null);
+});
