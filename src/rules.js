@@ -925,7 +925,7 @@ export const RULES = [
     scope: 'line',
     needsCode: true,
     message: 'Remove the test focus so the other tests run too.',
-    appliesTo: (file) => isCodeFile(file) && file.isTest && JAVASCRIPT_EXTENSIONS.includes(file.extension),
+    appliesTo: (file) => isCodeFile(file) && file.isTest && !file.isFixture && JAVASCRIPT_EXTENSIONS.includes(file.extension),
     check: isFocusedTest,
   },
   {
@@ -945,7 +945,7 @@ export const RULES = [
     scope: 'line',
     needsCode: true,
     message: 'This test cannot fail, so it checks nothing.',
-    appliesTo: (file) => file.isTest && (JAVASCRIPT_EXTENSIONS.includes(file.extension) || file.extension === 'py'),
+    appliesTo: (file) => file.isTest && !file.isFixture && (JAVASCRIPT_EXTENSIONS.includes(file.extension) || file.extension === 'py'),
     check: (ctx) => {
       if (ctx.isCommentLine && !JAVASCRIPT_EXTENSIONS.includes(ctx.file.extension)) {
         return false;

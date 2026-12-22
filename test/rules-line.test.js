@@ -100,6 +100,27 @@ describe('focused-test', () => {
     assert.deepEqual(ruleIds('cart.test.js', ['/*', "*/ fit('cart', checkCart);"]), ['focused-test']);
   });
 
+  test('skips fixture folders for focused-test and placeholder-test (#306)', () => {
+    const focused = "it.only('adds', () => { expect(add(1, 2)).toBe(3); });";
+    const placeholder = 'expect(true).toBe(true);';
+    for (const path of [
+      'test/fixtures/focused.js',
+      'tests/fixtures/empty.js',
+      'testdata/focused.js',
+      'test/testdata/focused.js',
+      '__fixtures__/focused.js',
+      'test/__fixtures__/focused.js',
+    ]) {
+      assertClean('focused-test', path, focused);
+      assertClean('placeholder-test', path, placeholder);
+    }
+    assertClean('placeholder-test', 'test/fixtures/test_empty.py', 'assert True');
+    assertFlags('focused-test', 'test/focused.test.js', focused);
+    assertFlags('placeholder-test', 'test/focused.test.js', placeholder);
+    assertFlags('focused-test', 'examples/cart.test.js', focused);
+    assertFlags('focused-test', 'demo/cart.test.js', focused);
+  });
+
   test('flags focus modifiers such as only.each and concurrent.only', () => {
     for (const line of [
       "it.only.each([[1]])('cart %i', checkCart);",
