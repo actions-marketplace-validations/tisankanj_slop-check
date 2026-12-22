@@ -12,6 +12,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- Catch bare Python `# type: ignore` and `# noqa` even when another comment follows
+  on the same line ([#257](https://github.com/tisankanj/slop-check/issues/257)).
 - `isExampleFile` now requires a name before `.example` or `.sample` (`*.example.*`, `*.sample.*`,
   and `.env.example`), so files named `example.js` or `sample.js` are still checked.
 - Warn when config globs use brace lists or leading negation. `[` and `]` still match
