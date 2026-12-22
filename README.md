@@ -266,6 +266,7 @@ Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.6.0/schema/slopcheckrc.schema.json",
   "rules": { "em-dash": "on", "restating-comment": "off" },
   "ignore": ["docs/legacy/**", "**/*.generated.ts"],
   "overrides": [
@@ -276,6 +277,9 @@ Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A
   "failOn": "high"
 }
 ```
+
+The `$schema` line is optional. It gives completion and typo warnings in editors that read JSON
+Schema, and it works from v1.6.0 on.
 
 `ignore` supports `**`, `*` and `?` glob patterns. You can use folder names such as
 `docs` or `docs/` to ignore a folder and its contents, or explicit patterns

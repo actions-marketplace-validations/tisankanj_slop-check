@@ -14,6 +14,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - `--format markdown` prints the report the Action writes to the job summary, for merge request comments
   outside GitHub.
 - Action: `paths` input to check one package or folder of a monorepo.
+- A JSON Schema for `.slopcheckrc.json` ships with the package, for completion and typo warnings in editors.
 
 ### Changed
 
