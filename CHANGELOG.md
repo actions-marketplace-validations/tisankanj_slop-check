@@ -26,6 +26,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - Warn when config globs use brace lists or leading negation. `[` and `]` still match
   themselves, so route folders such as `app/[slug]/` work as written.
 - The GitHub Action now reports when more than 10 file findings qualify for inline annotations.
+- The Action says to add an `actions/checkout` step when the workspace is not a Git repository, and
+  names the `working-directory` it tried.
 
 ## [1.5.0] - 2026-12-19
 
