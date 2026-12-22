@@ -453,3 +453,21 @@ test('same-line triple quotes do not carry Java text block state', () => {
     assert.equal(getComment('// real comment', 'slash', 'java', state), 'real comment');
   }
 });
+
+test('finds a comment written right after code with no space', () => {
+  assert.equal(getComment('load();// Added error handling', 'slash', 'js'), 'Added error handling');
+  assert.equal(getComment('if (ok) {// Added error handling', 'slash', 'js'), 'Added error handling');
+  assert.equal(getComment('f(x)// Added error handling', 'slash', 'js'), 'Added error handling');
+  assert.equal(getComment('load()# Added error handling', 'hash', 'py'), 'Added error handling');
+  assert.equal(getComment('load();/* Added error handling */', 'slash', 'js'), 'Added error handling');
+  assert.equal(getComment('.a { color: red; /* Added error handling */ }', 'css', 'css'), 'Added error handling');
+  assert.equal(getComment('.a{color:red;/* Added error handling */}', 'css', 'css'), 'Added error handling');
+  assert.equal(getComment('const u = "http://x.com";', 'slash', 'js'), null);
+  assert.equal(getComment('url(//cdn.example.com/a.png)', 'slash', 'css'), null);
+  assert.equal(getComment('msg = "a /* b";', 'slash', 'js'), null);
+  assert.equal(getComment('msg = "a /* b"; x();', 'slash', 'js'), null);
+  assert.equal(getComment('const t = `a /* b`;', 'slash', 'js'), null);
+  const state = { quote: null, interpolation: [], inBlock: false };
+  assert.equal(getComment('const t = `start', 'slash', 'js', state), null);
+  assert.equal(getComment('still /* inside */ text`; load();', 'slash', 'js', state), null);
+});
