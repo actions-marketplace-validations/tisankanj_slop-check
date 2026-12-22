@@ -166,6 +166,11 @@ const TYPESCRIPT_ESCAPES = [/\bas any\b/, /:\s*any\b(?![\w$])/];
 const LINT_ESCAPE_EXTENSIONS = [...JAVASCRIPT_EXTENSIONS, 'py', 'go', 'java', 'kt', 'kts', 'cs'];
 const ESLINT_BARE_DISABLE = /^eslint-disable(?:-(?:next-)?line)?(?:\s+--.*)?$/;
 const PYTHON_BARE_LINT_DISABLE = /^(?:noqa(?:\s*:)?\s*$|pylint:\s*disable\s*=\s*all(?:\s|$|,))/i;
+const PYTHON_DIRECTIVES = [
+  /^type:\s*ignore(?:\s*\[[\w,\s-]+\])?$/,
+  /^noqa(?:\s*:\s*(?:[a-z]+\d+(?:[,\s]+[a-z]+\d+)*)?)?$/i,
+  /^pylint:\s*disable\s*=\s*[\w-]+(?:\s*,\s*[\w-]+)*$/i,
+];
 const GO_BARE_NOLINT = /^nolint(?::all)?(?:\s*\/\/.*)?$/;
 const JVM_SUPPRESS_ALL = /@SuppressWarnings\s*\(\s*(?:value\s*=\s*)?\{?\s*"all"\s*\}?\s*\)/i;
 const CSHARP_BARE_PRAGMA = /^\s*#pragma\s+warning\s+disable\s*$/;
@@ -840,13 +845,30 @@ function isPlaceholderStub(ctx) {
   return pattern.test(code);
 }
 
+function hasPythonSuppression(ctx, pattern) {
+  if (ctx.comment === null || ctx.isDocstring) {
+    return false;
+  }
+  for (const part of ctx.comment.split(/\s#/)) {
+    const directive = part.trim();
+    if (pattern.test(directive)) {
+      return true;
+    }
+    // A trailing explanation can mention another directive without applying it.
+    if (!matchesAny(directive, PYTHON_DIRECTIVES)) {
+      break;
+    }
+  }
+  return false;
+}
+
 function isLintEscape(ctx) {
   const ext = ctx.file.extension;
   if (JAVASCRIPT_EXTENSIONS.includes(ext)) {
     return ctx.comment !== null && ESLINT_BARE_DISABLE.test(ctx.comment);
   }
   if (ext === 'py') {
-    return ctx.comment !== null && PYTHON_BARE_LINT_DISABLE.test(ctx.comment);
+    return hasPythonSuppression(ctx, PYTHON_BARE_LINT_DISABLE);
   }
   if (ext === 'go') {
     return ctx.comment !== null && GO_BARE_NOLINT.test(ctx.comment);
@@ -903,7 +925,7 @@ export const RULES = [
     scope: 'line',
     needsCode: true,
     message: 'Remove the test focus so the other tests run too.',
-    appliesTo: (file) => isCodeFile(file) && file.isTest && JAVASCRIPT_EXTENSIONS.includes(file.extension),
+    appliesTo: (file) => isCodeFile(file) && file.isTest && !file.isFixture && JAVASCRIPT_EXTENSIONS.includes(file.extension),
     check: isFocusedTest,
   },
   {
@@ -923,7 +945,7 @@ export const RULES = [
     scope: 'line',
     needsCode: true,
     message: 'This test cannot fail, so it checks nothing.',
-    appliesTo: (file) => file.isTest && (JAVASCRIPT_EXTENSIONS.includes(file.extension) || file.extension === 'py'),
+    appliesTo: (file) => file.isTest && !file.isFixture && (JAVASCRIPT_EXTENSIONS.includes(file.extension) || file.extension === 'py'),
     check: (ctx) => {
       if (ctx.isCommentLine && !JAVASCRIPT_EXTENSIONS.includes(ctx.file.extension)) {
         return false;
@@ -1003,7 +1025,7 @@ export const RULES = [
     appliesTo: (file) => !file.isTest && (TYPESCRIPT_EXTENSIONS.includes(file.extension) || file.extension === 'py'),
     check: (ctx) => {
       if (ctx.file.extension === 'py') {
-        return ctx.comment !== null && /^type:\s*ignore\s*$/.test(ctx.comment);
+        return hasPythonSuppression(ctx, /^type:\s*ignore$/);
       }
       if (ctx.comment !== null && ctx.comment.startsWith('@ts-ignore')) {
         return true;

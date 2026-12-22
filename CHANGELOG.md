@@ -5,12 +5,90 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
+### Added
+
+- Jupyter notebooks (`.ipynb`): `--all` and `--staged` check the code cells in the language of the
+  kernel, with text, Markdown and JSON output. The report names the cell and the line in it. No cell
+  is run, and `slop-check-ignore-file` in any code cell counts for the whole notebook
+  ([#288](https://github.com/tisankanj/slop-check/pull/288),
+  [@ImagineNotChetng](https://github.com/ImagineNotChetng)).
+- `--format markdown` prints the report the Action writes to the job summary, for merge request
+  comments outside GitHub ([#300](https://github.com/tisankanj/slop-check/pull/300),
+  [@monchorox](https://github.com/monchorox)).
+- `slop-check-ignore-next-line` on the line above skips only the next line, or only the rules it
+  names ([#299](https://github.com/tisankanj/slop-check/pull/299),
+  [@hasan2733](https://github.com/hasan2733)).
+- Action: a `paths` input checks one package or folder of a monorepo, with its own score and pull
+  request comment. When the paths select no file, the log says so
+  ([#304](https://github.com/tisankanj/slop-check/pull/304), [@shiwng](https://github.com/shiwng)).
+- Makefiles (`Makefile`, `GNUmakefile`, `.mk`), Containerfiles, and Objective-C and Objective-C++
+  files (`.m`, `.mm`) are checked ([#298](https://github.com/tisankanj/slop-check/pull/298),
+  [@senarais](https://github.com/senarais)).
+- A JSON Schema for `.slopcheckrc.json` ships with the package, for completion and typo warnings in
+  editors ([#305](https://github.com/tisankanj/slop-check/pull/305),
+  [@monchorox](https://github.com/monchorox)).
+- `--list-rules --json` lists each rule with its weight, severity, configured status, message and
+  versioned documentation link, for editors and scripts
+  ([#291](https://github.com/tisankanj/slop-check/pull/291),
+  [@rajvveer](https://github.com/rajvveer)).
+
+### Changed
+
+- README: the pre-commit section says that the `slop-check` hook only checks staged changes, so it
+  checks nothing under `pre-commit run --all-files` or `--from-ref`/`--to-ref`, and shows a CI job
+  that checks a branch instead ([#289](https://github.com/tisankanj/slop-check/pull/289),
+  [@jay23606](https://github.com/jay23606)).
+- README: the plain Git hook examples start with `#!/bin/sh`, say where to save the file and how to
+  make it executable, and show how to see that the hook works
+  ([#295](https://github.com/tisankanj/slop-check/pull/295),
+  [@alphan3231](https://github.com/alphan3231)).
+
 ### Fixed
 
-- `isExampleFile` now requires a name before `.example` or `.sample` (`*.example.*`, `*.sample.*`,
-  and `.env.example`), so files named `example.js` or `sample.js` are still checked.
-- Warn when config globs use brace lists or leading negation. `[` and `]` still match
-  themselves, so route folders such as `app/[slug]/` work as written.
+- `example.js` and `sample.js` are checked again. A file counts as an example only with a name
+  before `.example` or `.sample`, such as `config.example.js`, or as `.env.example`
+  ([#273](https://github.com/tisankanj/slop-check/pull/273),
+  [@Song-d-s](https://github.com/Song-d-s)).
+- `type-escape` and `lint-escape` catch a bare Python `# type: ignore` and `# noqa` when another
+  comment follows on the same line ([#293](https://github.com/tisankanj/slop-check/pull/293),
+  [@estmdll](https://github.com/estmdll)).
+- Comment rules no longer read text inside a Java text block, and still read a real comment after it
+  ([#297](https://github.com/tisankanj/slop-check/pull/297),
+  [@cyber-suraj](https://github.com/cyber-suraj)).
+- `testdata/`, `__fixtures__/`, `*.test-d.ts` and `*.spec-d.ts` files are read as test code
+  ([#301](https://github.com/tisankanj/slop-check/pull/301), [@shiwng](https://github.com/shiwng)).
+- `focused-test` and `placeholder-test` skip sample files in `fixtures/`, `__fixtures__/` and
+  `testdata/` ([#310](https://github.com/tisankanj/slop-check/pull/310),
+  [@Krshs90](https://github.com/Krshs90)).
+- `--format`, `--badge` and `--json` print the reason on stderr when the score is above
+  `--max-score` ([#292](https://github.com/tisankanj/slop-check/pull/292),
+  [@sidman-labs](https://github.com/sidman-labs)).
+- Files over 1 MiB that `--all` and untracked scans skip, and staged notebooks of that size, are
+  counted in the text report, and as `skippedLarge` in `--json`
+  ([#303](https://github.com/tisankanj/slop-check/pull/303), [@shiwng](https://github.com/shiwng)).
+- `--stdin` reads the right path from diffs with mnemonic prefixes (`diff.mnemonicPrefix`) or no
+  prefix ([#302](https://github.com/tisankanj/slop-check/pull/302),
+  [@shiwng](https://github.com/shiwng)).
+- `--stdin` checks the files of a plain `diff -u`, which writes a date after each name
+  ([#324](https://github.com/tisankanj/slop-check/pull/324)).
+- `--stdin` reads file names with letters outside ASCII, which Git writes as octal escapes
+  ([#309](https://github.com/tisankanj/slop-check/pull/309),
+  [@Krshs90](https://github.com/Krshs90)).
+- A branch that shares no Git history with its base gets a message that names both and suggests
+  another base or `--all` ([#290](https://github.com/tisankanj/slop-check/pull/290),
+  [@cyber-suraj](https://github.com/cyber-suraj)).
+- A config glob with a brace list or a leading `!` gives a warning, because neither is supported.
+  `[` and `]` match themselves, so route folders such as `app/[slug]/` work as written
+  ([#268](https://github.com/tisankanj/slop-check/pull/268), [@shiwng](https://github.com/shiwng)).
+- Action: the log says when more than 10 file findings qualify for inline annotations and only 10
+  are shown ([#294](https://github.com/tisankanj/slop-check/pull/294),
+  [@GodBoii](https://github.com/GodBoii)).
+- Action: the error for a workspace that is not a Git repository says to add an `actions/checkout`
+  step, and names the `working-directory` it tried
+  ([#296](https://github.com/tisankanj/slop-check/pull/296),
+  [@alphan3231](https://github.com/alphan3231)).
 
 ## [1.5.0] - 2026-12-19
 
@@ -557,7 +635,8 @@ for all three changes.
   configuration, and `slop-check-ignore` comments.
 - Published the dependency-free CLI as `@tisankan/slop-check` for Node.js 20 or later.
 
-[Unreleased]: https://github.com/tisankanj/slop-check/compare/v1.5.0...main
+[Unreleased]: https://github.com/tisankanj/slop-check/compare/v1.6.0...main
+[1.6.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.6.0
 [1.5.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.5.0
 [1.4.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.4.0
 [1.3.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.3.0

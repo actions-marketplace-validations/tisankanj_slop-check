@@ -2,21 +2,90 @@
 
 const HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-function readPath(headerLine) {
-  let path = headerLine.slice(4).replace(/\t$/, '');
-  if (path === '/dev/null') {
-    return null;
+const GIT_ESCAPES = {
+  a: 0x07,
+  b: 0x08,
+  f: 0x0c,
+  n: 0x0a,
+  r: 0x0d,
+  t: 0x09,
+  v: 0x0b,
+  '\\': 0x5c,
+  '"': 0x22,
+};
+
+function unquoteGitPath(quoted) {
+  const bytes = [];
+  for (let i = 0; i < quoted.length; i += 1) {
+    if (quoted[i] !== '\\' || i + 1 >= quoted.length) {
+      // An emoji is two units in a string, and one half alone has no UTF-8 form.
+      const char = String.fromCodePoint(quoted.codePointAt(i));
+      bytes.push(...Buffer.from(char, 'utf8'));
+      i += char.length - 1;
+      continue;
+    }
+    const octal = /^[0-7]{3}/.exec(quoted.slice(i + 1));
+    if (octal) {
+      bytes.push(Number.parseInt(octal[0], 8));
+      i += 3;
+      continue;
+    }
+    i += 1;
+    const code = GIT_ESCAPES[quoted[i]];
+    if (code !== undefined) {
+      bytes.push(code);
+    } else {
+      bytes.push(...Buffer.from(quoted[i], 'utf8'));
+    }
   }
-  if (path.startsWith('"') && path.endsWith('"')) {
-    path = path.slice(1, -1).replace(/\\(.)/g, (match, char) => (char === 't' ? '\t' : char));
+  return Buffer.from(bytes).toString('utf8');
+}
+
+// A path as the diff writes it, still in quotes when git quoted it. A tab ends the name, because
+// git quotes a name that has one. `diff -u` writes a date after it.
+function readToken(headerLine) {
+  return headerLine.slice(4).replace(/\t.*$/, '');
+}
+
+function unquote(token) {
+  if (token.startsWith('"') && token.endsWith('"')) {
+    return unquoteGitPath(token.slice(1, -1));
   }
-  return path.startsWith('b/') ? path.slice(2) : path;
+  return token;
+}
+
+function withoutFirstFolder(path) {
+  return path.slice(path.indexOf('/') + 1);
+}
+
+// Both sides of an edit name the same file. Equal sides have no prefix, and sides that differ
+// only in their first folder have one: a/ and b/, or i/ and w/ with diff.mnemonicPrefix.
+function repoPath(newToken, oldToken, header) {
+  const newPath = unquote(newToken);
+  let oldSide = oldToken;
+  if (oldSide === '/dev/null') {
+    // An added file has no old side, but the `diff --git` line still names it twice.
+    oldSide = header.endsWith(` ${newToken}`) ? header.slice('diff --git '.length, -newToken.length - 1) : null;
+  }
+  if (header && oldSide) {
+    const oldPath = unquote(oldSide);
+    if (oldPath === newPath) {
+      return newPath;
+    }
+    if (withoutFirstFolder(oldPath) === withoutFirstFolder(newPath)) {
+      return withoutFirstFolder(newPath);
+    }
+  }
+  return newPath.startsWith('b/') ? newPath.slice(2) : newPath;
 }
 
 export function parseDiff(text) {
   const files = [];
   let current = null;
   let skipFile = false;
+  let header = '';
+  let oldToken = null;
+  let renamedTo = null;
   let newLine = 0;
   let oldLeft = 0;
   let newLeft = 0;
@@ -47,10 +116,19 @@ export function parseDiff(text) {
     if (line.startsWith('diff --git ')) {
       current = null;
       skipFile = false;
+      header = line;
+      oldToken = null;
+      renamedTo = null;
     } else if (line === 'new file mode 120000' || line === 'new mode 120000' || /^index \S+ 120000$/.test(line)) {
       skipFile = true;
+    } else if (line.startsWith('--- ')) {
+      oldToken = readToken(line);
+    } else if (/^(?:rename|copy) to /.test(line)) {
+      // Git never puts a prefix on this line.
+      renamedTo = unquote(line.replace(/^\w+ to /, ''));
     } else if (line.startsWith('+++ ')) {
-      const path = skipFile ? null : readPath(line);
+      const newToken = readToken(line);
+      const path = skipFile || newToken === '/dev/null' ? null : renamedTo ?? repoPath(newToken, oldToken, header);
       current = path ? { path, lines: [] } : null;
       if (current) {
         files.push(current);

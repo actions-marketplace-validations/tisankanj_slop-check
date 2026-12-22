@@ -7,8 +7,9 @@ import { tracksMultilineStrings } from './comments.js';
 import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
 import { parseDiff } from './diff.js';
 import { hasGoGeneratedHeader } from './generated.js';
-import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getUntrackedFiles, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
+import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, isOverSizeLimit, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
 import { getExtension, getLanguage, getRuleExtension } from './languages.js';
+import { readNotebook } from './notebooks.js';
 import { scoreFindings } from './score.js';
 
 // Enough for a licence block and a `//go:build` line ahead of the marker.
@@ -113,19 +114,35 @@ export function runCheck(options) {
     }
   }
   const inPaths = makePathFilter(scopeRoot, options.cwd, options.paths);
-  const isChecked = (path) => inPaths(path) && !isIgnored(path, config) && getLanguage(path) !== null;
+  const wholeNotebooks = options.notebooks && (options.mode === 'all' || options.mode === 'staged');
+  const isNotebook = (path) => wholeNotebooks && getExtension(path) === 'ipynb';
+  const isChecked = (path) => inPaths(path) && !isIgnored(path, config)
+    && (getLanguage(path) !== null || isNotebook(path));
 
   let base = null;
   let baseMissing = false;
   let files;
   let commits = [];
+  const scanStats = { skippedLarge: 0 };
 
   if (isStdin) {
     files = parseDiff(options.diffText || '').filter((file) => isChecked(file.path));
   } else if (options.mode === 'all') {
-    files = getAllFiles(root, isChecked);
+    files = getAllFiles(root, isChecked, scanStats);
   } else if (options.mode === 'staged') {
-    files = parseDiff(getDiffText(root, { mode: 'staged' })).filter((file) => isChecked(file.path));
+    files = parseDiff(getDiffText(root, { mode: 'staged' }))
+      .filter((file) => !isNotebook(file.path) && isChecked(file.path));
+    if (wholeNotebooks) {
+      for (const path of getStagedPaths(root)) {
+        if (!isNotebook(path) || !isChecked(path)) continue;
+        const lines = readSourceLines(root, path, true);
+        if (lines) {
+          files.push({ path, lines });
+        } else if (isOverSizeLimit(root, path, true)) {
+          scanStats.skippedLarge += 1;
+        }
+      }
+    }
   } else {
     requireCommits(root);
     if (options.baseSha) {
@@ -147,7 +164,7 @@ export function runCheck(options) {
     // workflow step, not written in the pull request.
     if (options.untracked) {
       const seen = new Set(files.map((file) => file.path));
-      files = [...files, ...getUntrackedFiles(root, isChecked).filter((file) => !seen.has(file.path))];
+      files = [...files, ...getUntrackedFiles(root, isChecked, scanStats).filter((file) => !seen.has(file.path))];
     }
     commits = base ? getCommits(root, base.sha) : [];
   }
@@ -165,8 +182,32 @@ export function runCheck(options) {
   const hasOverrides = Boolean(config.overrides?.length);
   const findings = [];
   const checkedFiles = [];
+  const notebookWarnings = [];
   let ignoredFiles = 0;
   for (const file of files) {
+    if (isNotebook(file.path)) {
+      const notebook = readNotebook(file.path, file.lines);
+      if (notebook.warning) {
+        notebookWarnings.push(notebook.warning);
+        continue;
+      }
+      const fileEnabled = hasOverrides ? enabledRules(config, file.path) : enabled;
+      const lines = notebook.files.flatMap((cell) => cell.lines);
+      // A file marker in one cell counts for the whole notebook, as it does for a source file.
+      const ignored = ignoredRulesForFile(lines);
+      if (ignored === 'all') {
+        ignoredFiles += 1;
+        continue;
+      }
+      const cellEnabled = ignored ? new Set([...fileEnabled].filter((id) => !ignored.has(id))) : fileEnabled;
+      checkedFiles.push({ path: file.path, lines });
+      for (const cell of notebook.files) {
+        for (const finding of checkFile(cell, cellEnabled)) {
+          findings.push({ ...finding, file: file.path, cell: cell.cell });
+        }
+      }
+      continue;
+    }
     // The whole file is read for the markers, so a marker on an unchanged line counts. Only
     // languages that track multi-line strings pass it on as comment context.
     const wholeFile = options.mode !== 'all' && !isStdin
@@ -199,7 +240,9 @@ export function runCheck(options) {
     baseMissing,
     mode: options.mode,
     files: checkedFiles.length,
+    skippedLarge: scanStats.skippedLarge,
     ignoredFiles,
+    notebookWarnings,
     addedLines,
     findings,
     score: score.score,

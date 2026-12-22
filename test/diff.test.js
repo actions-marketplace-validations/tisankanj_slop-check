@@ -101,3 +101,107 @@ test('skips symlink entries', () => {
     { path: 'real.js', lines: [{ number: 1, text: 'const a = 1;' }] },
   ]);
 });
+
+test('decodes UTF-8 octal escapes in quoted diff paths for added and edited files', () => {
+  const added = [
+    'diff --git "a/caf\\303\\251.js" "b/caf\\303\\251.js"',
+    'new file mode 100644',
+    'index 0000000..1111111',
+    '--- /dev/null',
+    '+++ "b/caf\\303\\251.js"',
+    '@@ -0,0 +1 @@',
+    '+debugger;',
+  ].join('\n');
+  const edited = [
+    'diff --git "a/na\\303\\257ve.js" "b/na\\303\\257ve.js"',
+    'index 1111111..2222222 100644',
+    '--- "a/na\\303\\257ve.js"',
+    '+++ "b/na\\303\\257ve.js"',
+    '@@ -1,1 +1,2 @@',
+    ' const ok = 1;',
+    '+debugger;',
+  ].join('\n');
+  assert.deepEqual(parseDiff(`${added}\n${edited}`), [
+    { path: 'café.js', lines: [{ number: 1, text: 'debugger;' }] },
+    { path: 'naïve.js', lines: [{ number: 2, text: 'debugger;' }] },
+  ]);
+});
+
+test('decodes quote, backslash, tab and newline escapes in quoted diff paths', () => {
+  const text = [
+    'diff --git "a/q\\"b\\\\t\\tn\\n.js" "b/q\\"b\\\\t\\tn\\n.js"',
+    'index 1111111..2222222 100644',
+    '--- "a/q\\"b\\\\t\\tn\\n.js"',
+    '+++ "b/q\\"b\\\\t\\tn\\n.js"',
+    '@@ -0,0 +1 @@',
+    '+const x = 1;',
+  ].join('\n');
+  assert.deepEqual(parseDiff(text), [
+    { path: 'q"b\\t\tn\n.js', lines: [{ number: 1, text: 'const x = 1;' }] },
+  ]);
+});
+
+test('strips mnemonic prefixes and keeps a real b/ folder without prefixes', () => {
+  const mnemonic = [
+    'diff --git i/pkg/a.js w/pkg/a.js',
+    '--- i/pkg/a.js',
+    '+++ w/pkg/a.js',
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+  ].join('\n');
+  assert.deepEqual(parseDiff(mnemonic).map((file) => file.path), ['pkg/a.js']);
+
+  const noPrefix = [
+    'diff --git b/c.js b/c.js',
+    '--- b/c.js',
+    '+++ b/c.js',
+    '@@ -1 +1 @@',
+    '-old',
+    '+new',
+  ].join('\n');
+  assert.deepEqual(parseDiff(noPrefix).map((file) => file.path), ['b/c.js']);
+
+  const addedNoPrefix = [
+    'diff --git b/new.js b/new.js',
+    '--- /dev/null',
+    '+++ b/new.js',
+    '@@ -0,0 +1 @@',
+    '+new',
+  ].join('\n');
+  assert.deepEqual(parseDiff(addedNoPrefix).map((file) => file.path), ['b/new.js']);
+});
+
+test('reads the path of added and renamed files with every prefix style', () => {
+  const added = (header, path) => [`diff --git ${header}`, 'new file mode 100644', '--- /dev/null', `+++ ${path}`];
+  const renamed = (from, to, oldSide, newSide) => [
+    `diff --git ${oldSide} ${newSide}`, `rename from ${from}`, `rename to ${to}`, `--- ${oldSide}`, `+++ ${newSide}`,
+  ];
+  const cases = [
+    ['new.js', added('a/new.js b/new.js', 'b/new.js')],
+    ['new.js', added('i/new.js w/new.js', 'w/new.js')],
+    ['src/new.js', added('src/new.js src/new.js', 'src/new.js')],
+    ['a b.js', added('a/a b.js b/a b.js', 'b/a b.js\t')],
+    ['a\tb.js', added('"a/a\\tb.js" "b/a\\tb.js"', '"b/a\\tb.js"')],
+    ['new.js', ['--- /dev/null', '+++ b/new.js']],
+    ['x.js', ['--- a/x.js\t2026-12-22 10:04:26', '+++ b/x.js\t2026-12-22 10:04:26']],
+    ['lib/x.js', renamed('src/x.js', 'lib/x.js', 'a/src/x.js', 'b/lib/x.js')],
+    ['src/x.js', renamed('a/x.js', 'src/x.js', 'a/x.js', 'src/x.js')],
+    ['b/x.js', renamed('a/x.js', 'b/x.js', 'a/x.js', 'b/x.js')],
+  ];
+  for (const [path, header] of cases) {
+    const diff = [...header, '@@ -0,0 +1 @@', '+x'].join('\n');
+    assert.deepEqual(parseDiff(diff).map((file) => file.path), [path], header.join(' | '));
+  }
+});
+
+test('keeps an emoji in a quoted path when git does not escape it', () => {
+  const diff = [
+    'diff --git "a/q\\"\u{1F600}.js" "b/q\\"\u{1F600}.js"',
+    '--- /dev/null',
+    '+++ "b/q\\"\u{1F600}.js"',
+    '@@ -0,0 +1 @@',
+    '+x',
+  ].join('\n');
+  assert.deepEqual(parseDiff(diff).map((file) => file.path), ['q"\u{1F600}.js']);
+});

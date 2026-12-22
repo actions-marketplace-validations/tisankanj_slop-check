@@ -94,7 +94,8 @@ High. On by default.
 
 Catches `describe.only()`, `it.only()`, `test.only()`, `context.only()`,
 `suite.only()`, `test.describe.only()`, `fit()` and `fdescribe()` in JavaScript
-and TypeScript test files. Skipped and to-do tests aren't flagged.
+and TypeScript test files. Skipped and to-do tests aren't flagged. Sample files in a
+`fixtures`, `__fixtures__` or `testdata` folder are skipped, because no test runner runs them.
 
 Why: focusing a test or suite can make CI pass without running the other tests.
 
@@ -147,7 +148,8 @@ public Cart Load()
 
 ## placeholder-test
 
-Medium. On by default. Test files only, in JavaScript, TypeScript and Python.
+Medium. On by default. Test files only, in JavaScript, TypeScript and Python. Sample files in a
+`fixtures`, `__fixtures__` or `testdata` folder are skipped.
 
 Catches a test whose body cannot fail:
 
@@ -282,6 +284,12 @@ export function saveUser(user: User) {}
 
 `# type: ignore[attr-defined]` is not flagged: naming the error shows it was a
 choice. `as unknown as T` is not flagged either.
+
+In Python, `# type: ignore  # noqa` triggers both `type-escape` and
+[`lint-escape`](#lint-escape), in either order. A trailing reason like
+`# type: ignore  # missing stubs` still names no error code, so it is flagged.
+The scan stops at the explanation, so mentioning `# noqa` in it adds no warning.
+`# type: ignore[attr-defined]  # noqa: E501` names both codes and triggers neither.
 
 ## lint-escape
 

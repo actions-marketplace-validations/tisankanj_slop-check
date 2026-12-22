@@ -100,6 +100,27 @@ describe('focused-test', () => {
     assert.deepEqual(ruleIds('cart.test.js', ['/*', "*/ fit('cart', checkCart);"]), ['focused-test']);
   });
 
+  test('skips fixture folders for focused-test and placeholder-test (#306)', () => {
+    const focused = "it.only('adds', () => { expect(add(1, 2)).toBe(3); });";
+    const placeholder = 'expect(true).toBe(true);';
+    for (const path of [
+      'test/fixtures/focused.js',
+      'tests/fixtures/empty.js',
+      'testdata/focused.js',
+      'test/testdata/focused.js',
+      '__fixtures__/focused.js',
+      'test/__fixtures__/focused.js',
+    ]) {
+      assertClean('focused-test', path, focused);
+      assertClean('placeholder-test', path, placeholder);
+    }
+    assertClean('placeholder-test', 'test/fixtures/test_empty.py', 'assert True');
+    assertFlags('focused-test', 'test/focused.test.js', focused);
+    assertFlags('placeholder-test', 'test/focused.test.js', placeholder);
+    assertFlags('focused-test', 'examples/cart.test.js', focused);
+    assertFlags('focused-test', 'demo/cart.test.js', focused);
+  });
+
   test('flags focus modifiers such as only.each and concurrent.only', () => {
     for (const line of [
       "it.only.each([[1]])('cart %i', checkCart);",
@@ -370,6 +391,27 @@ describe('type-escape', () => {
     assertClean('type-escape', 'a.tsx', 'const t = y as unknown as T;');
     assertClean('type-escape', 'test/hooks.ts', 'parent.extend((options: any) => {');
   });
+});
+
+test('checks each Python suppression on a line once per rule (#257)', () => {
+  const rules = new Set(['type-escape', 'lint-escape']);
+  const findings = (text) => ruleIds('a.py', [text], rules).sort();
+  const both = ['lint-escape', 'type-escape'];
+  assert.deepEqual(findings('x = f()  # type: ignore  # noqa'), both);
+  assert.deepEqual(findings('x = f()  # noqa  # type: ignore'), both);
+  assert.deepEqual(findings('x = f()  # type: ignore[attr-defined]  # noqa: E501'), []);
+  assert.deepEqual(findings('x = f()  # type: ignore[attr-defined]\t# NOQA'), ['lint-escape']);
+  assert.deepEqual(findings('from vendor import helper  # type: ignore [import-untyped]  # noqa'), ['lint-escape']);
+  assert.deepEqual(findings('x = f()  # type: ignore [attr-defined]  # noqa: E501'), []);
+  assert.deepEqual(findings('x = f()  # noqa: E501  # type: ignore'), ['type-escape']);
+  assert.deepEqual(findings('x = f()  # type: ignore  # missing stubs'), ['type-escape']);
+  assert.deepEqual(findings('x = f()  # noqa  # noqa'), ['lint-escape']);
+  assert.deepEqual(findings('x = "# type: ignore  # noqa"'), []);
+  assert.deepEqual(findings('# Avoid a bare # noqa'), []);
+  assert.deepEqual(findings('# Noqa-style comments differ from # type: ignore'), []);
+  assert.deepEqual(findings('# type: ignore examples include # noqa'), []);
+  assert.deepEqual(findings('x = f()  # type: ignore  # prefer a specific code over # noqa'), ['type-escape']);
+  assert.deepEqual(findings('"""type: ignore  # noqa"""'), []);
 });
 
 describe('lint-escape', () => {

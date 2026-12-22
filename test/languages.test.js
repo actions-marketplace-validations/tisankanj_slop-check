@@ -14,6 +14,15 @@ test('getLanguage knows hash-comment languages and Dockerfiles', () => {
   }
 });
 
+test('recognizes Make, Containerfile and Objective-C sources', () => {
+  for (const path of ['Makefile', 'project/GNUmakefile', 'makefile', 'rules.mk', 'Containerfile', 'deploy/Containerfile.dev', 'deploy/image.containerfile']) {
+    assert.deepEqual(getLanguage(path), { style: 'hash' }, path);
+  }
+  for (const path of ['AppDelegate.m', 'src/Bridge.mm']) {
+    assert.deepEqual(getLanguage(path), { style: 'slash' }, path);
+  }
+});
+
 test('getLanguage knows dash-comment and text files', () => {
   assert.deepEqual(getLanguage('db/q.sql'), { style: 'dash' });
   assert.deepEqual(getLanguage('README.md'), { style: 'text' });
@@ -27,7 +36,6 @@ test('recognizes gem specifications and Rack configuration as hash-comment files
 
 test('getLanguage returns null for unknown files', () => {
   assert.equal(getLanguage('a.xyz'), null);
-  assert.equal(getLanguage('Makefile'), null);
 });
 
 test('isTestFile', () => {
@@ -102,4 +110,14 @@ test('isTestFile knows Go, Python and Ruby test layouts', () => {
     assert.equal(isTestFile(path), true, path);
   }
   assert.equal(isTestFile('src/contest.py'), false);
+});
+
+
+test('isTestFile knows testdata, __fixtures__ and type test files', () => {
+  for (const path of ['testdata/main.go', '__fixtures__/bad.js', 'src/types.test-d.ts', 'src/types.spec-d.ts']) {
+    assert.equal(isTestFile(path), true, path);
+  }
+  for (const path of ['testdata-tools/main.go', 'src/real.ts', 'src/contest-d.ts']) {
+    assert.equal(isTestFile(path), false, path);
+  }
 });
