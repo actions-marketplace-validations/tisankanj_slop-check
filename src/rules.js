@@ -288,7 +288,7 @@ function isPlaceholderValue(text) {
 // The copyright, registered and trademark signs count as pictographic in Unicode.
 const EMOJI = /(?![©®™])\p{Extended_Pictographic}/u;
 const EMOJI_AT_START = /^(?![©®™])\p{Extended_Pictographic}/u;
-const LOG_CALL = /\b(?:console\.(?:log|info|warn|error|debug)|logger\.\w+|log\.\w+|print|println|fmt\.Print\w*)\s*\(/;
+const LOG_CALL = /\b(?:console\.(?:log|info|warn|error|debug)\s*\(|(?:logger|logging|log)\.\w+\s*\(|Console\.Write(?:Line)?\s*\(|fmt\.Print\w*\s*\(|e?println!\s*\(|println\s*\(|print\s*\(|(?:puts|echo)(?:\s*\(|\s+['"`]))/i;
 const CONFIG_EXTENSIONS = ['yml', 'yaml', 'toml'];
 
 const BUZZWORDS = [

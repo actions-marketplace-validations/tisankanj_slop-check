@@ -470,7 +470,10 @@ lines in the middle of a longer comment.
 Low. On by default. Skips test files and YAML or TOML config.
 
 Catches an emoji at the start of a comment, or inside a logging call such as
-`console.log`, `logger.info` or `print`.
+`console.log`/`info`/`warn`/`error`/`debug`, `logger.*`, `logging.*`, `log.*`
+(case-insensitive, e.g. `LOGGER.info` or `Log.d`), `print`, `println`,
+`fmt.Print*`, Rust `println!`/`eprintln!`, C# `Console.Write`/`Console.WriteLine`,
+Ruby `puts`, or PHP `echo` (with or without parentheses).
 
 Why: emoji in logs break log search and look out of place in production output.
 
