@@ -1038,3 +1038,22 @@ test('paths narrows the Action to one package and keeps a separate comment', asy
   await quietly(() => runAction({ env: otherEnv.env, fetchFn: other.fetchFn, cwd: otherEnv.repo }));
   assert.notEqual(calls[1].body.body.split('\n')[0], other.calls[1].body.body.split('\n')[0]);
 });
+
+test('paths that select no file say so in the log and do not fail', async (t) => {
+  for (const [paths, expected] of [['pakages/a', true], ['.', false], ['', false]]) {
+    const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false', INPUT_PATHS: paths } });
+    const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    assert.equal(result.failed, false);
+    assert.equal(output.includes('slop-check: paths selected no files to check\n'), expected, paths);
+  }
+});
+
+test('one paths selection written in different ways keeps one comment', async (t) => {
+  const markers = new Set();
+  for (const paths of ['packages/a, lib', './packages/a/\nlib/', 'lib\r\npackages//a', 'lib, packages/a, ./lib']) {
+    const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false', INPUT_PATHS: paths } });
+    await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    markers.add(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8').split('\n')[0]);
+  }
+  assert.equal(markers.size, 1);
+});
