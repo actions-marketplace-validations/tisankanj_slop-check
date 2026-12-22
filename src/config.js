@@ -131,9 +131,9 @@ export function globMatches(pattern, path) {
 export function matchGlob(pattern, path) {
   let normalizedPattern = pattern.replace(/^\.?\//, '');
 
-  // A trailing slash means the entire folder should be ignored.
+  // A trailing slash names a folder, like a plain folder name, at any depth.
   if (normalizedPattern.endsWith('/')) {
-    normalizedPattern += '**';
+    normalizedPattern = normalizedPattern.slice(0, -1);
   }
 
   // A plain name should match both files and folders at any depth.
@@ -148,7 +148,8 @@ export function matchGlob(pattern, path) {
     return matchesFile || matchesFolder;
   }
 
-  return globMatches(normalizedPattern, path);
+  // A folder path such as `src/legacy` or `src/*` also matches every file under it.
+  return globMatches(normalizedPattern, path) || globMatches(`${normalizedPattern}/**`, path);
 }
 
 function isPlainObject(value) {

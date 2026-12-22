@@ -5,6 +5,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- `ignore`, `overrides` and `--ignore` match a folder path such as `src/legacy` or `src/*`
+  against every file under it, and a trailing-slash name such as `tests/` at any depth.
+
 ## [1.6.0] - 2026-12-22
 
 ### Added
