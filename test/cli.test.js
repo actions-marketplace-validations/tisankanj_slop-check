@@ -144,7 +144,7 @@ test('an unknown --format, or --format with --json or --badge, exits 2', (t) => 
   const dir = makeDirtyBranch(t);
   const unknown = run(dir, ['--format', 'xml']);
   assert.equal(unknown.code, 2);
-  assert.equal(unknown.stderr, 'slop-check: unknown --format "xml". Use --format gitlab or --format sarif.\n');
+  assert.equal(unknown.stderr, 'slop-check: unknown --format "xml". Use --format gitlab, --format sarif or --format markdown.\n');
   for (const flag of ['--json', '--badge']) {
     const both = run(dir, ['--format', 'gitlab', flag]);
     assert.equal(both.code, 2);
@@ -960,4 +960,13 @@ test('the README says the pre-commit hook checks only staged changes and shows a
   assert.match(section, /pre-commit run --all-files/);
   assert.match(section, /fetch-depth: 0/);
   assert.ok(section.includes('npx @tisankan/slop-check origin/main --max-score 30'));
+});
+
+test('--format markdown prints the report with links to the docs of this version', (t) => {
+  const { stdout, code } = run(makeDirtyBranch(t), ['--format', 'markdown']);
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(code, 0);
+  assert.match(stdout, /^### Slop score: 25\/100 \(Needs a once-over\)\n\n```text\n/);
+  assert.ok(stdout.includes(`/blob/v${version}/docs/rules.md#empty-catch`));
+  assert.doesNotMatch(stdout, /<!-- slop-check/);
 });

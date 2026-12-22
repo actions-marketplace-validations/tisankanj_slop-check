@@ -1,5 +1,6 @@
 // Prints a result as text for people or as JSON for scripts.
 import { createHash } from 'node:crypto';
+import { badgeMarkdown } from './score.js';
 
 const RULE_COLUMN = 24;
 const COLORS = { bold: 1, dim: 2, red: 31, green: 32, yellow: 33 };
@@ -235,4 +236,65 @@ export function formatJson(result, options = {}) {
     findings: result.findings,
   };
   return `${JSON.stringify(output, null, 2)}\n`;
+}
+
+// GitHub rejects comments over 65536 characters.
+const MAX_REPORT_LENGTH = 60000;
+
+// A fence longer than any backtick run in the text, so file names cannot close it.
+function codeFence(text) {
+  let longest = 0;
+  for (const run of text.match(/`+/g) || []) {
+    longest = Math.max(longest, run.length);
+  }
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
+function shortenReport(findings, fullReport) {
+  const footer = `... report cut short; see the full report ${fullReport}.`;
+  const lines = [countBySeverity(findings), ''];
+  let remaining = MAX_REPORT_LENGTH - lines.join('\n').length - 1 - footer.length;
+  for (const finding of [...findings].sort((a, b) => b.weight - a.weight)) {
+    const location = finding.file ? `${finding.file}:${finding.line}` : `commit ${finding.commit}`;
+    const row = `${location}  ${finding.rule}  ${finding.message}`;
+    if (row.length + 1 > remaining) {
+      break;
+    }
+    lines.push(row);
+    remaining -= row.length + 1;
+  }
+  lines.push(footer);
+  return lines.join('\n');
+}
+
+function ruleDocLinks(findings, docsUrl) {
+  const rules = [...new Set(findings.map((finding) => finding.rule))];
+  return rules.map((rule) => `[\`${rule}\`](${docsUrl}#${encodeURIComponent(rule)})`).join(', ');
+}
+
+// The Action's job summary and pull request comment, and `--format markdown` for the same report
+// on other hosts. `marker` is the hidden first line the Action finds its own comment by.
+export function formatMarkdown(result, options = {}) {
+  const version = options.version;
+  const docsUrl = options.docsUrl ?? (version ? `${REPO_URL}/blob/v${version}/docs/rules.md` : `${REPO_URL}/blob/main/docs/rules.md`);
+  const fullText = formatText(result, { color: false, allHint: false });
+  const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result.findings, options.fullReport ?? 'in the text output') : fullText;
+  const fence = codeFence(text);
+  const lines = [];
+  if (options.marker) {
+    lines.push(options.marker);
+  }
+  lines.push(
+    `### Slop score: ${result.score}/100 (${result.label})`,
+    '',
+    `${fence}text`,
+    text.trimEnd(),
+    fence,
+    '',
+  );
+  if (result.findings.length > 0) {
+    lines.push(`Rules: ${ruleDocLinks(result.findings, docsUrl)}`, '');
+  }
+  lines.push(badgeMarkdown(result.score, result.color), '');
+  return lines.join('\n');
 }

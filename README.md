@@ -481,7 +481,7 @@ slop-check [base]          check the current branch against base
   --stdin                  read a unified diff from standard input
   --json                   print JSON instead of text
   --badge                  print a README badge for this score
-  --format <name>          print a report in gitlab or sarif format
+  --format <name>          print a report in gitlab, sarif or markdown format
   --max-score <n>          exit 1 if the score is above n
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
   --ignore <glob>          skip paths matching glob (repeatable)
@@ -542,6 +542,9 @@ Commit-level findings have no file and line, so they are not in the report. `--f
 with `--json` or `--badge`; use one of them per run.
 
 ## GitHub code scanning (SARIF)
+
+`--format markdown` prints the report the Action writes to the job summary: the score, the findings, a link
+to each rule and the badge. Use it to post a comment on GitLab, Bitbucket, Azure DevOps or Gitea.
 
 `--format sarif` prints a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log
 that GitHub code scanning reads: one result per file finding, with the rule id, the message, the file and the
