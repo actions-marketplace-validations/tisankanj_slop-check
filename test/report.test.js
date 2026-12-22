@@ -51,11 +51,12 @@ test('text report says when files were skipped by slop-check-ignore-file (#49)',
   assert.match(formatText(skipped, { color: false }), /Nothing to check\. Use --all to check every tracked file\.\n1 file skipped by slop-check-ignore-file\.\n/);
   assert.match(formatText({ ...skipped, ignoredFiles: 3 }, { color: false, allHint: false }), /Nothing to check\.\n3 files skipped by slop-check-ignore-file\.\n/);
   assert.ok(!formatText({ ...skipped, ignoredFiles: 0 }, { color: false }).includes('skipped'));
+  assert.match(formatText({ ...skipped, skippedLarge: 2 }, { color: false, allHint: false }), /2 files skipped: over 1 MiB\./);
 });
 
 test('json report has the documented keys', () => {
   const parsed = JSON.parse(formatJson(RESULT));
-  assert.deepEqual(Object.keys(parsed), ['score', 'label', 'maxScore', 'failOn', 'passed', 'base', 'mode', 'files', 'addedLines', 'findings']);
+  assert.deepEqual(Object.keys(parsed), ['score', 'label', 'maxScore', 'failOn', 'passed', 'base', 'mode', 'files', 'skippedLarge', 'addedLines', 'findings']);
   assert.equal(parsed.maxScore, null);
   assert.equal(parsed.failOn, null);
   assert.equal(parsed.passed, true);
