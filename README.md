@@ -705,8 +705,9 @@ Thank you to everyone who has made slop-check better:
 [Jay](https://github.com/jay23606),
 [Prajwal Ghadge](https://github.com/GodBoii),
 [cyber-suraj](https://github.com/cyber-suraj),
-[Abisena Rais](https://github.com/senarais) and
-[SidMan Studio Labs](https://github.com/sidman-labs).
+[Abisena Rais](https://github.com/senarais),
+[SidMan Studio Labs](https://github.com/sidman-labs) and
+[Luis A.Muniz Irizarry](https://github.com/ImagineNotChetng).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.
