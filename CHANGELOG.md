@@ -5,6 +5,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- Action: uncommitted edits to tracked files, such as changes an earlier workflow step makes, are no
+  longer scored as pull request code.
+
 ## [1.6.0] - 2026-12-22
 
 ### Added

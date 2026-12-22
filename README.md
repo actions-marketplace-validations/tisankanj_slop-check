@@ -508,8 +508,8 @@ slop-check [base]          check the current branch against base
 
 In branch mode slop-check also reads the files git does not track yet (an assistant just wrote them), so an
 untracked file is checked as if every line were new. Files in `.gitignore` and your `ignore` patterns stay
-out, and `--staged` still checks staged changes only. The GitHub Action does not read untracked files, because
-in a workflow they come from earlier steps, not from the pull request.
+out, and `--staged` still checks staged changes only. The GitHub Action reads only committed changes, so
+untracked files and uncommitted edits to tracked files, which come from earlier workflow steps, are not scored.
 
 `--path` keeps only the files under the paths you give, in branch, `--staged` and `--all` mode. Paths are read
 from the folder you run the command in, and the report still shows repo-relative names. Repeat it for several

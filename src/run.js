@@ -7,7 +7,7 @@ import { tracksMultilineStrings } from './comments.js';
 import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
 import { parseDiff } from './diff.js';
 import { hasGoGeneratedHeader } from './generated.js';
-import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, isOverSizeLimit, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
+import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, isOverSizeLimit, readCommitMessage, readCommittedLines, readSourceLines, requireCommits, SlopCheckError } from './git.js';
 import { getExtension, getLanguage, getRuleExtension } from './languages.js';
 import { readNotebook } from './notebooks.js';
 import { scoreFindings } from './score.js';
@@ -18,7 +18,11 @@ const HEADER_LINES = 40;
 // The lines to look for a generated-code header in. A Go file a change modifies keeps its
 // header above the diff, so it is read from the working tree; a file that is gone from it
 // still has the lines the diff added.
-function headerLines(root, file) {
+function headerLines(root, file, committedOnly) {
+  if (committedOnly) {
+    const lines = readCommittedLines(root, file.path);
+    return lines ? lines.slice(0, HEADER_LINES) : file.lines;
+  }
   try {
     return readFileSync(join(root, file.path), 'utf8').split('\n', HEADER_LINES);
   } catch {
@@ -157,7 +161,7 @@ export function runCheck(options) {
         base = findBase(root, detected);
       }
     }
-    const diffText = getDiffText(root, { mode: 'branch', base: base ? base.sha : null });
+    const diffText = getDiffText(root, { mode: 'branch', base: base ? base.sha : null, committedOnly: options.committedOnly });
     files = parseDiff(diffText).filter((file) => isChecked(file.path));
     // A branch run reads the diff, so a file that was never added was not checked at all.
     // Only the CLI asks for this: in the Action an untracked file was made by an earlier
@@ -175,7 +179,7 @@ export function runCheck(options) {
     if (getExtension(file.path) !== 'go') {
       return true;
     }
-    const lines = options.mode === 'all' || isStdin ? file.lines : headerLines(root, file);
+    const lines = options.mode === 'all' || isStdin ? file.lines : headerLines(root, file, options.committedOnly);
     return !hasGoGeneratedHeader(lines);
   });
 
@@ -210,9 +214,12 @@ export function runCheck(options) {
     }
     // The whole file is read for the markers, so a marker on an unchanged line counts. Only
     // languages that track multi-line strings pass it on as comment context.
-    const wholeFile = options.mode !== 'all' && !isStdin
-      ? readSourceLines(root, file.path, options.mode === 'staged')
-      : null;
+    let wholeFile = null;
+    if (options.mode !== 'all' && !isStdin) {
+      wholeFile = options.committedOnly && options.mode === 'branch'
+        ? readCommittedLines(root, file.path)
+        : readSourceLines(root, file.path, options.mode === 'staged');
+    }
     if (ignoredRulesForFile(wholeFile || file.lines) === 'all') {
       ignoredFiles += 1;
       continue;

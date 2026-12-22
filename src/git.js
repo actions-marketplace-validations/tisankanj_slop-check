@@ -141,7 +141,11 @@ export function getDiffText(cwd, options) {
   if (options.mode === 'staged') {
     return git(['diff', '--cached', ...DIFF_OPTIONS], cwd);
   }
-  return git(['diff', options.base || 'HEAD', ...DIFF_OPTIONS], cwd);
+  const base = options.base || 'HEAD';
+  if (options.committedOnly) {
+    return git(['diff', base, 'HEAD', ...DIFF_OPTIONS], cwd);
+  }
+  return git(['diff', base, ...DIFF_OPTIONS], cwd);
 }
 
 export function getCommits(cwd, base) {
@@ -292,6 +296,20 @@ export function readSourceLines(cwd, path, staged = false) {
       return null;
     }
     text = buffer.toString('utf8');
+  }
+  return text.split('\n').map((line, index) => ({ number: index + 1, text: line.replace(/\r$/, '') }));
+}
+
+// Reads a whole file from HEAD, or null when there is nothing to read.
+export function readCommittedLines(cwd, path) {
+  let text;
+  try {
+    text = git(['show', `HEAD:${path}`], cwd);
+  } catch {
+    return null;
+  }
+  if (Buffer.byteLength(text) > MAX_FILE_BYTES || text.slice(0, 8000).includes('\0')) {
+    return null;
   }
   return text.split('\n').map((line, index) => ({ number: index + 1, text: line.replace(/\r$/, '') }));
 }
