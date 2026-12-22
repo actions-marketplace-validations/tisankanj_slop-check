@@ -94,7 +94,8 @@ High. On by default.
 
 Catches `describe.only()`, `it.only()`, `test.only()`, `context.only()`,
 `suite.only()`, `test.describe.only()`, `fit()` and `fdescribe()` in JavaScript
-and TypeScript test files. Skipped and to-do tests aren't flagged.
+and TypeScript test files. Skipped and to-do tests aren't flagged. Sample files in a
+`fixtures`, `__fixtures__` or `testdata` folder are skipped, because no test runner runs them.
 
 Why: focusing a test or suite can make CI pass without running the other tests.
 
@@ -147,7 +148,8 @@ public Cart Load()
 
 ## placeholder-test
 
-Medium. On by default. Test files only, in JavaScript, TypeScript and Python.
+Medium. On by default. Test files only, in JavaScript, TypeScript and Python. Sample files in a
+`fixtures`, `__fixtures__` or `testdata` folder are skipped.
 
 Catches a test whose body cannot fail:
 

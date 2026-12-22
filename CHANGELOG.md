@@ -41,6 +41,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - `--format`, `--badge` and `--json` print the reason on stderr when the score is above `--max-score`.
 - `--stdin` reads repo-relative paths from diffs with mnemonic prefixes or no prefix.
 - `--stdin` checks the files of a plain `diff -u`, which writes a date after each name.
+- `focused-test` and `placeholder-test` skip sample files in `fixtures/`, `__fixtures__/` and `testdata/`.
 
 ## [1.5.0] - 2026-12-19
 
