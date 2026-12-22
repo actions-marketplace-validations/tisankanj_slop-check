@@ -2,43 +2,42 @@
 
 const HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-function readPath(headerLine) {
-  let path = headerLine.slice(4).replace(/\t$/, '');
-  if (path === '/dev/null') {
-    return null;
-  }
-  if (path.startsWith('"') && path.endsWith('"')) {
-    path = path.slice(1, -1).replace(/\\(.)/g, (match, char) => (char === 't' ? '\t' : char));
-  }
-  return path;
+// A path as the diff writes it, still in quotes when git quoted it. A tab ends the name, because
+// git quotes a name that has one. `diff -u` writes a date after it.
+function readToken(headerLine) {
+  return headerLine.slice(4).replace(/\t.*$/, '');
 }
 
-function withoutFirstSegment(path) {
-  const slash = path.indexOf('/');
-  return slash === -1 ? path : path.slice(slash + 1);
+function unquote(token) {
+  if (token.startsWith('"') && token.endsWith('"')) {
+    return token.slice(1, -1).replace(/\\(.)/g, (match, char) => (char === 't' ? '\t' : char));
+  }
+  return token;
 }
 
-// The --- and +++ sides may use a/, b/, i/, w/ or no prefix at all.
-function repoPath(rawNew, rawOld, header) {
-  if (!rawOld || rawOld === '/dev/null') {
-    const rest = header ? header.slice('diff --git '.length) : '';
-    if (rest.endsWith(` ${rawNew}`)) {
-      const oldSide = rest.slice(0, rest.length - rawNew.length).trim();
-      return oldSide && oldSide !== rawNew ? withoutFirstSegment(rawNew) : rawNew;
+function withoutFirstFolder(path) {
+  return path.slice(path.indexOf('/') + 1);
+}
+
+// Both sides of an edit name the same file. Equal sides have no prefix, and sides that differ
+// only in their first folder have one: a/ and b/, or i/ and w/ with diff.mnemonicPrefix.
+function repoPath(newToken, oldToken, header) {
+  const newPath = unquote(newToken);
+  let oldSide = oldToken;
+  if (oldSide === '/dev/null') {
+    // An added file has no old side, but the `diff --git` line still names it twice.
+    oldSide = header.endsWith(` ${newToken}`) ? header.slice('diff --git '.length, -newToken.length - 1) : null;
+  }
+  if (header && oldSide) {
+    const oldPath = unquote(oldSide);
+    if (oldPath === newPath) {
+      return newPath;
     }
-    return rawNew;
-  }
-  if (rawOld === rawNew) {
-    return rawNew;
-  }
-  if (rawOld.includes('/') && rawNew.includes('/')) {
-    const oldPrefix = rawOld.slice(0, rawOld.indexOf('/'));
-    const newPrefix = rawNew.slice(0, rawNew.indexOf('/'));
-    if (oldPrefix !== newPrefix && (oldPrefix.length === 1 || newPrefix.length === 1)) {
-      return withoutFirstSegment(rawNew);
+    if (withoutFirstFolder(oldPath) === withoutFirstFolder(newPath)) {
+      return withoutFirstFolder(newPath);
     }
   }
-  return rawNew;
+  return newPath.startsWith('b/') ? newPath.slice(2) : newPath;
 }
 
 export function parseDiff(text) {
@@ -46,7 +45,8 @@ export function parseDiff(text) {
   let current = null;
   let skipFile = false;
   let header = '';
-  let oldPath = null;
+  let oldToken = null;
+  let renamedTo = null;
   let newLine = 0;
   let oldLeft = 0;
   let newLeft = 0;
@@ -78,14 +78,18 @@ export function parseDiff(text) {
       current = null;
       skipFile = false;
       header = line;
-      oldPath = null;
+      oldToken = null;
+      renamedTo = null;
     } else if (line === 'new file mode 120000' || line === 'new mode 120000' || /^index \S+ 120000$/.test(line)) {
       skipFile = true;
     } else if (line.startsWith('--- ')) {
-      oldPath = readPath(line);
+      oldToken = readToken(line);
+    } else if (/^(?:rename|copy) to /.test(line)) {
+      // Git never puts a prefix on this line.
+      renamedTo = unquote(line.replace(/^\w+ to /, ''));
     } else if (line.startsWith('+++ ')) {
-      const rawNew = readPath(line);
-      const path = skipFile || rawNew === null ? null : repoPath(rawNew, oldPath, header);
+      const newToken = readToken(line);
+      const path = skipFile || newToken === '/dev/null' ? null : renamedTo ?? repoPath(newToken, oldToken, header);
       current = path ? { path, lines: [] } : null;
       if (current) {
         files.push(current);

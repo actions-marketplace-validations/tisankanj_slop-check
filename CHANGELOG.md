@@ -39,6 +39,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - Files over 1 MiB skipped in `--all` and untracked scans are counted in the text report and the JSON output.
 - `--format`, `--badge` and `--json` print the reason on stderr when the score is above `--max-score`.
 - `--stdin` reads repo-relative paths from diffs with mnemonic prefixes or no prefix.
+- `--stdin` checks the files of a plain `diff -u`, which writes a date after each name.
 
 ## [1.5.0] - 2026-12-19
 
