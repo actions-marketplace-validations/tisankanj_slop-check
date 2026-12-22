@@ -24,11 +24,15 @@ export function git(args, cwd) {
       maxBuffer: 256 * 1024 * 1024,
     });
   } catch (error) {
-    const stderr = String(error.stderr || error.message);
+    const stderr = String(error.stderr ?? '').trim();
     if (stderr.includes('not a git repository')) {
       throw new SlopCheckError('not inside a git repository');
     }
-    throw new SlopCheckError(`git ${args[0]} failed: ${stderr.trim().split('\n')[0]}`);
+    // Git that never ran, for example because it is not installed, has no stderr. Its error code
+    // says why, and only then is the message safe to print: it does not hold the command line.
+    const detail = (stderr || (error.code ? error.message : '')).split('\n')[0];
+    const message = detail ? `: ${detail}` : '';
+    throw new SlopCheckError(`git ${args[0]} failed${message}`, { cause: error });
   }
 }
 
@@ -81,6 +85,9 @@ function mergeBase(cwd, ref) {
   } catch (error) {
     if (isShallowRepository(cwd)) {
       throw new SlopCheckError(SHALLOW_HINT);
+    }
+    if (error.cause?.status === 1 && !String(error.cause.stderr ?? '').trim()) {
+      throw new SlopCheckError(`HEAD and "${ref}" share no history. Choose another base or use --all.`);
     }
     throw error;
   }
@@ -289,8 +296,17 @@ export function readSourceLines(cwd, path, staged = false) {
   return text.split('\n').map((line, index) => ({ number: index + 1, text: line.replace(/\r$/, '') }));
 }
 
+function isOverSizeLimit(cwd, path) {
+  try {
+    const stats = lstatSync(join(cwd, path));
+    return stats.isFile() && stats.size > MAX_FILE_BYTES;
+  } catch {
+    return false;
+  }
+}
+
 // Reads tracked files from disk as if every line were added. `keep` filters paths first.
-export function getAllFiles(cwd, keep) {
+export function getAllFiles(cwd, keep, stats = { skippedLarge: 0 }) {
   const paths = git(['ls-files', '-z'], cwd).split('\0').filter(Boolean);
   const files = [];
   for (const path of paths) {
@@ -300,13 +316,15 @@ export function getAllFiles(cwd, keep) {
     const lines = readSourceLines(cwd, path);
     if (lines) {
       files.push({ path, lines });
+    } else if (isOverSizeLimit(cwd, path)) {
+      stats.skippedLarge += 1;
     }
   }
   return files;
 }
 
 // Untracked files git does not ignore, so a file an agent just wrote is still checked (#11).
-export function getUntrackedFiles(cwd, keep) {
+export function getUntrackedFiles(cwd, keep, stats = { skippedLarge: 0 }) {
   const paths = git(['ls-files', '--others', '--exclude-standard', '-z'], cwd).split('\0').filter(Boolean);
   const files = [];
   for (const path of paths) {
@@ -318,6 +336,8 @@ export function getUntrackedFiles(cwd, keep) {
     const lines = readSourceLines(cwd, path);
     if (lines) {
       files.push({ path, lines });
+    } else if (isOverSizeLimit(cwd, path)) {
+      stats.skippedLarge += 1;
     }
   }
   return files;

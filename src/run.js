@@ -119,11 +119,12 @@ export function runCheck(options) {
   let baseMissing = false;
   let files;
   let commits = [];
+  const scanStats = { skippedLarge: 0 };
 
   if (isStdin) {
     files = parseDiff(options.diffText || '').filter((file) => isChecked(file.path));
   } else if (options.mode === 'all') {
-    files = getAllFiles(root, isChecked);
+    files = getAllFiles(root, isChecked, scanStats);
   } else if (options.mode === 'staged') {
     files = parseDiff(getDiffText(root, { mode: 'staged' })).filter((file) => isChecked(file.path));
   } else {
@@ -147,7 +148,7 @@ export function runCheck(options) {
     // workflow step, not written in the pull request.
     if (options.untracked) {
       const seen = new Set(files.map((file) => file.path));
-      files = [...files, ...getUntrackedFiles(root, isChecked).filter((file) => !seen.has(file.path))];
+      files = [...files, ...getUntrackedFiles(root, isChecked, scanStats).filter((file) => !seen.has(file.path))];
     }
     commits = base ? getCommits(root, base.sha) : [];
   }
@@ -199,6 +200,7 @@ export function runCheck(options) {
     baseMissing,
     mode: options.mode,
     files: checkedFiles.length,
+    skippedLarge: scanStats.skippedLarge,
     ignoredFiles,
     addedLines,
     findings,

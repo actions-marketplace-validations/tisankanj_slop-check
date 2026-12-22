@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync, appendFileSync, mkdirSync, symlinkSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { makePathFilter, runCheck } from '../src/run.js';
-import { SlopCheckError } from '../src/git.js';
+import { git as runGit, SlopCheckError } from '../src/git.js';
 import { makeTempDir } from './helpers.js';
 
 function git(cwd, ...args) {
@@ -283,6 +283,36 @@ test('renamed files are not treated as new even when diff.renames is off', (t) =
   assert.deepEqual(runCheck({ cwd: dir, mode: 'branch' }).findings, []);
 });
 
+test('branch mode explains when the branch and base have no common history', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'switch', '--orphan', 'fresh-start');
+  commitFile(dir, 'independent.js', 'const b = 2;\n');
+
+  assert.throws(
+    () => runCheck({ cwd: dir, mode: 'branch', ref: 'main' }),
+    (error) => error instanceof SlopCheckError &&
+      error.message === 'HEAD and "main" share no history. Choose another base or use --all.',
+  );
+});
+
+test('a git command that produces no stderr has no empty or raw error suffix', (t) => {
+  const dir = makeRepo(t);
+  assert.throws(
+    () => runGit(['show-ref', '--verify', '--quiet', 'refs/heads/missing'], dir),
+    { name: 'Error', message: 'git show-ref failed' },
+  );
+});
+
+test('a missing git command is named in the error', (t) => {
+  const dir = makeRepo(t);
+  const { PATH } = process.env;
+  t.after(() => {
+    process.env.PATH = PATH;
+  });
+  process.env.PATH = makeTempDir(t, 'slop-check-no-git-');
+  assert.throws(() => runGit(['status'], dir), { message: 'git status failed: spawnSync git ENOENT' });
+});
+
 test('a shallow clone gets a hint about fetching full history', (t) => {
   const origin = makeRepo(t);
   commitFile(origin, 'b.js', 'const b = 2;\n');
@@ -388,6 +418,45 @@ test('slop-check-ignore skips only named rules when followed by known rule ids',
     branch.findings.map((f) => [f.rule, f.file, f.line]),
     [['empty-catch', 'ignore.js', 1]],
   );
+});
+
+test('slop-check-ignore-next-line skips exactly the next line, or only named rules (#278)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(
+    dir,
+    'ignore.js',
+    [
+      '// slop-check-ignore-next-line',
+      'try { b(); } catch (e) {}',
+      '// slop-check-ignore-next-line empty-catch',
+      'try { c(); } catch (e) {} // TODO: implement',
+      'debugger;',
+      '// slop-check-ignore-next-line',
+      'const x = 1;',
+      'debugger;',
+    ].join('\n') + '\n',
+  );
+
+  const branch = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(
+    branch.findings.map((f) => [f.rule, f.file, f.line]),
+    [
+      ['placeholder-code', 'ignore.js', 4],
+      ['debug-leftover', 'ignore.js', 5],
+      ['debug-leftover', 'ignore.js', 8],
+    ],
+  );
+});
+
+test('slop-check-ignore-next-line on an unchanged line covers an added line below it (#278)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'app.js', '// slop-check-ignore-next-line\nconst a = 1;\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'app.js'), '// slop-check-ignore-next-line\ndebugger;\n');
+  git(dir, 'add', 'app.js');
+
+  assert.deepEqual(runCheck({ cwd: dir, mode: 'branch' }).findings, []);
 });
 
 const EM_DASH = String.fromCharCode(0x2014);
@@ -800,10 +869,10 @@ test('a block marker on an unchanged line skips an added line in a language with
 
 test('a marker does not change how other rules read comments in a language without string tracking (#49)', (t) => {
   const dir = makeRepo(t);
-  commitFile(dir, 'A.java', '/*\nnotes\n*/\nclass A {}\n');
+  commitFile(dir, 'A.cs', '/*\nnotes\n*/\nclass A {}\n');
   git(dir, 'checkout', '-q', '-b', 'feature');
-  writeFileSync(join(dir, 'A.java'), '/*\nnotes\nSystem.out.println("debug");\n*/\nclass A {}\n');
-  git(dir, 'add', 'A.java');
+  writeFileSync(join(dir, 'A.cs'), '/*\nnotes\nConsole.WriteLine("debug");\n*/\nclass A {}\n');
+  git(dir, 'add', 'A.cs');
 
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'branch' })), ['debug-leftover']);
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), ['debug-leftover']);
@@ -837,4 +906,19 @@ test('a file skipped by slop-check-ignore-file is counted as skipped, not as che
   assert.equal(result.files, 0);
   assert.equal(result.ignoredFiles, 1);
   assert.equal(result.addedLines, 0);
+});
+
+
+test('over-size files are counted when skipped in --all and untracked scans', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'big.js', `${'x'.repeat(1024 * 1024 + 1)}\n`);
+  const all = runCheck({ cwd: dir, mode: 'all' });
+  assert.equal(all.skippedLarge, 1);
+  assert.equal(all.files, 1);
+
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'small.js', 'debugger;\n');
+  writeFileSync(join(dir, 'big-untracked.js'), `${'x'.repeat(1024 * 1024 + 1)}\n`);
+  const untracked = runCheck({ cwd: dir, mode: 'branch', untracked: true });
+  assert.equal(untracked.skippedLarge, 1);
 });
