@@ -971,3 +971,18 @@ describe('Kotlin raw strings (#188)', () => {
     assert.deepEqual(findings, []);
   });
 });
+
+test('Java text block contents do not trigger comment rules in a diff', () => {
+  const sourceLines = [
+    'String example = """',
+    '    // your code here',
+    '    """;',
+    '// your code here',
+  ].map((text, index) => ({ number: index + 1, text }));
+  const findings = checkFile({
+    path: 'Example.java',
+    sourceLines,
+    lines: [sourceLines[1], sourceLines[3]],
+  }, DEFAULT_RULES);
+  assert.deepEqual(findings.map(({ rule, line }) => [rule, line]), [['placeholder-code', 4]]);
+});

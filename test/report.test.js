@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatText, formatJson, formatGitlab } from '../src/report.js';
+import { formatText, formatJson, formatGitlab, formatMarkdown } from '../src/report.js';
 
 const RESULT = {
   base: 'origin/main',
@@ -51,11 +51,12 @@ test('text report says when files were skipped by slop-check-ignore-file (#49)',
   assert.match(formatText(skipped, { color: false }), /Nothing to check\. Use --all to check every tracked file\.\n1 file skipped by slop-check-ignore-file\.\n/);
   assert.match(formatText({ ...skipped, ignoredFiles: 3 }, { color: false, allHint: false }), /Nothing to check\.\n3 files skipped by slop-check-ignore-file\.\n/);
   assert.ok(!formatText({ ...skipped, ignoredFiles: 0 }, { color: false }).includes('skipped'));
+  assert.match(formatText({ ...skipped, skippedLarge: 2 }, { color: false, allHint: false }), /2 files skipped: over 1 MiB\./);
 });
 
 test('json report has the documented keys', () => {
   const parsed = JSON.parse(formatJson(RESULT));
-  assert.deepEqual(Object.keys(parsed), ['score', 'label', 'maxScore', 'failOn', 'passed', 'base', 'mode', 'files', 'addedLines', 'findings']);
+  assert.deepEqual(Object.keys(parsed), ['score', 'label', 'maxScore', 'failOn', 'passed', 'base', 'mode', 'files', 'skippedLarge', 'addedLines', 'findings']);
   assert.equal(parsed.maxScore, null);
   assert.equal(parsed.failOn, null);
   assert.equal(parsed.passed, true);
@@ -101,4 +102,20 @@ test('gitlab report is one entry per file finding with a stable fingerprint', ()
   // A commit-level finding has no file, so it is not part of a code quality report.
   assert.equal(report.find((item) => item.check_name === 'em-dash'), undefined);
   assert.equal(report.find((item) => item.check_name === 'buzzword').severity, 'info');
+});
+
+test('markdown report matches action summary structure and supports optional marker (#282)', () => {
+  const md = formatMarkdown(RESULT, { version: '1.5.0' });
+  assert.match(md, /^### Slop score: 7\/100 \(Mostly human\)\n\n```text\n/);
+  assert.ok(md.includes('Rules: [`empty-catch`](https://github.com/tisankanj/slop-check/blob/v1.5.0/docs/rules.md#empty-catch)'));
+  assert.ok(md.includes('![slop score]'));
+  assert.ok(!md.startsWith('<!--'));
+
+  const withMarker = formatMarkdown(RESULT, { marker: '<!-- slop-check -->', docsUrl: 'https://example.com/rules.md' });
+  assert.ok(withMarker.startsWith('<!-- slop-check -->\n### Slop score: 7/100'));
+  assert.ok(withMarker.includes('[`empty-catch`](https://example.com/rules.md#empty-catch)'));
+
+  const clean = { ...RESULT, findings: [], score: 0, label: 'Hand-written', color: 'brightgreen' };
+  const cleanMd = formatMarkdown(clean);
+  assert.ok(!cleanMd.includes('Rules:'));
 });

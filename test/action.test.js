@@ -349,6 +349,21 @@ function captureStdout(fn) {
   }).then((result) => ({ result, output: lines.join('') }));
 }
 
+test('a workspace without a checkout gets an Action-specific hint', async (t) => {
+  const workspace = makeTempDir(t, 'slop-check-no-checkout-');
+  mkdirSync(join(workspace, 'packages'));
+  for (const workingDirectory of ['', 'packages']) {
+    const env = { INPUT_COMMENT: 'false', 'INPUT_WORKING-DIRECTORY': workingDirectory };
+    const { result, output } = await captureStdout(() => runAction({
+      env, fetchFn: fakeFetch([]).fetchFn, cwd: workspace,
+    }));
+    assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+    const location = workingDirectory ? ' (working-directory: "packages")' : '';
+    assert.match(output, /::error::slop-check: not inside a git repository/);
+    assert.ok(output.includes(`not inside a git repository${location}. Add an actions/checkout step before slop-check (with fetch-depth: 0).`));
+  }
+});
+
 test('maxScore from .slopcheckrc.json is used when the input is empty', async (t) => {
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
   commitFile(repo, '.slopcheckrc.json', '{ "maxScore": 10, "rules": { "nope": "off" } }');
@@ -563,6 +578,21 @@ test('caps annotations at 10 and prints highest-weight findings first', async (t
   // Remaining two slots go to low-weight restating-comment findings.
   assert.match(annotations[8], /file=many\.js,line=1,title=restating-comment::/);
   assert.match(annotations[9], /file=many\.js,line=3,title=restating-comment::/);
+});
+
+test('reports the annotation limit only when file findings exceed it', async (t) => {
+  for (const fileFindings of [10, 11]) {
+    const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+    // The fixture already has one file finding. The commit message adds a non-file finding.
+    commitFile(repo, 'more.js', 'debugger;\n'.repeat(fileFindings - 1), 'feat: supercharge everything');
+    const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), new RegExp(`^findings=${fileFindings + 1}$`, 'm'));
+    assert.equal((output.match(/^::warning file=/gm) || []).length, 10);
+    const notices = output.split('\n').filter((line) => line.startsWith('slop-check: Annotated '));
+    assert.deepEqual(notices, fileFindings === 10 ? [] : [
+      'slop-check: Annotated 10 of 11 file findings. See the job summary for the rest.',
+    ]);
+  }
 });
 
 test('escapes commas and percent signs in file paths for annotations', async (t) => {
@@ -987,4 +1017,43 @@ test('an untracked file a workflow step wrote is not scored as part of the pull 
   const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
   assert.doesNotMatch(summary, /build-output\.js/);
   assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\n');
+});
+
+
+test('paths narrows the Action to one package and keeps a separate comment', async (t) => {
+  const { repo, env, baseSha } = setup(t, { inputs: { INPUT_PATHS: 'packages/a' } });
+  mkdirSync(join(repo, 'packages', 'a'), { recursive: true });
+  mkdirSync(join(repo, 'packages', 'b'), { recursive: true });
+  commitFile(repo, 'packages/a/index.js', 'export const ok = 1;\n');
+  commitFile(repo, 'packages/b/index.js', 'try {\n  run();\n} catch (e) {}\n');
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ pull_request: { number: 7, base: { sha: baseSha } } }));
+  const { calls, fetchFn } = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  const result = await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 0, failed: false });
+  assert.doesNotMatch(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /packages\/b/);
+  assert.match(calls[1].body.body, /^<!-- slop-check: paths [0-9a-f]{12} -->/);
+
+  const otherEnv = setup(t, { inputs: { INPUT_PATHS: 'packages/b' } });
+  const other = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  await quietly(() => runAction({ env: otherEnv.env, fetchFn: other.fetchFn, cwd: otherEnv.repo }));
+  assert.notEqual(calls[1].body.body.split('\n')[0], other.calls[1].body.body.split('\n')[0]);
+});
+
+test('paths that select no file say so in the log and do not fail', async (t) => {
+  for (const [paths, expected] of [['pakages/a', true], ['.', false], ['', false]]) {
+    const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false', INPUT_PATHS: paths } });
+    const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    assert.equal(result.failed, false);
+    assert.equal(output.includes('slop-check: paths selected no files to check\n'), expected, paths);
+  }
+});
+
+test('one paths selection written in different ways keeps one comment', async (t) => {
+  const markers = new Set();
+  for (const paths of ['packages/a, lib', './packages/a/\nlib/', 'lib\r\npackages//a', 'lib, packages/a, ./lib']) {
+    const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false', INPUT_PATHS: paths } });
+    await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    markers.add(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8').split('\n')[0]);
+  }
+  assert.equal(markers.size, 1);
 });
