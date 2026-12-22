@@ -101,3 +101,42 @@ test('skips symlink entries', () => {
     { path: 'real.js', lines: [{ number: 1, text: 'const a = 1;' }] },
   ]);
 });
+
+test('decodes UTF-8 octal escapes in quoted diff paths for added and edited files', () => {
+  const added = [
+    'diff --git "a/caf\\303\\251.js" "b/caf\\303\\251.js"',
+    'new file mode 100644',
+    'index 0000000..1111111',
+    '--- /dev/null',
+    '+++ "b/caf\\303\\251.js"',
+    '@@ -0,0 +1 @@',
+    '+debugger;',
+  ].join('\n');
+  const edited = [
+    'diff --git "a/na\\303\\257ve.js" "b/na\\303\\257ve.js"',
+    'index 1111111..2222222 100644',
+    '--- "a/na\\303\\257ve.js"',
+    '+++ "b/na\\303\\257ve.js"',
+    '@@ -1,1 +1,2 @@',
+    ' const ok = 1;',
+    '+debugger;',
+  ].join('\n');
+  assert.deepEqual(parseDiff(`${added}\n${edited}`), [
+    { path: 'café.js', lines: [{ number: 1, text: 'debugger;' }] },
+    { path: 'naïve.js', lines: [{ number: 2, text: 'debugger;' }] },
+  ]);
+});
+
+test('decodes quote, backslash, tab and newline escapes in quoted diff paths', () => {
+  const text = [
+    'diff --git "a/q\\"b\\\\t\\tn\\n.js" "b/q\\"b\\\\t\\tn\\n.js"',
+    'index 1111111..2222222 100644',
+    '--- "a/q\\"b\\\\t\\tn\\n.js"',
+    '+++ "b/q\\"b\\\\t\\tn\\n.js"',
+    '@@ -0,0 +1 @@',
+    '+const x = 1;',
+  ].join('\n');
+  assert.deepEqual(parseDiff(text), [
+    { path: 'q"b\\t\tn\n.js', lines: [{ number: 1, text: 'const x = 1;' }] },
+  ]);
+});

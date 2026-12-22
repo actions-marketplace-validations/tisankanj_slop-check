@@ -2,13 +2,49 @@
 
 const HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
+const GIT_ESCAPES = {
+  a: 0x07,
+  b: 0x08,
+  f: 0x0c,
+  n: 0x0a,
+  r: 0x0d,
+  t: 0x09,
+  v: 0x0b,
+  '\\': 0x5c,
+  '"': 0x22,
+};
+
+function unquoteGitPath(quoted) {
+  const bytes = [];
+  for (let i = 0; i < quoted.length; i += 1) {
+    if (quoted[i] !== '\\' || i + 1 >= quoted.length) {
+      bytes.push(...Buffer.from(quoted[i], 'utf8'));
+      continue;
+    }
+    const octal = /^[0-7]{3}/.exec(quoted.slice(i + 1));
+    if (octal) {
+      bytes.push(Number.parseInt(octal[0], 8));
+      i += 3;
+      continue;
+    }
+    i += 1;
+    const code = GIT_ESCAPES[quoted[i]];
+    if (code !== undefined) {
+      bytes.push(code);
+    } else {
+      bytes.push(...Buffer.from(quoted[i], 'utf8'));
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
 function readPath(headerLine) {
   let path = headerLine.slice(4).replace(/\t$/, '');
   if (path === '/dev/null') {
     return null;
   }
   if (path.startsWith('"') && path.endsWith('"')) {
-    path = path.slice(1, -1).replace(/\\(.)/g, (match, char) => (char === 't' ? '\t' : char));
+    path = unquoteGitPath(path.slice(1, -1));
   }
   return path.startsWith('b/') ? path.slice(2) : path;
 }
