@@ -56,3 +56,18 @@ test('formatSarif encodes the file path in the uri', () => {
   }));
   assert.equal(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, 'src/my%20file%232.js');
 });
+
+test('formatSarif uses canonical rule metadata and version-tagged helpUri (#250)', () => {
+  const sarif = JSON.parse(formatSarif(
+    {
+      findings: [
+        { file: 'README.md', line: 2, rule: 'placeholder-value', weight: 2, message: 'Example value left in docs.' },
+      ],
+    },
+    { version: '1.6.0' },
+  ));
+  const rule = sarif.runs[0].tool.driver.rules[0];
+  assert.equal(rule.id, 'placeholder-value');
+  assert.notEqual(rule.shortDescription.text, 'Example value left in docs.');
+  assert.equal(rule.helpUri, 'https://github.com/tisankanj/slop-check/blob/v1.6.0/docs/rules.md#placeholder-value');
+});
