@@ -700,8 +700,9 @@ Thank you to everyone who has made slop-check better:
 [Dansaem Song](https://github.com/Song-d-s),
 [Alphan Özcan](https://github.com/alphan3231),
 [Rajveer Chiranjeev Shekhawat](https://github.com/rajvveer),
-[Est](https://github.com/estmdll) and
-[shi-wang](https://github.com/shiwng).
+[Est](https://github.com/estmdll),
+[shi-wang](https://github.com/shiwng) and
+[Jay](https://github.com/jay23606).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.
