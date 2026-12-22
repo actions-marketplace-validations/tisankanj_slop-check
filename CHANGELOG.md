@@ -10,6 +10,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - `--list-rules --json` lists each rule's weight, severity, configured status,
   message and versioned documentation link for editors and scripts.
 - `slop-check-ignore-next-line` on the line above skips only the next line, or only the rules it names.
+- Check Makefiles, Containerfiles, and Objective-C and Objective-C++ source files for leftover comments.
 
 ### Changed
 

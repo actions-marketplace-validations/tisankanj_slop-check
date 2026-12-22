@@ -4,14 +4,14 @@ const STYLE_BY_EXTENSION = {
   slash: [
     'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'java', 'kt', 'kts', 'scala',
     'go', 'rs', 'swift', 'dart', 'c', 'h', 'cc', 'cpp', 'cxx', 'hh', 'hpp', 'hxx', 'cs',
-    'php', 'groovy', 'gradle', 'zig', 'sol', 'scss', 'less',
+    'php', 'groovy', 'gradle', 'zig', 'sol', 'scss', 'less', 'm', 'mm',
   ],
   css: ['css'],
   html: ['html', 'htm'],
   sfc: ['vue', 'svelte'],
   hash: [
     'py', 'rb', 'sh', 'bash', 'zsh', 'ps1', 'psm1', 'yml', 'yaml', 'toml', 'tf', 'tfvars', 'r',
-    'pl', 'pm', 'ex', 'exs', 'jl', 'dockerfile',
+    'pl', 'pm', 'ex', 'exs', 'jl', 'dockerfile', 'containerfile', 'mk',
   ],
   dash: ['sql', 'lua', 'hs'],
   text: ['md', 'mdx', 'txt'],
@@ -30,6 +30,9 @@ export function getExtension(path) {
 export function getRuleExtension(path) {
   const name = baseName(path);
   const extension = getExtension(path);
+  if (name === 'GNUmakefile' || name === 'Makefile' || name === 'makefile') {
+    return 'mk';
+  }
   if (name === 'Rakefile' || name === 'Gemfile' || ['rake', 'gemspec', 'ru'].includes(extension)) {
     return 'rb';
   }
@@ -38,7 +41,7 @@ export function getRuleExtension(path) {
 
 export function getLanguage(path) {
   const name = baseName(path);
-  if (name === 'Dockerfile' || name.startsWith('Dockerfile.')) {
+  if (/^(?:Dockerfile|Containerfile)(?:\.|$)/.test(name)) {
     return { style: 'hash' };
   }
   const extension = getRuleExtension(path);
