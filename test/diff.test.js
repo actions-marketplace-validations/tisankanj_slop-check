@@ -194,3 +194,14 @@ test('reads the path of added and renamed files with every prefix style', () => 
     assert.deepEqual(parseDiff(diff).map((file) => file.path), [path], header.join(' | '));
   }
 });
+
+test('keeps an emoji in a quoted path when git does not escape it', () => {
+  const diff = [
+    'diff --git "a/q\\"\u{1F600}.js" "b/q\\"\u{1F600}.js"',
+    '--- /dev/null',
+    '+++ "b/q\\"\u{1F600}.js"',
+    '@@ -0,0 +1 @@',
+    '+x',
+  ].join('\n');
+  assert.deepEqual(parseDiff(diff).map((file) => file.path), ['q"\u{1F600}.js']);
+});

@@ -42,6 +42,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - `--stdin` reads repo-relative paths from diffs with mnemonic prefixes or no prefix.
 - `--stdin` checks the files of a plain `diff -u`, which writes a date after each name.
 - `focused-test` and `placeholder-test` skip sample files in `fixtures/`, `__fixtures__/` and `testdata/`.
+- `--stdin` reads file names with letters outside ASCII, which Git writes as octal escapes.
 
 ## [1.5.0] - 2026-12-19
 

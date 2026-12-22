@@ -18,7 +18,10 @@ function unquoteGitPath(quoted) {
   const bytes = [];
   for (let i = 0; i < quoted.length; i += 1) {
     if (quoted[i] !== '\\' || i + 1 >= quoted.length) {
-      bytes.push(...Buffer.from(quoted[i], 'utf8'));
+      // An emoji is two units in a string, and one half alone has no UTF-8 form.
+      const char = String.fromCodePoint(quoted.codePointAt(i));
+      bytes.push(...Buffer.from(char, 'utf8'));
+      i += char.length - 1;
       continue;
     }
     const octal = /^[0-7]{3}/.exec(quoted.slice(i + 1));
