@@ -31,6 +31,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   names the `working-directory` it tried.
 - Ignore comment markers inside Java text blocks without hiding real comments after them.
 - `testdata/`, `__fixtures__/` and `*.test-d.ts` / `*.spec-d.ts` files are treated as test code.
+- Explain when a branch and its base share no Git history, and suggest a different base or `--all`.
 
 ## [1.5.0] - 2026-12-19
 
