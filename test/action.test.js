@@ -349,6 +349,21 @@ function captureStdout(fn) {
   }).then((result) => ({ result, output: lines.join('') }));
 }
 
+test('a workspace without a checkout gets an Action-specific hint', async (t) => {
+  const workspace = makeTempDir(t, 'slop-check-no-checkout-');
+  mkdirSync(join(workspace, 'packages'));
+  for (const workingDirectory of ['', 'packages']) {
+    const env = { INPUT_COMMENT: 'false', 'INPUT_WORKING-DIRECTORY': workingDirectory };
+    const { result, output } = await captureStdout(() => runAction({
+      env, fetchFn: fakeFetch([]).fetchFn, cwd: workspace,
+    }));
+    assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+    const location = workingDirectory ? ' (working-directory: "packages")' : '';
+    assert.match(output, /::error::slop-check: not inside a git repository/);
+    assert.ok(output.includes(`not inside a git repository${location}. Add an actions/checkout step before slop-check (with fetch-depth: 0).`));
+  }
+});
+
 test('maxScore from .slopcheckrc.json is used when the input is empty', async (t) => {
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
   commitFile(repo, '.slopcheckrc.json', '{ "maxScore": 10, "rules": { "nope": "off" } }');
@@ -563,6 +578,21 @@ test('caps annotations at 10 and prints highest-weight findings first', async (t
   // Remaining two slots go to low-weight restating-comment findings.
   assert.match(annotations[8], /file=many\.js,line=1,title=restating-comment::/);
   assert.match(annotations[9], /file=many\.js,line=3,title=restating-comment::/);
+});
+
+test('reports the annotation limit only when file findings exceed it', async (t) => {
+  for (const fileFindings of [10, 11]) {
+    const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+    // The fixture already has one file finding. The commit message adds a non-file finding.
+    commitFile(repo, 'more.js', 'debugger;\n'.repeat(fileFindings - 1), 'feat: supercharge everything');
+    const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), new RegExp(`^findings=${fileFindings + 1}$`, 'm'));
+    assert.equal((output.match(/^::warning file=/gm) || []).length, 10);
+    const notices = output.split('\n').filter((line) => line.startsWith('slop-check: Annotated '));
+    assert.deepEqual(notices, fileFindings === 10 ? [] : [
+      'slop-check: Annotated 10 of 11 file findings. See the job summary for the rest.',
+    ]);
+  }
 });
 
 test('escapes commas and percent signs in file paths for annotations', async (t) => {
