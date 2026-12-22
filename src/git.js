@@ -28,7 +28,9 @@ export function git(args, cwd) {
     if (stderr.includes('not a git repository')) {
       throw new SlopCheckError('not inside a git repository');
     }
-    const detail = stderr.split('\n')[0];
+    // Git that never ran, for example because it is not installed, has no stderr. Its error code
+    // says why, and only then is the message safe to print: it does not hold the command line.
+    const detail = (stderr || (error.code ? error.message : '')).split('\n')[0];
     const message = detail ? `: ${detail}` : '';
     throw new SlopCheckError(`git ${args[0]} failed${message}`, { cause: error });
   }

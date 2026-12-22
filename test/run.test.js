@@ -303,6 +303,16 @@ test('a git command that produces no stderr has no empty or raw error suffix', (
   );
 });
 
+test('a missing git command is named in the error', (t) => {
+  const dir = makeRepo(t);
+  const { PATH } = process.env;
+  t.after(() => {
+    process.env.PATH = PATH;
+  });
+  process.env.PATH = makeTempDir(t, 'slop-check-no-git-');
+  assert.throws(() => runGit(['status'], dir), { message: 'git status failed: spawnSync git ENOENT' });
+});
+
 test('a shallow clone gets a hint about fetching full history', (t) => {
   const origin = makeRepo(t);
   commitFile(origin, 'b.js', 'const b = 2;\n');
