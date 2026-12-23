@@ -1,6 +1,6 @@
 // Runs the enabled rules over one file's added lines.
 
-import { BLOCK_LINE_STAR, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, tracksMultilineStrings } from './comments.js';
+import { BLOCK_LINE_STAR, PHP_EXTENSIONS, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, tracksMultilineStrings } from './comments.js';
 import { getLanguage, getRuleExtension, isExampleFile, isFixtureFile, isTestFile } from './languages.js';
 import { RULES, withoutJsxTextLines } from './rules.js';
 
@@ -355,6 +355,7 @@ function readComments(lines, style, extension = '') {
       text: [],
     }[style];
     const startsWithMarker = !inString && (markers.some((marker) => trimmed.startsWith(marker))
+      || (PHP_EXTENSIONS.has(extension) && /^#(?!\[)/.test(trimmed))
       || (starStyle && !starIsCode && BLOCK_LINE_STAR.test(trimmed)));
     result.push({ comment, isCommentLine: comment !== null && startsWithMarker, isDoc: false, startsInString: inString });
   }
@@ -645,10 +646,10 @@ function readMarkupLineData(lines, needsCode) {
     const jsxCode = code ? withoutJsxTextLines(code, extension) : null;
     partData.forEach((entry, index) => {
       if (!needsCode) {
-        data.push({ ...entry, isMarkup });
+        data.push({ ...entry, isMarkup, blockExtension: extension });
         return;
       }
-      data.push({ ...entry, isMarkup, code: code ? code[index] : '', jsxCode: jsxCode ? jsxCode[index] : '' });
+      data.push({ ...entry, isMarkup, blockExtension: extension, code: code ? code[index] : '', jsxCode: jsxCode ? jsxCode[index] : '' });
     });
     start = end;
   }
