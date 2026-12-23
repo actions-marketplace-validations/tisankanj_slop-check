@@ -219,20 +219,19 @@ Medium. On by default. Skips test files, example files and files in `scripts/`,
 `script/`, `bin/`, `tools/` and `cli/`.
 
 Catches `debugger`, `breakpoint()`, `pdb.set_trace()`, `console.debug(...)`,
-`console.log('label:', value)` and `console.log` calls whose text says `debug`,
-`here`, `test` or `>>>`.
+`console.log('label:', value)` and `console.log` calls whose first string starts
+with `>>>`, consists of `debug` or `here`, or starts with `debug:` or a similar
+`debug`/`here` label. Bare `test` and `testing` messages can include a number or
+punctuation, such as `"test 2"` or `"TEST!"`.
 
 In Rust it flags the `dbg!` macro. In Ruby it flags `binding.pry`, `binding.irb`
 and `byebug`. In PHP it flags calls to `var_dump`, `dd` and `dump`.
-In Python it flags `print(f"{x=}")` and `print` calls whose text says `debug`,
-`here`, `test` or `>>>`, such as `print("here")` and `print("debug:", user)`.
+In Python it flags `print(f"{x=}")` and `print` calls whose first string matches
+the same rule, such as `print("here")` and `print("debug:", user)`.
 In Java, Go, C#, Kotlin, Ruby, Rust and PHP it flags plain print calls
 (`System.out.println`, `fmt.Println`, `fmt.Printf`, `log.Println`,
 `Console.WriteLine`, `println`, `puts`, `p`, `println!`, `eprintln!`, `echo`,
-`error_log` and similar) whose first string starts with `>>>`, consists of
-`debug` or `here`, or starts with `debug:` or a similar `debug`/`here` label.
-Bare `test` and `testing` messages can include a number or punctuation, such
-as `"test 2"` or `"TEST!"`.
+`error_log` and similar) whose first string matches the same rule.
 For example, replace `let size = dbg!(items.len());` with `let size = items.len();`.
 
 Why: debug output in a pull request means the change was not cleaned up.
@@ -260,13 +259,14 @@ fmt.Printf("debug: %v\n", user)
 ```
 
 Not flagged: `print(result)` and `print(f"Saved {count} files")` are ordinary
-output, not debugging. Neither are `fmt.Println(result)`,
-`System.out.println("Saved " + count)` and
-`System.out.println("Run the test suite here")`.
+output, not debugging. Neither are `console.log('Run npm test to check the install')`,
+`print("Test targets:")`, `fmt.Println(result)`, `System.out.println("Saved " + count)`
+and `System.out.println("Run the test suite here")`.
 
 ## type-escape
 
-Medium. On by default. TypeScript and Python files only. Skips test files.
+Medium. On by default. TypeScript and Python files, and `<script lang="ts">` or
+`<script lang="tsx">` blocks in Vue and Svelte files. Skips test files.
 
 Catches `as any`, `: any`, `// @ts-ignore` and Python `# type: ignore` with no
 error code.
@@ -462,15 +462,19 @@ const user = getUserById(id);
 ```
 
 Not flagged: one-word section labels, banners such as `// ---- users ----`,
-commented-out code, Go doc comments that start with the name they describe, and
-lines in the middle of a longer comment.
+commented-out code, Go doc comments that start with the name they describe,
+numbered spec-step comments such as `// 4. Return headers.` and `// Step 3: ...`,
+and lines in the middle of a longer comment.
 
 ## emoji-in-code
 
 Low. On by default. Skips test files and YAML or TOML config.
 
 Catches an emoji at the start of a comment, or inside a logging call such as
-`console.log`, `logger.info` or `print`.
+`console.log`/`info`/`warn`/`error`/`debug`, `logger.*`, `logging.*`, `log.*`
+(case-insensitive, e.g. `LOGGER.info` or `Log.d`), `print`, `println`,
+`fmt.Print*`, Rust `println!`/`eprintln!`, C# `Console.Write`/`Console.WriteLine`,
+Ruby `puts`, or PHP `echo` (with or without parentheses).
 
 Why: emoji in logs break log search and look out of place in production output.
 

@@ -212,7 +212,7 @@ slop-check checks these languages and file types:
 
 | Comment style | Languages |
 | --- | --- |
-| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, Objective-C and Objective-C++ (.m, .mm), C#, PHP, Groovy, Zig, Solidity, SCSS, Less |
+| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, Objective-C and Objective-C++ (.m, .mm), C#, PHP (also `#`, except `#[Attribute]`), Groovy, Zig, Solidity, SCSS, Less |
 | `/* */` | CSS |
 | `<!-- -->`, plus `<script>` and `<style>` blocks | HTML, Vue, Svelte |
 | `#` | Python, Ruby, Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform, R, Perl, Elixir, Julia, Dockerfile, Containerfile, Makefile (.mk) |
@@ -290,11 +290,13 @@ The `$schema` line is optional. It gives completion and typo warnings in editors
 Schema, and it works from v1.6.0 on.
 
 `ignore` supports `**`, `*` and `?` glob patterns. You can use folder names such as
-`docs` or `docs/` to ignore a folder and its contents, or explicit patterns
-such as `./docs/**` and `/docs/**`. A pattern without a slash matches that name
-at any depth. Brace lists and leading negation are not supported and produce a
-warning in config patterns. `[` and `]` match themselves, so a route folder such as
-`app/[slug]/**` works as written, but `[abc]` ranges are not supported.
+`docs` or `docs/` to ignore a folder and its contents at any depth, or explicit
+patterns such as `./docs/**` and `/docs/**`. `/docs/` and `./docs/` match only the
+folder at the root. A folder path with a slash, such as `src/legacy` or `src/*`,
+matches that folder and every file under it. Brace lists
+and leading negation are not supported and produce a warning in config patterns.
+`[` and `]` match themselves, so a route folder such as `app/[slug]/**` works as
+written, but `[abc]` ranges are not supported.
 
 `overrides` turns rules `"on"` or `"off"` for matching paths without ignoring the
 rest of the rules on those files. Each entry takes `files` (using the same glob
