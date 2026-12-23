@@ -493,3 +493,17 @@ test('finds a comment written right after code with no space', () => {
   assert.equal(getComment('const t = `start', 'slash', 'js', state), null);
   assert.equal(getComment('still /* inside */ text`; load();', 'slash', 'js', state), null);
 });
+
+test('a # or /* inside a regex, a list or an interpolation is not a comment', () => {
+  for (const [line, extension] of [
+    ['names = %w[a,#{first}]', 'rb'],
+    ['text.gsub!(/(\\S{#{length}})(?=\\S)/, "")', 'rb'],
+    ['$marker = qq{#line 1};', 'pl'],
+    ['path: http://example.com/{id}#top', 'yml'],
+    ['x = ~w(a,#{first})', 'ex'],
+  ]) {
+    assert.equal(getComment(line, 'hash', extension), null, line);
+  }
+  assert.equal(getComment('const separator = /[;/*]/;', 'slash', 'js'), null);
+  assert.equal(getComment('size = [1]# in bytes', 'hash', 'toml'), 'in bytes');
+});
