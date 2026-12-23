@@ -1039,4 +1039,8 @@ test('--stdin exits 2 for non-diff input and 0 for deletion-only diffs (#245)', 
   ].join('\n');
   const delRes = run(dir, ['--stdin', '--max-score', '0'], {}, deletion);
   assert.equal(delRes.code, 0);
+
+  for (const noAddedLines of ['', 'Binary files a/logo.png and b/logo.png differ\n']) {
+    assert.equal(run(dir, ['--stdin', '--max-score', '0'], {}, noAddedLines).code, 0);
+  }
 });
