@@ -116,28 +116,6 @@ const PLACEHOLDER_STUB_BY_EXTENSION = {
   cs: /\bthrow\s+new\s+(?:(?:global::)?System\.)?NotImplementedException\s*\(/,
 };
 
-const DEBUG_OUTPUT = [
-  /^\s*debugger\s*;?\s*$/,
-  /\bbreakpoint\(\)/,
-  /\bpdb\.set_trace\(\)/,
-  /\bconsole\.debug\(/,
-  /\bconsole\.log\(\s*(['"`])[A-Za-z]\w*:\s*\1\s*,/,
-  /\bconsole\.log\(\s*(['"`])[^'"`]*(?:\bdebug\b|\bhere\b|\btesting\b|\btest\b|>>>)/i,
-];
-
-const DEBUG_BY_EXTENSION = {
-  // Python debug prints live inside string literals: the f-string `=` form
-  // (`f"{x=}"`) and words such as `here` or `debug` in the printed text.
-  py: /\bprint\s*\(\s*(?:f["'][^"']*\{[A-Za-z_][\w.]*(![rs])?\s*=\s*(?::[^}]*)?\}|f?(["'])[^"']*(?:\bdebug\b|\bhere\b|\btesting\b|\btest\b|>>>))/i,
-  rs: /\bdbg!\s*[(\[{]/,
-  rb: /(?:^|[;\s])(?:binding\.(?:pry|irb)|byebug)(?=\s*(?:$|;|#|if\b|unless\b))/,
-  php: /(?<!\bfunction\s+)(?<![\w$>:])\b(?:var_dump|dd|dump)\s*\(/i,
-};
-
-// Each PHP debug call on a line, with its name, to tell a call covered by a same-name
-// wrapper from one that is not (#31).
-const PHP_DEBUG_CALL = /(?<!\bfunction\s+)(?<![\w$>:])\b(var_dump|dd|dump)\s*\(/gi;
-
 // Plain print calls whose first string starts with a debugging word. For `debug`
 // and `here`, only a string that is just the word (`"here"`, `"HERE 2"`,
 // `"debug {}"`) or the word followed by `:` or `=` (`"debug: " + user`) counts,
@@ -160,6 +138,33 @@ const DEBUG_PRINT_BY_EXTENSION = Object.fromEntries(
     new RegExp(String.raw`(?<![\w$.>:])(?:${calls})\s*\(?\s*${DEBUG_PRINT_TEXT}`, 'i'),
   ]),
 );
+const DEBUG_CONSOLE_LOG = new RegExp(String.raw`\bconsole\.log\s*\(\s*${DEBUG_PRINT_TEXT}`, 'i');
+const DEBUG_PYTHON_PRINT = new RegExp(
+  String.raw`\bprint\s*\(\s*(?:f["'][^"']*\{[A-Za-z_][\w.]*(?:![rs])?\s*=\s*(?::[^}]*)?\}|f?${DEBUG_PRINT_TEXT})`,
+  'i',
+);
+
+const DEBUG_OUTPUT = [
+  /^\s*debugger\s*;?\s*$/,
+  /\bbreakpoint\(\)/,
+  /\bpdb\.set_trace\(\)/,
+  /\bconsole\.debug\(/,
+  /\bconsole\.log\(\s*(['"`])[A-Za-z]\w*:\s*\1\s*,/,
+  DEBUG_CONSOLE_LOG,
+];
+
+const DEBUG_BY_EXTENSION = {
+  // Python debug prints live inside string literals: the f-string `=` form
+  // (`f"{x=}"`) and words such as `here` or `debug` in the printed text.
+  py: DEBUG_PYTHON_PRINT,
+  rs: /\bdbg!\s*[(\[{]/,
+  rb: /(?:^|[;\s])(?:binding\.(?:pry|irb)|byebug)(?=\s*(?:$|;|#|if\b|unless\b))/,
+  php: /(?<!\bfunction\s+)(?<![\w$>:])\b(?:var_dump|dd|dump)\s*\(/i,
+};
+
+// Each PHP debug call on a line, with its name, to tell a call covered by a same-name
+// wrapper from one that is not (#31).
+const PHP_DEBUG_CALL = /(?<!\bfunction\s+)(?<![\w$>:])\b(var_dump|dd|dump)\s*\(/gi;
 
 const TYPESCRIPT_ESCAPES = [/\bas any\b/, /:\s*any\b(?![\w$])/];
 
@@ -288,7 +293,13 @@ function isPlaceholderValue(text) {
 // The copyright, registered and trademark signs count as pictographic in Unicode.
 const EMOJI = /(?![©®™])\p{Extended_Pictographic}/u;
 const EMOJI_AT_START = /^(?![©®™])\p{Extended_Pictographic}/u;
-const LOG_CALL = /\b(?:console\.(?:log|info|warn|error|debug)|logger\.\w+|log\.\w+|print|println|fmt\.Print\w*)\s*\(/;
+const LOG_CALL = /\b(?:console\.(?:log|info|warn|error|debug)\s*\(|(?:logger|logging|log)\.\w+\s*\(|Console\.Write(?:Line)?\s*\(|fmt\.Print\w*\s*\(|e?println!\s*\(|println\s*\(|print\s*\()/i;
+// Ruby and PHP print without parentheses. `echo` counts only in PHP: a shell script talks to the
+// person who runs it, and there an emoji is not a log line.
+const LOG_STATEMENT_BY_EXTENSION = {
+  rb: /\bputs(?:\s*\(|\s+['"`])/,
+  php: /\becho(?:\s*\(|\s+['"`])/i,
+};
 const CONFIG_EXTENSIONS = ['yml', 'yaml', 'toml'];
 
 const BUZZWORDS = [
@@ -353,6 +364,8 @@ const STOP_WORDS = ['the', 'and', 'for', 'with', 'this', 'that', 'from', 'into',
 const CODE_IN_COMMENT = /[=(){}[\];`]/;
 // Section banners such as `# ---- USERS ----` label a block, they do not restate a line.
 const BANNER = /[─-╿]|[-=*#~_]{3,}|^[-=*#~_]{2,}.*[-=*#~_]{2,}$/;
+// Numbered steps copied from a spec (WHATWG, RFC) match the code line by line on purpose.
+const STEP_COMMENT = /^(?:\d+(?:\.\d+)*[.)]|step\s+\d+(?:\.\d+)*\s*:)/i;
 const SCRIPT_FOLDERS = ['scripts', 'script', 'bin', 'tools', 'cli'];
 
 // Code says some verbs with symbols, so `// increment the counter` matches `counter++`.
@@ -813,7 +826,7 @@ function isRestatingComment(ctx) {
   if (ctx.isDocstring) {
     return false;
   }
-  if (CODE_IN_COMMENT.test(ctx.comment) || BANNER.test(ctx.comment) || isGoDocComment(ctx)) {
+  if (STEP_COMMENT.test(ctx.comment) || CODE_IN_COMMENT.test(ctx.comment) || BANNER.test(ctx.comment) || isGoDocComment(ctx)) {
     return false;
   }
   // Single-word section labels such as `// render` are a common human habit.
@@ -1111,7 +1124,8 @@ export const RULES = [
       if (ctx.comment !== null && EMOJI_AT_START.test(ctx.comment)) {
         return true;
       }
-      return !ctx.isCommentLine && LOG_CALL.test(ctx.text) && EMOJI.test(ctx.text);
+      const isLogCall = LOG_CALL.test(ctx.text) || LOG_STATEMENT_BY_EXTENSION[ctx.file.extension]?.test(ctx.text);
+      return !ctx.isCommentLine && isLogCall && EMOJI.test(ctx.text);
     },
   },
   {
