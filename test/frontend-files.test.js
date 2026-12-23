@@ -221,3 +221,35 @@ test('reads a hunk inside a script block as script when the whole file is known 
   const findings = checkFile({ path: 'src/App.vue', lines: [whole[5]], markerLines: whole }, ALL_ENABLED);
   assert.deepEqual(findings.map((f) => `${f.line}:${f.rule}`), ['6:debug-leftover']);
 });
+
+test('type-escape checks TypeScript script blocks in Vue and Svelte, not plain JS (#255)', () => {
+  const vueTs = checkFile(makeFile('src/App.vue', [
+    '<script setup lang="ts">',
+    '// @ts-ignore',
+    'const a = load() as any',
+    'const b: any = null',
+    '</script>',
+    '<template><p>{{ a }}</p></template>',
+  ].join('\n')), ALL_ENABLED);
+  assert.deepEqual(vueTs.map((f) => `${f.line}:${f.rule}`), [
+    '2:type-escape',
+    '3:type-escape',
+    '4:type-escape',
+  ]);
+
+  const svelteTs = checkFile(makeFile('src/Page.svelte', [
+    '<script lang="ts">',
+    '  let b: any = null',
+    '</script>',
+  ].join('\n')), ALL_ENABLED);
+  assert.deepEqual(svelteTs.map((f) => `${f.line}:${f.rule}`), ['2:type-escape']);
+
+  const plainJs = checkFile(makeFile('src/Plain.vue', [
+    '<script>',
+    'const label = "x: any";',
+    'const b = { type: "any" };',
+    '// not a ts file: any',
+    '</script>',
+  ].join('\n')), ALL_ENABLED);
+  assert.deepEqual(plainJs.filter((f) => f.rule === 'type-escape'), []);
+});

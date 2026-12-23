@@ -1035,10 +1035,13 @@ export const RULES = [
     defaultOn: true,
     scope: 'line',
     message: 'The type checker was silenced instead of satisfied.',
-    appliesTo: (file) => !file.isTest && (TYPESCRIPT_EXTENSIONS.includes(file.extension) || file.extension === 'py'),
+    appliesTo: (file) => !file.isTest && (TYPESCRIPT_EXTENSIONS.includes(file.extension) || file.extension === 'py' || file.extension === 'vue' || file.extension === 'svelte'),
     check: (ctx) => {
       if (ctx.file.extension === 'py') {
         return hasPythonSuppression(ctx, /^type:\s*ignore$/);
+      }
+      if ((ctx.file.extension === 'vue' || ctx.file.extension === 'svelte') && !TYPESCRIPT_EXTENSIONS.includes(ctx.blockExtension)) {
+        return false;
       }
       if (ctx.comment !== null && ctx.comment.startsWith('@ts-ignore')) {
         return true;

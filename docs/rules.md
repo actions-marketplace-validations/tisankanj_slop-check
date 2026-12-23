@@ -265,7 +265,8 @@ and `System.out.println("Run the test suite here")`.
 
 ## type-escape
 
-Medium. On by default. TypeScript and Python files only. Skips test files.
+Medium. On by default. TypeScript and Python files, and `<script lang="ts">` or
+`<script lang="tsx">` blocks in Vue and Svelte files. Skips test files.
 
 Catches `as any`, `: any`, `// @ts-ignore` and Python `# type: ignore` with no
 error code.

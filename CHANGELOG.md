@@ -8,6 +8,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 ### Added
 
 - PHP `#` comments are read, as `//` comments are. `#[Attribute]` stays code.
+- `type-escape` checks `<script lang="ts">` and `<script lang="tsx">` blocks in Vue and Svelte files.
 
 ### Changed
 
