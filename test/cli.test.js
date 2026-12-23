@@ -997,3 +997,68 @@ test('--format markdown checks notebooks, and gitlab and sarif do not', (t) => {
   assert.equal(run(dir, ['--all', '--format', 'gitlab']).stdout, '[]\n');
   assert.deepEqual(JSON.parse(run(dir, ['--all', '--format', 'sarif']).stdout).runs[0].results, []);
 });
+
+test('--stdin reads .slopcheckrc.json from the repository root when run from a subfolder (#246)', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({ ignore: ['pkg/**'] }));
+  const pkgDir = join(dir, 'pkg');
+  mkdirSync(pkgDir, { recursive: true });
+  const diff = [
+    'diff --git a/pkg/a.js b/pkg/a.js',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/pkg/a.js',
+    '@@ -0,0 +1 @@',
+    '+try { work(); } catch (e) {}',
+    '',
+  ].join('\n');
+  const res = run(pkgDir, ['--stdin', '--json'], {}, diff);
+  assert.equal(res.code, 0);
+  assert.equal(JSON.parse(res.stdout).files, 0);
+
+  const otherDiff = diff.replaceAll('pkg/a.js', 'other/a.js');
+  const otherRes = run(pkgDir, ['--stdin', '--json'], {}, otherDiff);
+  assert.equal(otherRes.code, 0);
+  assert.equal(JSON.parse(otherRes.stdout).files, 1);
+});
+
+test('--stdin exits 2 for non-diff input and 0 for deletion-only diffs (#245)', (t) => {
+  const dir = makeRepo(t);
+  const html = run(dir, ['--stdin', '--max-score', '0'], {}, '<html><body>404 Not Found</body></html>\n');
+  assert.equal(html.code, 2);
+  assert.match(html.stderr, /not a unified diff/);
+
+  const deletion = [
+    'diff --git a/old.js b/old.js',
+    'deleted file mode 100644',
+    '--- a/old.js',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-const a = 1;',
+    '',
+  ].join('\n');
+  const delRes = run(dir, ['--stdin', '--max-score', '0'], {}, deletion);
+  assert.equal(delRes.code, 0);
+
+  for (const noAddedLines of ['', 'Binary files a/logo.png and b/logo.png differ\n']) {
+    assert.equal(run(dir, ['--stdin', '--max-score', '0'], {}, noAddedLines).code, 0);
+  }
+});
+
+test('--no-untracked skips untracked files in branch mode while default includes them (#263)', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, 'generated.js'), 'try { work(); } catch (e) {}\n');
+
+  const withDefault = run(dir, ['--max-score', '0']);
+  assert.equal(withDefault.code, 1);
+  assert.match(withDefault.stdout, /generated\.js/);
+  assert.match(withDefault.stdout, /empty-catch/);
+
+  const skipped = run(dir, ['--no-untracked', '--max-score', '0']);
+  assert.equal(skipped.code, 0);
+  assert.match(skipped.stdout, /Nothing to check\./);
+  assert.doesNotMatch(skipped.stdout, /generated\.js/);
+
+  const help = run(dir, ['--help']);
+  assert.match(help.stdout, /--no-untracked/);
+});

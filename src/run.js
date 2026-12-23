@@ -6,7 +6,7 @@ import { checkCommit, checkFile, ignoredRulesForFile, MAX_LINE_LENGTH } from './
 import { tracksMultilineStrings } from './comments.js';
 import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
 import { parseDiff } from './diff.js';
-import { hasGoGeneratedHeader } from './generated.js';
+import { hasGeneratedHeader, hasGoGeneratedHeader } from './generated.js';
 import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, isOverSizeLimit, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
 import { getExtension, getLanguage, getRuleExtension } from './languages.js';
 import { readNotebook } from './notebooks.js';
@@ -15,14 +15,20 @@ import { scoreFindings } from './score.js';
 // Enough for a licence block and a `//go:build` line ahead of the marker.
 const HEADER_LINES = 40;
 
-// The lines to look for a generated-code header in. A Go file a change modifies keeps its
+// The added lines at the top of the file. A hunk further down says nothing about the header.
+function topLines(lines) {
+  const gap = lines.findIndex((line, index) => line.number !== index + 1);
+  return gap === -1 ? lines : lines.slice(0, gap);
+}
+
+// The lines to look for a generated-code header in. A file a change modifies keeps its
 // header above the diff, so it is read from the working tree; a file that is gone from it
 // still has the lines the diff added.
 function headerLines(root, file) {
   try {
     return readFileSync(join(root, file.path), 'utf8').split('\n', HEADER_LINES);
   } catch {
-    return file.lines;
+    return topLines(file.lines);
   }
 }
 
@@ -126,7 +132,12 @@ export function runCheck(options) {
   const scanStats = { skippedLarge: 0 };
 
   if (isStdin) {
-    files = parseDiff(options.diffText || '').filter((file) => isChecked(file.path));
+    const diffText = options.diffText || '';
+    // Plain `diff -r` names a binary file on a line of its own, with no hunk.
+    if (diffText.trim() !== '' && !/^(?:diff --git |@@ |Binary files .* differ$)/m.test(diffText)) {
+      throw new SlopCheckError('--stdin input is not a unified diff');
+    }
+    files = parseDiff(diffText).filter((file) => isChecked(file.path));
   } else if (options.mode === 'all') {
     files = getAllFiles(root, isChecked, scanStats);
   } else if (options.mode === 'staged') {
@@ -135,7 +146,7 @@ export function runCheck(options) {
     if (wholeNotebooks) {
       for (const path of getStagedPaths(root)) {
         if (!isNotebook(path) || !isChecked(path)) continue;
-        const lines = readSourceLines(root, path, true);
+        const lines = readSourceLines(root, path, ':0');
         if (lines) {
           files.push({ path, lines });
         } else if (isOverSizeLimit(root, path, true)) {
@@ -157,7 +168,7 @@ export function runCheck(options) {
         base = findBase(root, detected);
       }
     }
-    const diffText = getDiffText(root, { mode: 'branch', base: base ? base.sha : null });
+    const diffText = getDiffText(root, { mode: 'branch', base: base ? base.sha : null, committedOnly: options.committedOnly });
     files = parseDiff(diffText).filter((file) => isChecked(file.path));
     // A branch run reads the diff, so a file that was never added was not checked at all.
     // Only the CLI asks for this: in the Action an untracked file was made by an earlier
@@ -169,14 +180,38 @@ export function runCheck(options) {
     commits = base ? getCommits(root, base.sha) : [];
   }
 
-  // A generated Go file is named by a comment line, not by its path, so the skip comes after
-  // the paths are known and the header has been read (#152).
+  // A staged check scores the index and the Action scores commits, so those copies are read and not
+  // the files on disk. That is one git call per file, and both the header check and the rules need
+  // the text, so it is kept.
+  let revision = null;
+  if (options.mode === 'staged') {
+    revision = ':0';
+  } else if (options.committedOnly && options.mode === 'branch') {
+    revision = 'HEAD';
+  }
+  const sources = new Map();
+  const readAtRevision = (path) => {
+    if (!sources.has(path)) {
+      sources.set(path, readSourceLines(root, path, revision));
+    }
+    return sources.get(path);
+  };
+
+  // Many generated files are named by a comment line, not by their path, so the skip comes after
+  // the paths are known and the header has been read (#152, #262).
   files = files.filter((file) => {
-    if (getExtension(file.path) !== 'go') {
+    // A Markdown heading starts with `#` too, and prose has no generated-code marker.
+    const style = getLanguage(file.path)?.style;
+    if (style === 'text') {
       return true;
     }
-    const lines = options.mode === 'all' || isStdin ? file.lines : headerLines(root, file);
-    return !hasGoGeneratedHeader(lines);
+    let lines = topLines(file.lines);
+    if (revision) {
+      lines = (readAtRevision(file.path) || lines).slice(0, HEADER_LINES);
+    } else if (options.mode !== 'all' && !isStdin) {
+      lines = headerLines(root, file);
+    }
+    return getExtension(file.path) === 'go' ? !hasGoGeneratedHeader(lines) : !hasGeneratedHeader(lines, style);
   });
 
   const hasOverrides = Boolean(config.overrides?.length);
@@ -210,9 +245,10 @@ export function runCheck(options) {
     }
     // The whole file is read for the markers, so a marker on an unchanged line counts. Only
     // languages that track multi-line strings pass it on as comment context.
-    const wholeFile = options.mode !== 'all' && !isStdin
-      ? readSourceLines(root, file.path, options.mode === 'staged')
-      : null;
+    let wholeFile = null;
+    if (options.mode !== 'all' && !isStdin) {
+      wholeFile = revision ? readAtRevision(file.path) : readSourceLines(root, file.path);
+    }
     if (ignoredRulesForFile(wholeFile || file.lines) === 'all') {
       ignoredFiles += 1;
       continue;

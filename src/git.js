@@ -141,7 +141,9 @@ export function getDiffText(cwd, options) {
   if (options.mode === 'staged') {
     return git(['diff', '--cached', ...DIFF_OPTIONS], cwd);
   }
-  return git(['diff', options.base || 'HEAD', ...DIFF_OPTIONS], cwd);
+  // With one revision git compares it with the files on disk, with two it compares commits.
+  const revisions = options.committedOnly ? [options.base || 'HEAD', 'HEAD'] : [options.base || 'HEAD'];
+  return git(['diff', ...revisions, ...DIFF_OPTIONS], cwd);
 }
 
 export function getCommits(cwd, base) {
@@ -260,16 +262,16 @@ function isBinary(buffer) {
   return buffer.subarray(0, 8000).includes(0);
 }
 
-// Reads a whole file, or null when there is nothing to read. In staged mode it reads the
-// staged copy. A file that exists but cannot be read is an error, so `--all` never leaves
-// it out of the score without a word.
-export function readSourceLines(cwd, path, staged = false) {
+// Reads a whole file, or null when there is nothing to read. With a revision (`HEAD`, or `:0`
+// for the staged copy) it reads that copy, not the one on disk. A file that exists but cannot
+// be read is an error, so `--all` never leaves it out of the score without a word.
+export function readSourceLines(cwd, path, revision = null) {
   let text;
-  if (staged) {
+  if (revision) {
     try {
-      text = git(['show', `:0:${path}`], cwd);
+      text = git(['show', `${revision}:${path}`], cwd);
     } catch {
-      // Only context for the staged lines: without it they are read on their own.
+      // Only context for the changed lines: without it they are read on their own.
       return null;
     }
     if (Buffer.byteLength(text) > MAX_FILE_BYTES || text.slice(0, 8000).includes('\0')) {
