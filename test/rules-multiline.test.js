@@ -351,6 +351,13 @@ describe('restating-comment', () => {
     assert.ok(ruleIds('a.js', lines('// load the user', 'const user = loadUser(id);')).includes('restating-comment'));
     assert.ok(!ruleIds('a.js', lines('// The session expires after one hour, so', '// load the user', 'const user = loadUser(id);')).includes('restating-comment'));
   });
+  test('leaves numbered spec-step comments alone (#251)', () => {
+    assert.ok(!ruleIds('a.js', lines('// 4. Return headers.', 'return headers')).includes('restating-comment'));
+    assert.ok(!ruleIds('a.js', lines('// 4.2. Let url be request\'s current URL.', 'const url = requestCurrentURL(request)')).includes('restating-comment'));
+    assert.ok(!ruleIds('a.py', lines('# 3) Return response.', 'return response')).includes('restating-comment'));
+    assert.ok(!ruleIds('a.js', lines('// Step 3: Return response headers.', 'return responseHeaders')).includes('restating-comment'));
+    assert.ok(ruleIds('a.js', lines('// get user by id', 'const user = getUserById(id);')).includes('restating-comment'));
+  });
   test('needs the code line to be added right below', () => {
     assert.ok(!ruleIds('a.js', [[1, '// return the result'], [5, 'return result;']]).includes('restating-comment'));
   });
@@ -985,4 +992,12 @@ test('Java text block contents do not trigger comment rules in a diff', () => {
     lines: [sourceLines[1], sourceLines[3]],
   }, DEFAULT_RULES);
   assert.deepEqual(findings.map(({ rule, line }) => [rule, line]), [['placeholder-code', 4]]);
+});
+
+test('a PHP # comment on its own line is read like a // comment', () => {
+  const rulesOf = (text) => checkFile({ path: 'user.php', lines: text.split('\n').map((line, i) => ({ number: i + 1, text: line })) },
+    new Set(['restating-comment', 'debug-leftover', 'commented-out-code'])).map((f) => f.rule);
+  assert.deepEqual(rulesOf('<?php\n# Get the user by id\n$user = getUserById($id);'), ['restating-comment']);
+  assert.deepEqual(rulesOf('<?php\n# var_dump($user);'), rulesOf('<?php\n// var_dump($user);'));
+  assert.deepEqual(rulesOf('<?php\n#[Get] // Get the user by id\n$user = getUserById($id);'), []);
 });
