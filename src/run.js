@@ -7,7 +7,7 @@ import { tracksMultilineStrings } from './comments.js';
 import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
 import { parseDiff } from './diff.js';
 import { hasGeneratedHeader, hasGoGeneratedHeader } from './generated.js';
-import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, isOverSizeLimit, readCommitMessage, readCommittedLines, readSourceLines, requireCommits, SlopCheckError } from './git.js';
+import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, isOverSizeLimit, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
 import { getExtension, getLanguage, getRuleExtension } from './languages.js';
 import { readNotebook } from './notebooks.js';
 import { scoreFindings } from './score.js';
@@ -24,11 +24,7 @@ function topLines(lines) {
 // The lines to look for a generated-code header in. A file a change modifies keeps its
 // header above the diff, so it is read from the working tree; a file that is gone from it
 // still has the lines the diff added.
-function headerLines(root, file, committedOnly) {
-  if (committedOnly) {
-    const lines = readCommittedLines(root, file.path);
-    return lines ? lines.slice(0, HEADER_LINES) : file.lines;
-  }
+function headerLines(root, file) {
   try {
     return readFileSync(join(root, file.path), 'utf8').split('\n', HEADER_LINES);
   } catch {
@@ -145,7 +141,7 @@ export function runCheck(options) {
     if (wholeNotebooks) {
       for (const path of getStagedPaths(root)) {
         if (!isNotebook(path) || !isChecked(path)) continue;
-        const lines = readSourceLines(root, path, true);
+        const lines = readSourceLines(root, path, ':0');
         if (lines) {
           files.push({ path, lines });
         } else if (isOverSizeLimit(root, path, true)) {
@@ -179,6 +175,23 @@ export function runCheck(options) {
     commits = base ? getCommits(root, base.sha) : [];
   }
 
+  // A staged check scores the index and the Action scores commits, so those copies are read and not
+  // the files on disk. That is one git call per file, and both the header check and the rules need
+  // the text, so it is kept.
+  let revision = null;
+  if (options.mode === 'staged') {
+    revision = ':0';
+  } else if (options.committedOnly && options.mode === 'branch') {
+    revision = 'HEAD';
+  }
+  const sources = new Map();
+  const readAtRevision = (path) => {
+    if (!sources.has(path)) {
+      sources.set(path, readSourceLines(root, path, revision));
+    }
+    return sources.get(path);
+  };
+
   // Many generated files are named by a comment line, not by their path, so the skip comes after
   // the paths are known and the header has been read (#152, #262).
   files = files.filter((file) => {
@@ -187,7 +200,12 @@ export function runCheck(options) {
     if (style === 'text') {
       return true;
     }
-    const lines = options.mode === 'all' || isStdin ? topLines(file.lines) : headerLines(root, file, options.committedOnly);
+    let lines = topLines(file.lines);
+    if (revision) {
+      lines = (readAtRevision(file.path) || lines).slice(0, HEADER_LINES);
+    } else if (options.mode !== 'all' && !isStdin) {
+      lines = headerLines(root, file);
+    }
     return getExtension(file.path) === 'go' ? !hasGoGeneratedHeader(lines) : !hasGeneratedHeader(lines, style);
   });
 
@@ -224,9 +242,7 @@ export function runCheck(options) {
     // languages that track multi-line strings pass it on as comment context.
     let wholeFile = null;
     if (options.mode !== 'all' && !isStdin) {
-      wholeFile = options.committedOnly && options.mode === 'branch'
-        ? readCommittedLines(root, file.path)
-        : readSourceLines(root, file.path, options.mode === 'staged');
+      wholeFile = revision ? readAtRevision(file.path) : readSourceLines(root, file.path);
     }
     if (ignoredRulesForFile(wholeFile || file.lines) === 'all') {
       ignoredFiles += 1;

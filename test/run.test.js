@@ -1060,3 +1060,11 @@ test('a marker in a hunk further down does not skip the file with --stdin (#262)
   assert.equal(count(1), 0);
   assert.equal(count(200), 1);
 });
+
+test('--staged reads the generated header from the staged copy, not from disk', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, 'pet.ts'), 'const a = x as any;\n');
+  git(dir, 'add', 'pet.ts');
+  writeFileSync(join(dir, 'pet.ts'), '// @generated\nconst a = x as any;\n');
+  assert.equal(runCheck({ cwd: dir, mode: 'staged' }).findings.length, 1);
+});
