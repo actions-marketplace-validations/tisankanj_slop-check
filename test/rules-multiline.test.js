@@ -986,3 +986,11 @@ test('Java text block contents do not trigger comment rules in a diff', () => {
   }, DEFAULT_RULES);
   assert.deepEqual(findings.map(({ rule, line }) => [rule, line]), [['placeholder-code', 4]]);
 });
+
+test('a PHP # comment on its own line is read like a // comment', () => {
+  const rulesOf = (text) => checkFile({ path: 'user.php', lines: text.split('\n').map((line, i) => ({ number: i + 1, text: line })) },
+    new Set(['restating-comment', 'debug-leftover', 'commented-out-code'])).map((f) => f.rule);
+  assert.deepEqual(rulesOf('<?php\n# Get the user by id\n$user = getUserById($id);'), ['restating-comment']);
+  assert.deepEqual(rulesOf('<?php\n# var_dump($user);'), rulesOf('<?php\n// var_dump($user);'));
+  assert.deepEqual(rulesOf('<?php\n#[Get] // Get the user by id\n$user = getUserById($id);'), []);
+});
