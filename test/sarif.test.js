@@ -71,3 +71,11 @@ test('formatSarif uses canonical rule metadata and version-tagged helpUri (#250)
   assert.notEqual(rule.shortDescription.text, 'Example value left in docs.');
   assert.equal(rule.helpUri, 'https://github.com/tisankanj/slop-check/blob/v1.6.0/docs/rules.md#placeholder-value');
 });
+
+test('a SARIF rule entry does not depend on the order of the findings (#250)', () => {
+  const docs = { file: 'README.md', line: 2, rule: 'placeholder-value', weight: 2, message: 'Template blank left in the docs.' };
+  const code = { file: 'app.js', line: 1, rule: 'placeholder-value', weight: 2, message: 'Placeholder value left in real code.' };
+  const read = (findings) => JSON.parse(formatSarif({ findings }, { version: '1.6.0' })).runs[0];
+  assert.deepEqual(read([docs, code]).tool.driver.rules, read([code, docs]).tool.driver.rules);
+  assert.deepEqual(read([docs, code]).results.map((result) => result.message.text), [docs.message, code.message]);
+});
