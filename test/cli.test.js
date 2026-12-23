@@ -1044,3 +1044,21 @@ test('--stdin exits 2 for non-diff input and 0 for deletion-only diffs (#245)', 
     assert.equal(run(dir, ['--stdin', '--max-score', '0'], {}, noAddedLines).code, 0);
   }
 });
+
+test('--no-untracked skips untracked files in branch mode while default includes them (#263)', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, 'generated.js'), 'try { work(); } catch (e) {}\n');
+
+  const withDefault = run(dir, ['--max-score', '0']);
+  assert.equal(withDefault.code, 1);
+  assert.match(withDefault.stdout, /generated\.js/);
+  assert.match(withDefault.stdout, /empty-catch/);
+
+  const skipped = run(dir, ['--no-untracked', '--max-score', '0']);
+  assert.equal(skipped.code, 0);
+  assert.match(skipped.stdout, /Nothing to check\./);
+  assert.doesNotMatch(skipped.stdout, /generated\.js/);
+
+  const help = run(dir, ['--help']);
+  assert.match(help.stdout, /--no-untracked/);
+});

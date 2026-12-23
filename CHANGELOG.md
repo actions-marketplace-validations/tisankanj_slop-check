@@ -11,6 +11,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - `type-escape` checks `<script lang="ts">` and `<script lang="tsx">` blocks in Vue and Svelte files.
 - Generated files are skipped in every language, not only Go, when a comment at the top is
   `Code generated ... DO NOT EDIT.` or `@generated`.
+- `--no-untracked` leaves files git does not track out of a branch run, for CI jobs where an earlier step
+  wrote them.
 
 ### Changed
 
