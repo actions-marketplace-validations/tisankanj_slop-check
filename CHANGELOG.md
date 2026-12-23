@@ -34,6 +34,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   longer scored as pull request code.
 - `--stdin` reads `.slopcheckrc.json` from the repository root when it runs in a subfolder, as every
   other mode does.
+- `--stdin` exits 2 when its input is not a unified diff, such as an HTML error page. It used to pass with
+  "Nothing to check".
 
 ## [1.6.0] - 2026-12-22
 

@@ -132,7 +132,12 @@ export function runCheck(options) {
   const scanStats = { skippedLarge: 0 };
 
   if (isStdin) {
-    files = parseDiff(options.diffText || '').filter((file) => isChecked(file.path));
+    const diffText = options.diffText || '';
+    // Plain `diff -r` names a binary file on a line of its own, with no hunk.
+    if (diffText.trim() !== '' && !/^(?:diff --git |@@ |Binary files .* differ$)/m.test(diffText)) {
+      throw new SlopCheckError('--stdin input is not a unified diff');
+    }
+    files = parseDiff(diffText).filter((file) => isChecked(file.path));
   } else if (options.mode === 'all') {
     files = getAllFiles(root, isChecked, scanStats);
   } else if (options.mode === 'staged') {

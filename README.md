@@ -515,6 +515,10 @@ out, and `--staged` still checks staged changes only. On a pull request the GitH
 reads only committed changes, so untracked files and uncommitted edits to tracked files, which come from earlier
 workflow steps, are not scored.
 
+`--stdin` exits 2 when its input is not a unified diff, such as an error page from a failed download. Empty input
+is a diff with no changes and passes, so let the pipeline fail when the command before the pipe fails (in Bash,
+`set -o pipefail`).
+
 `--path` keeps only the files under the paths you give, in branch, `--staged` and `--all` mode. Paths are read
 from the folder you run the command in, and the report still shows repo-relative names. Repeat it for several
 folders. `*` and `**` work as in `ignore` (`--path 'packages/*/src'`). That gives each package in a

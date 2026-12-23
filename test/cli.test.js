@@ -1021,3 +1021,26 @@ test('--stdin reads .slopcheckrc.json from the repository root when run from a s
   assert.equal(otherRes.code, 0);
   assert.equal(JSON.parse(otherRes.stdout).files, 1);
 });
+
+test('--stdin exits 2 for non-diff input and 0 for deletion-only diffs (#245)', (t) => {
+  const dir = makeRepo(t);
+  const html = run(dir, ['--stdin', '--max-score', '0'], {}, '<html><body>404 Not Found</body></html>\n');
+  assert.equal(html.code, 2);
+  assert.match(html.stderr, /not a unified diff/);
+
+  const deletion = [
+    'diff --git a/old.js b/old.js',
+    'deleted file mode 100644',
+    '--- a/old.js',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-const a = 1;',
+    '',
+  ].join('\n');
+  const delRes = run(dir, ['--stdin', '--max-score', '0'], {}, deletion);
+  assert.equal(delRes.code, 0);
+
+  for (const noAddedLines of ['', 'Binary files a/logo.png and b/logo.png differ\n']) {
+    assert.equal(run(dir, ['--stdin', '--max-score', '0'], {}, noAddedLines).code, 0);
+  }
+});
