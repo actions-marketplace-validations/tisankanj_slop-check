@@ -453,3 +453,72 @@ test('same-line triple quotes do not carry Java text block state', () => {
     assert.equal(getComment('// real comment', 'slash', 'java', state), 'real comment');
   }
 });
+
+test('Scala triple-quoted strings keep line and block markers as text', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  assert.equal(getComment('val sample = """first line', 'slash', 'scala', state), null);
+  assert.equal(state.quote, '"""');
+  assert.equal(getComment('  // example marker', 'slash', 'scala', state), null);
+  assert.equal(getComment('  /* example block marker', 'slash', 'scala', state), null);
+  assert.equal(getComment('  """.stripMargin // real comment', 'slash', 'scala', state), 'real comment');
+  assert.equal(state.quote, null);
+});
+
+test('Scala raw strings consume a closing run of quotes without backslash escapes', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  assert.equal(getComment('val sample = """starts here', 'slash', 'scala', state), null);
+  assert.equal(getComment('  \\"""" // real comment', 'slash', 'scala', state), 'real comment');
+  for (const end of ['"""', '""""', '"""""']) {
+    const line = `val sample = """// example${end}; // real comment`;
+    assert.equal(getComment(line, 'slash', 'scala', state), 'real comment', line);
+  }
+  assert.equal(getComment('val sample = "a // b"; // real comment', 'slash', 'scala', state), 'real comment');
+  assert.equal(state.quote, null);
+});
+
+test('finds a comment written right after code with no space', () => {
+  assert.equal(getComment('load();// Added error handling', 'slash', 'js'), 'Added error handling');
+  assert.equal(getComment('if (ok) {// Added error handling', 'slash', 'js'), 'Added error handling');
+  assert.equal(getComment('f(x)// Added error handling', 'slash', 'js'), 'Added error handling');
+  assert.equal(getComment('load()# Added error handling', 'hash', 'py'), 'Added error handling');
+  assert.equal(getComment('load();/* Added error handling */', 'slash', 'js'), 'Added error handling');
+  assert.equal(getComment('.a { color: red; /* Added error handling */ }', 'css', 'css'), 'Added error handling');
+  assert.equal(getComment('.a{color:red;/* Added error handling */}', 'css', 'css'), 'Added error handling');
+  assert.equal(getComment('const u = "http://x.com";', 'slash', 'js'), null);
+  assert.equal(getComment('url(//cdn.example.com/a.png)', 'slash', 'css'), null);
+  assert.equal(getComment('msg = "a /* b";', 'slash', 'js'), null);
+  assert.equal(getComment('msg = "a /* b"; x();', 'slash', 'js'), null);
+  assert.equal(getComment('const t = `a /* b`;', 'slash', 'js'), null);
+  const state = { quote: null, interpolation: [], inBlock: false };
+  assert.equal(getComment('const t = `start', 'slash', 'js', state), null);
+  assert.equal(getComment('still /* inside */ text`; load();', 'slash', 'js', state), null);
+});
+
+test('a # or /* inside a regex, a list or an interpolation is not a comment', () => {
+  for (const [line, extension] of [
+    ['names = %w[a,#{first}]', 'rb'],
+    ['text.gsub!(/(\\S{#{length}})(?=\\S)/, "")', 'rb'],
+    ['$marker = qq{#line 1};', 'pl'],
+    ['path: http://example.com/{id}#top', 'yml'],
+    ['x = ~w(a,#{first})', 'ex'],
+  ]) {
+    assert.equal(getComment(line, 'hash', extension), null, line);
+  }
+  assert.equal(getComment('const separator = /[;/*]/;', 'slash', 'js'), null);
+  assert.equal(getComment('size = [1]# in bytes', 'hash', 'toml'), 'in bytes');
+});
+
+test('PHP reads # comments while keeping #[Attribute] and strings as code (#256)', () => {
+  assert.equal(getComment('# Added error handling for the save call', 'slash', 'php'), 'Added error handling for the save call');
+  assert.equal(getComment('$user->save(); # Added error handling', 'slash', 'php'), 'Added error handling');
+  assert.equal(getComment('#note', 'slash', 'phtml'), 'note');
+  assert.equal(getComment('#[Attribute]', 'slash', 'php'), null);
+  assert.equal(getComment('$s = "color #fff";', 'slash', 'php'), null);
+  assert.equal(getComment('$s = "# not a comment";', 'slash', 'php'), null);
+});
+
+test('a PHP # inside a word does not hide the real comment after it', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  assert.equal(getComment('It&#39;s <?php save(); // real comment', 'slash', 'php', state), 'real comment');
+  assert.equal(getComment('a{color:red}#main{color:blue}', 'slash', 'php', state), null);
+});

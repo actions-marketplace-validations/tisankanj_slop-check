@@ -51,6 +51,27 @@ test('folder ignore patterns work with common path formats', () => {
   assert.equal(matchGlob('docs', 'docs'), true);
   assert.equal(matchGlob('docs', 'packages/docs'), true);
 });
+test('folder paths with a slash ignore the folder and its contents (#249)', () => {
+  assert.equal(matchGlob('src/legacy', 'src/legacy/old.js'), true);
+  assert.equal(matchGlob('src/legacy/', 'src/legacy/old.js'), true);
+  assert.equal(matchGlob('src/legacy', 'src/legacy-other/old.js'), false);
+  assert.equal(matchGlob('src/*', 'src/legacy/old.js'), true);
+  assert.equal(matchGlob('src/*', 'src/a.js'), true);
+  assert.equal(matchGlob('src/*', 'lib/a.js'), false);
+  assert.equal(matchGlob('tests/', 'packages/a/tests/t.js'), true);
+  assert.equal(matchGlob('tests/', 'tests/t.js'), true);
+  assert.equal(matchGlob('tests/', 'packages/a/tests-utils/t.js'), false);
+  assert.equal(matchGlob('tests/', 'src/tests'), false);
+  for (const anchored of ['/tests/', './tests/']) {
+    assert.equal(matchGlob(anchored, 'tests/t.js'), true);
+    assert.equal(matchGlob(anchored, 'packages/a/tests/t.js'), false);
+  }
+});
+test('ignore skips a nested folder path (#249)', (t) => {
+  const config = loadConfig(dirWithConfig(t, '{ "ignore": ["src/legacy"] }'));
+  assert.equal(isIgnored('src/legacy/old.js', config), true);
+  assert.equal(isIgnored('src/other/old.js', config), false);
+});
 test('existing ignore patterns continue to work', () => {
   assert.equal(matchGlob('*.generated.ts', 'src/app.generated.ts'), true);
   assert.equal(matchGlob('docs/legacy/**', 'docs/legacy/old.js'), true);

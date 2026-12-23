@@ -414,6 +414,7 @@ export async function runAction({ env, fetchFn, cwd }) {
       ? runCheck({ cwd: workdir, mode: 'all', config, paths: inputs.paths })
       : runCheck({
         cwd: workdir, mode: 'branch', ...pickBase(env.GITHUB_EVENT_NAME, event, root), config, paths: inputs.paths,
+        committedOnly: true,
       });
     // A shallow single-branch checkout has no default base ref, so events without a base
     // SHA (new-branch pushes, workflow_dispatch) would otherwise check nothing and pass (#121).

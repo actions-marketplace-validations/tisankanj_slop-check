@@ -295,6 +295,19 @@ describe('debug-leftover', () => {
     assertClean('debug-leftover', 'a.py', 'print(f"Saved {count} files")');
     assertClean('debug-leftover', 'src/a.test.js', 'debugger;');
   });
+  test('flags only debug-only messages in JavaScript and Python (#252)', () => {
+    assertFlags('debug-leftover', 'a.js', "console.log('here')");
+    assertFlags('debug-leftover', 'a.js', "console.log('debug:', x)");
+    assertFlags('debug-leftover', 'a.js', "console.log('test 2')");
+    assertFlags('debug-leftover', 'a.py', 'print("here")');
+    assertFlags('debug-leftover', 'a.py', 'print("debug:", user)');
+    assertFlags('debug-leftover', 'a.py', 'print("testing")');
+    assertClean('debug-leftover', 'a.js', "console.log('Debug mode enabled')");
+    assertClean('debug-leftover', 'a.js', "console.log('Run npm test to check the install')");
+    assertClean('debug-leftover', 'a.js', "console.log('Click here to open the docs')");
+    assertClean('debug-leftover', 'a.py', 'print("Test targets:")');
+    assertClean('debug-leftover', 'a.py', 'print("Run the test suite here")');
+  });
   test('leaves format strings and doc examples alone (calibration)', () => {
     assertClean('debug-leftover', 'a.js', "verbose && console.log('\\n   %s:', name);");
     assertClean('debug-leftover', 'scripts/report.js', "console.log('Rows found:', rows.length);");
@@ -656,6 +669,19 @@ describe('emoji-in-code', () => {
   test('leaves markdown and copyright signs alone', () => {
     assertClean('emoji-in-code', 'README.md', '## Done ✅');
     assertClean('emoji-in-code', 'a.js', '// Copyright © 2026');
+  });
+  test('flags emoji in Python, Rust, C#, Java, Ruby and PHP log calls (#266)', () => {
+    assertFlags('emoji-in-code', 'app.py', 'logging.info("🚀 starting")');
+    assertFlags('emoji-in-code', 'main.rs', 'println!("✅ ok");');
+    assertFlags('emoji-in-code', 'main.rs', 'eprintln!("❌ failed");');
+    assertFlags('emoji-in-code', 'Program.cs', 'Console.WriteLine("🚀 ready");');
+    assertFlags('emoji-in-code', 'App.java', 'LOGGER.info("✅ loaded");');
+    assertFlags('emoji-in-code', 'App.kt', 'Log.d("tag", "🔥 hot");');
+    assertFlags('emoji-in-code', 'app.rb', 'puts "✅ done"');
+    assertFlags('emoji-in-code', 'index.php', 'echo "🚀 hi";');
+    assertClean('emoji-in-code', 'app.py', 'logging.info("starting")');
+    assertClean('emoji-in-code', 'deploy.sh', 'echo "🚀 Deploying"');
+    assertClean('emoji-in-code', 'Dockerfile', 'RUN echo "✅ ok"');
   });
 });
 
