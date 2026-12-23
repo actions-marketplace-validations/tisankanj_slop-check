@@ -9,6 +9,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 - PHP `#` comments are read, as `//` comments are. `#[Attribute]` stays code.
 - `type-escape` checks `<script lang="ts">` and `<script lang="tsx">` blocks in Vue and Svelte files.
+- Generated files are skipped in every language, not only Go, when a comment at the top is
+  `Code generated ... DO NOT EDIT.` or `@generated`.
 
 ### Changed
 

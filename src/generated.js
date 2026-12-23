@@ -4,63 +4,45 @@
 // sqlc and protoc-gen-go are all covered by one check (go.dev/s/generatedcode).
 const GO_MARKER = /^\/\/ Code generated .* DO NOT EDIT\.$/;
 
-// True when the Go generated-code marker comes before the first line that is not a comment
-// or blank. A licence block or a `//go:build` line may come first, and the line only counts
-// there: the same text inside code, or below the package line, is not a marker.
-// Matches a generated-code marker inside a leading `//`, `/* */`, or `#` comment.
-// Kept strict so ordinary comments like "Do not edit without benchmarking" stay checked.
-const GENERATED_MARKER = /^(?:Code generated .* DO NOT EDIT\.?|@generated\b.*)$/;
+// Other languages carry the same line, or the `@generated` tag, in a `//`, `/* */` or `#` comment.
+// Strict, so that "Do not edit without benchmarking" and a sentence about @generated files do
+// not take a file out of the check.
+const GENERATED_MARKER = /^(?:Code generated .* DO NOT EDIT\.?|@generated(?:\.|:.*|\s+(?:by|from|with|using)\b.*|\s+\S*<<.*)?)$/;
 
-function stripCommentWrapper(trimmed) {
-  if (trimmed.startsWith('//')) {
-    return trimmed.slice(2).trim();
-  }
-  if (trimmed.startsWith('#')) {
-    return trimmed.slice(1).trim();
-  }
-  if (trimmed.startsWith('/*')) {
-    return trimmed.slice(2).replace(/\*\/$/, '').trim();
-  }
-  if (trimmed.startsWith('*')) {
-    return trimmed.slice(1).replace(/\*\/$/, '').trim();
-  }
-  return trimmed;
+function commentText(trimmed) {
+  return trimmed.replace(/^(?:\/\/[/!]?|\/\*+|\*|#)/, '').replace(/\*\/$/, '').trim();
 }
 
-export function hasGeneratedHeader(lines) {
+// The same check for every other language. A `#` line opens a comment only in the languages that
+// use it, so `#include` ends the header. `<?php` and a `#!` line may come before the comment.
+export function hasGeneratedHeader(lines, style = 'hash') {
+  const opener = style === 'hash' ? /^(?:\/\/|\/\*|#)/ : /^(?:\/\/|\/\*)/;
   let inBlock = false;
   for (const line of lines) {
-    const text = (typeof line === 'string' ? line : line.text).replace(/\r$/, '');
-    const trimmed = text.trim();
-    if (inBlock) {
-      const inner = stripCommentWrapper(trimmed);
-      if (GENERATED_MARKER.test(inner)) {
-        return true;
+    const trimmed = (typeof line === 'string' ? line : line.text).trim();
+    if (!inBlock && (trimmed === '' || trimmed === '<?php' || trimmed.startsWith('#!'))) {
+      continue;
+    }
+    if (!inBlock && !opener.test(trimmed)) {
+      return false;
+    }
+    if (GENERATED_MARKER.test(commentText(trimmed))) {
+      return true;
+    }
+    if (inBlock || trimmed.startsWith('/*')) {
+      const end = trimmed.indexOf('*/');
+      if (end !== -1 && trimmed.slice(end + 2).trim() !== '') {
+        return false;
       }
-      inBlock = !trimmed.includes('*/');
-      continue;
+      inBlock = end === -1;
     }
-    if (trimmed === '') {
-      continue;
-    }
-    if (trimmed.startsWith('//') || trimmed.startsWith('#')) {
-      if (GENERATED_MARKER.test(stripCommentWrapper(trimmed))) {
-        return true;
-      }
-      continue;
-    }
-    if (trimmed.startsWith('/*')) {
-      if (GENERATED_MARKER.test(stripCommentWrapper(trimmed))) {
-        return true;
-      }
-      inBlock = !trimmed.includes('*/');
-      continue;
-    }
-    return false;
   }
   return false;
 }
 
+// True when the Go generated-code marker comes before the first line that is not a comment
+// or blank. A licence block or a `//go:build` line may come first, and the line only counts
+// there: the same text inside code, or below the package line, is not a marker.
 export function hasGoGeneratedHeader(lines) {
   let inBlock = false;
   for (const line of lines) {

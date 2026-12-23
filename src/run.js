@@ -15,14 +15,20 @@ import { scoreFindings } from './score.js';
 // Enough for a licence block and a `//go:build` line ahead of the marker.
 const HEADER_LINES = 40;
 
-// The lines to look for a generated-code header in. A Go file a change modifies keeps its
+// The added lines at the top of the file. A hunk further down says nothing about the header.
+function topLines(lines) {
+  const gap = lines.findIndex((line, index) => line.number !== index + 1);
+  return gap === -1 ? lines : lines.slice(0, gap);
+}
+
+// The lines to look for a generated-code header in. A file a change modifies keeps its
 // header above the diff, so it is read from the working tree; a file that is gone from it
 // still has the lines the diff added.
 function headerLines(root, file) {
   try {
     return readFileSync(join(root, file.path), 'utf8').split('\n', HEADER_LINES);
   } catch {
-    return file.lines;
+    return topLines(file.lines);
   }
 }
 
@@ -169,15 +175,16 @@ export function runCheck(options) {
     commits = base ? getCommits(root, base.sha) : [];
   }
 
-  // A generated Go file is named by a comment line, not by its path, so the skip comes after
-  // the paths are known and the header has been read (#152).
+  // Many generated files are named by a comment line, not by their path, so the skip comes after
+  // the paths are known and the header has been read (#152, #262).
   files = files.filter((file) => {
-    const ext = getExtension(file.path);
-    const lines = options.mode === 'all' || isStdin ? file.lines : headerLines(root, file);
-    if (ext === 'go') {
-      return !hasGoGeneratedHeader(lines);
+    // A Markdown heading starts with `#` too, and prose has no generated-code marker.
+    const style = getLanguage(file.path)?.style;
+    if (style === 'text') {
+      return true;
     }
-    return !hasGeneratedHeader(lines);
+    const lines = options.mode === 'all' || isStdin ? topLines(file.lines) : headerLines(root, file);
+    return getExtension(file.path) === 'go' ? !hasGoGeneratedHeader(lines) : !hasGeneratedHeader(lines, style);
   });
 
   const hasOverrides = Boolean(config.overrides?.length);
