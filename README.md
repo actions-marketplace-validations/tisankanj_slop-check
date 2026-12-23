@@ -291,8 +291,9 @@ Schema, and it works from v1.6.0 on.
 
 `ignore` supports `**`, `*` and `?` glob patterns. You can use folder names such as
 `docs` or `docs/` to ignore a folder and its contents at any depth, or explicit
-patterns such as `./docs/**` and `/docs/**`. A folder path with a slash, such as
-`src/legacy` or `src/*`, matches that folder and every file under it. Brace lists
+patterns such as `./docs/**` and `/docs/**`. `/docs/` and `./docs/` match only the
+folder at the root. A folder path with a slash, such as `src/legacy` or `src/*`,
+matches that folder and every file under it. Brace lists
 and leading negation are not supported and produce a warning in config patterns.
 `[` and `]` match themselves, so a route folder such as `app/[slug]/**` works as
 written, but `[abc]` ranges are not supported.
