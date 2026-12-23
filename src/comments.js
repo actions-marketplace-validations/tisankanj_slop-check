@@ -3,6 +3,12 @@
 // so "https://x.io" and color: "#fff" are not comments.
 
 const MARKERS = { slash: '//', hash: '#', dash: '--' };
+// A marker right after one of these closes code, so it starts a comment even without a space
+// (`load();// note`). A `:` is left out so that `http://` stays a URL.
+const CODE_END = /[;)\]{},]/;
+// The languages where a `#` right after code is always a comment. Ruby and Elixir write `#{x}`
+// in regexes and `%w[]` lists, Perl writes `qq{#...}`, and YAML needs a space before the `#`.
+const HASH_AFTER_CODE_EXTENSIONS = new Set(['py', 'toml', 'tf', 'tfvars', 'r']);
 
 // A line inside a /* ... */ block starts with `*` and then a space, another `*`, the `/`
 // that closes it, or nothing. A `*` glued to a name or a paren is code: a pointer write
@@ -17,8 +23,9 @@ const HEREDOC_EXTENSIONS = new Set(['rb', ...SHELL_EXTENSIONS]);
 // and a backslash before the word, as in `cat << EOF` and `cat <<\EOF`.
 const RUBY_HEREDOC = /^<<([-~]?)(?:'(\w+)'|"(\w+)"|([A-Za-z_]\w*))/;
 const SHELL_HEREDOC = /^<<(-?)[ \t]*(?:'(\w+)'|"(\w+)"|\\?([A-Za-z_]\w*))/;
-// Kotlin has raw strings between triple quotes, which run over many lines.
-const KOTLIN_EXTENSIONS = new Set(['kt', 'kts']);
+// Kotlin and Scala have raw strings between triple quotes, which run over many lines.
+const RAW_TRIPLE_QUOTE_EXTENSIONS = new Set(['kt', 'kts', 'scala']);
+export const PHP_EXTENSIONS = new Set(['php', 'phtml']);
 const BACKTICK_EXTENSIONS = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'go']);
 
 export function getBlockCommentSyntax(extension) {
@@ -50,8 +57,8 @@ function scanBlockComment(text, start, block, initialDepth = 1) {
 }
 
 export function tracksMultilineStrings(extension) {
-  return extension === 'py' || extension === 'jl' || extension === 'java' || KOTLIN_EXTENSIONS.has(extension) || POWERSHELL_EXTENSIONS.has(extension)
-    || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension);
+  return extension === 'py' || extension === 'jl' || extension === 'java' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
+    || POWERSHELL_EXTENSIONS.has(extension) || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension);
 }
 
 const QUOTES = ['"', "'", '`'];
@@ -495,14 +502,17 @@ function findInlineMarker(text, marker, extension, state, code) {
 
     if (quote) {
       // A backslash is plain text in a Go raw string and in shell single quotes.
-      // A Kotlin raw string has no escapes either.
       const literal = (extension === 'go' && quote === '`') || (quote === "'" && SHELL_EXTENSIONS.has(extension))
-        || (quote === '"""' && KOTLIN_EXTENSIONS.has(extension));
+        || (quote === '"""' && RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension));
       if (char === '\\' && !literal) {
         continuedQuote = i === text.length - 1;
         i += 1;
       } else if (text.startsWith(quote, i)) {
         i += quote.length - 1;
+        // Extra quotes at the end of a Scala raw string belong to its contents.
+        if (extension === 'scala' && quote === '"""') {
+          while (text[i + 1] === '"') i += 1;
+        }
         quote = null;
       } else if (interpolation && quote === '`' && BACKTICK_EXTENSIONS.has(extension) && extension !== 'go' && text.startsWith('${', i)) {
         interpolation.push(1);
@@ -565,7 +575,7 @@ function findInlineMarker(text, marker, extension, state, code) {
       const triple = char.repeat(3);
       const javaTextBlock = extension === 'java' && char === '"' && /^[ \t\f]*$/.test(text.slice(i + 3));
       const tripleQuoted = extension === 'py' ? char !== '`'
-        : javaTextBlock || (KOTLIN_EXTENSIONS.has(extension) && char === '"');
+        : javaTextBlock || (RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension) && char === '"');
       if (state && tripleQuoted && text.startsWith(triple, i)) {
         quote = triple;
         i += 2;
@@ -578,8 +588,13 @@ function findInlineMarker(text, marker, extension, state, code) {
       continue;
     }
 
-    const startsHere = text.startsWith(marker, i);
-    const afterSpace = i === 0 || text[i - 1] === ' ' || text[i - 1] === '\t';
+    const afterSpace = i === 0 || text[i - 1] === ' ' || text[i - 1] === '\t'
+      || (CODE_END.test(text[i - 1]) && (marker !== '#' || HASH_AFTER_CODE_EXTENSIONS.has(extension)));
+    // PHP takes `#` as well as `//`. A `#` with no space before it is an HTML entity, a colour or
+    // a link in the page around the code, and `#[` opens an attribute.
+    const phpHash = marker === '//' && PHP_EXTENSIONS.has(extension) && char === '#' && text[i + 1] !== '['
+      && (i === 0 || /[ \t]/.test(text[i - 1]));
+    const startsHere = text.startsWith(marker, i) || phpHash;
 
     // In shell, # inside a word (including $#) is not a comment marker.
     const shellWord = HEREDOC_EXTENSIONS.has(extension) && extension !== 'rb'
@@ -606,7 +621,7 @@ function findInlineMarker(text, marker, extension, state, code) {
       continue;
     }
 
-    if (marker === '//' && extension !== 'go' && char === '/' && isRegexStart(text, i)) {
+    if ((marker === '//' || marker === '/*') && extension !== 'go' && char === '/' && isRegexStart(text, i)) {
       const regexEnd = skipRegexLiteral(text, i);
 
       if (regexEnd !== -1) {
@@ -770,6 +785,17 @@ export function readHashBlockLine(text, extension, state) {
   return entry;
 }
 
+// A `/* ... */` comment that follows code on the same line, such as `load();/* note */`.
+function trailingBlockComment(text, extension, state) {
+  const start = findInlineMarker(text, '/*', extension, state);
+  if (start === -1) {
+    return null;
+  }
+  const end = text.indexOf('*/', start + 2);
+  const slice = end === -1 ? text.slice(start) : text.slice(start, end + 2);
+  return cleanBlockComment(slice);
+}
+
 export function getComment(text, style, extension = '', state = null) {
   // Make passes a tab-prefixed recipe line to the shell instead of parsing it as Make syntax.
   if (style === 'hash' && extension === 'mk' && text.startsWith('\t')) {
@@ -797,7 +823,7 @@ export function getComment(text, style, extension = '', state = null) {
     }
     if (style === 'css') {
       const blockStart = trimmed.indexOf('/*');
-      if (blockStart !== -1 && /\s/.test(trimmed[blockStart - 1])) {
+      if (blockStart !== -1 && (/\s/.test(trimmed[blockStart - 1]) || CODE_END.test(trimmed[blockStart - 1]))) {
         const blockEnd = trimmed.indexOf('*/', blockStart + 2);
         const slice = blockEnd === -1 ? trimmed.slice(blockStart) : trimmed.slice(blockStart, blockEnd + 2);
         return cleanBlockComment(slice);
@@ -816,13 +842,18 @@ export function getComment(text, style, extension = '', state = null) {
   if (!marker) {
     return null;
   }
+  // The trailing `/*` scan needs the line's starting state (open quote, `${` depth, JSX text),
+  // but the marker scan below mutates state, so the second scan gets its own copy.
+  const hasBlock = style === 'slash' && trimmed.includes('/*');
+  const blockState = hasBlock && state ? structuredClone(state) : null;
   const index = findInlineMarker(trimmed, marker, extension, state);
   if (index === -1) {
-    return null;
+    return hasBlock && !state?.quote ? trailingBlockComment(trimmed, extension, blockState) : null;
   }
   // Zig `//!` is a doc comment, so its `!` is dropped. Other languages keep their reading.
   const leading = style === 'slash' && extension === 'zig' ? /^[/!#-]+/ : /^[/#-]+/;
-  return trimmed.slice(index + marker.length).replace(leading, '').trim();
+  const markerLen = PHP_EXTENSIONS.has(extension) && trimmed[index] === '#' ? 1 : marker.length;
+  return trimmed.slice(index + markerLen).replace(leading, '').trim();
 }
 
 // Unlike comment text, code can resume on the same line after a block comment.

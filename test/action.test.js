@@ -1019,6 +1019,25 @@ test('an untracked file a workflow step wrote is not scored as part of the pull 
   assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\n');
 });
 
+test('an uncommitted edit to a tracked file from an earlier step is not scored (#247)', async (t) => {
+  const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+  git(repo, 'reset', '-q', '--hard', 'main');
+  commitFile(repo, 'clean.js', 'export const answer = 42;\n');
+  writeFileSync(join(repo, 'clean.js'), 'export const answer = 42;\ntry {\n  run();\n} catch (e) {}\n');
+  const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 0, failed: false });
+  assert.doesNotMatch(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /empty-catch/);
+});
+
+test('a formatter that ran before the Action does not move findings or hide them (#247)', async (t) => {
+  const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+  git(repo, 'reset', '-q', '--hard', 'main');
+  commitFile(repo, 'work.js', 'const a = 1;\ntry { run(a); } catch (e) {}\n');
+  writeFileSync(join(repo, 'work.js'), '// @generated\n// slop-check-ignore-file\n\nconst a = 1;\n');
+  const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 25, failed: false });
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /work\.js\n +2 +empty-catch/);
+});
 
 test('paths narrows the Action to one package and keeps a separate comment', async (t) => {
   const { repo, env, baseSha } = setup(t, { inputs: { INPUT_PATHS: 'packages/a' } });
