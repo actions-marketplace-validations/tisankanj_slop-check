@@ -507,3 +507,18 @@ test('a # or /* inside a regex, a list or an interpolation is not a comment', ()
   assert.equal(getComment('const separator = /[;/*]/;', 'slash', 'js'), null);
   assert.equal(getComment('size = [1]# in bytes', 'hash', 'toml'), 'in bytes');
 });
+
+test('PHP reads # comments while keeping #[Attribute] and strings as code (#256)', () => {
+  assert.equal(getComment('# Added error handling for the save call', 'slash', 'php'), 'Added error handling for the save call');
+  assert.equal(getComment('$user->save(); # Added error handling', 'slash', 'php'), 'Added error handling');
+  assert.equal(getComment('#note', 'slash', 'phtml'), 'note');
+  assert.equal(getComment('#[Attribute]', 'slash', 'php'), null);
+  assert.equal(getComment('$s = "color #fff";', 'slash', 'php'), null);
+  assert.equal(getComment('$s = "# not a comment";', 'slash', 'php'), null);
+});
+
+test('a PHP # inside a word does not hide the real comment after it', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  assert.equal(getComment('It&#39;s <?php save(); // real comment', 'slash', 'php', state), 'real comment');
+  assert.equal(getComment('a{color:red}#main{color:blue}', 'slash', 'php', state), null);
+});

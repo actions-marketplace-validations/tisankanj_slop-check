@@ -25,6 +25,7 @@ const RUBY_HEREDOC = /^<<([-~]?)(?:'(\w+)'|"(\w+)"|([A-Za-z_]\w*))/;
 const SHELL_HEREDOC = /^<<(-?)[ \t]*(?:'(\w+)'|"(\w+)"|\\?([A-Za-z_]\w*))/;
 // Kotlin and Scala have raw strings between triple quotes, which run over many lines.
 const RAW_TRIPLE_QUOTE_EXTENSIONS = new Set(['kt', 'kts', 'scala']);
+export const PHP_EXTENSIONS = new Set(['php', 'phtml']);
 const BACKTICK_EXTENSIONS = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'go']);
 
 export function getBlockCommentSyntax(extension) {
@@ -587,9 +588,13 @@ function findInlineMarker(text, marker, extension, state, code) {
       continue;
     }
 
-    const startsHere = text.startsWith(marker, i);
     const afterSpace = i === 0 || text[i - 1] === ' ' || text[i - 1] === '\t'
       || (CODE_END.test(text[i - 1]) && (marker !== '#' || HASH_AFTER_CODE_EXTENSIONS.has(extension)));
+    // PHP takes `#` as well as `//`. A `#` with no space before it is an HTML entity, a colour or
+    // a link in the page around the code, and `#[` opens an attribute.
+    const phpHash = marker === '//' && PHP_EXTENSIONS.has(extension) && char === '#' && text[i + 1] !== '['
+      && (i === 0 || /[ \t]/.test(text[i - 1]));
+    const startsHere = text.startsWith(marker, i) || phpHash;
 
     // In shell, # inside a word (including $#) is not a comment marker.
     const shellWord = HEREDOC_EXTENSIONS.has(extension) && extension !== 'rb'
@@ -847,7 +852,8 @@ export function getComment(text, style, extension = '', state = null) {
   }
   // Zig `//!` is a doc comment, so its `!` is dropped. Other languages keep their reading.
   const leading = style === 'slash' && extension === 'zig' ? /^[/!#-]+/ : /^[/#-]+/;
-  return trimmed.slice(index + marker.length).replace(leading, '').trim();
+  const markerLen = PHP_EXTENSIONS.has(extension) && trimmed[index] === '#' ? 1 : marker.length;
+  return trimmed.slice(index + markerLen).replace(leading, '').trim();
 }
 
 // Unlike comment text, code can resume on the same line after a block comment.

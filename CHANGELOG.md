@@ -5,6 +5,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Added
+
+- PHP `#` comments are read, as `//` comments are. `#[Attribute]` stays code.
+
 ### Fixed
 
 - Scala: keep comment markers inside triple-quoted strings out of the findings, including when
