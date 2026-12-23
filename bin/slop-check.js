@@ -275,11 +275,10 @@ function main() {
   const flagMaxScore = parseMaxScore(flags['max-score']);
   const flagFailOn = parseFailOn(flags['fail-on']);
   let config;
-  if (flags['commit-msg']) {
+  if (flags['commit-msg'] || flags.stdin) {
     config = loadConfigIfInRepo();
   } else {
-    const configDir = flags.stdin ? process.cwd() : findRepoRoot(process.cwd());
-    config = loadConfig(configDir);
+    config = loadConfig(findRepoRoot(process.cwd()));
   }
   for (const warning of config.warnings) {
     process.stderr.write(`slop-check: warning: ${warning}\n`);

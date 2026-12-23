@@ -5,6 +5,36 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Added
+
+- PHP `#` comments are read, as `//` comments are. `#[Attribute]` stays code.
+- `type-escape` checks `<script lang="ts">` and `<script lang="tsx">` blocks in Vue and Svelte files.
+- Generated files are skipped in every language, not only Go, when a comment at the top is
+  `Code generated ... DO NOT EDIT.` or `@generated`.
+
+### Changed
+
+- `emoji-in-code` knows more log calls: Python `logging.*`, `LOGGER.*` and `Log.*`, C# `Console.Write` and
+  `Console.WriteLine`, Rust `println!` and `eprintln!`, Ruby `puts` and PHP `echo`.
+
+### Fixed
+
+- Scala: keep comment markers inside triple-quoted strings out of the findings, including when
+  the opening quotes are on an unchanged line ([#253](https://github.com/tisankanj/slop-check/issues/253)).
+- A comment written right after `;`, `)`, `]`, `{`, `}` or `,` with no space (`load();// note`,
+  `load()# note`) is read, and so is a `/* ... */` comment after code in JavaScript-style and CSS
+  files. `http://` is still not a comment.
+- `debug-leftover` in JavaScript, TypeScript and Python flags only a `console.log` or `print`
+  message that is just `debug`, `here`, `test` or `testing`, or starts with `debug:` or `here:`,
+  so normal output such as `console.log('Run npm test to check the install')` is not flagged.
+- `restating-comment` leaves numbered spec-step comments such as `// 4. Return headers.` alone.
+- `ignore`, `overrides` and `--ignore` match a folder path such as `src/legacy` or `src/*`
+  against every file under it, and a trailing-slash name such as `tests/` at any depth.
+- Action: uncommitted edits to tracked files, such as changes an earlier workflow step makes, are no
+  longer scored as pull request code.
+- `--stdin` reads `.slopcheckrc.json` from the repository root when it runs in a subfolder, as every
+  other mode does.
+
 ## [1.6.0] - 2026-12-22
 
 ### Added
