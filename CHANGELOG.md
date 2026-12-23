@@ -16,6 +16,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - A comment written right after `;`, `)`, `]`, `{`, `}` or `,` with no space (`load();// note`,
   `load()# note`) is read, and so is a `/* ... */` comment after code in JavaScript-style and CSS
   files. `http://` is still not a comment.
+- `debug-leftover` in JavaScript, TypeScript and Python flags only a `console.log` or `print`
+  message that is just `debug`, `here`, `test` or `testing`, or starts with `debug:` or `here:`,
+  so normal output such as `console.log('Run npm test to check the install')` is not flagged.
 
 ## [1.6.0] - 2026-12-22
 
