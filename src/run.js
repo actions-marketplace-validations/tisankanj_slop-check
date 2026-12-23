@@ -141,7 +141,7 @@ export function runCheck(options) {
     if (wholeNotebooks) {
       for (const path of getStagedPaths(root)) {
         if (!isNotebook(path) || !isChecked(path)) continue;
-        const lines = readSourceLines(root, path, true);
+        const lines = readSourceLines(root, path, ':0');
         if (lines) {
           files.push({ path, lines });
         } else if (isOverSizeLimit(root, path, true)) {
@@ -163,7 +163,7 @@ export function runCheck(options) {
         base = findBase(root, detected);
       }
     }
-    const diffText = getDiffText(root, { mode: 'branch', base: base ? base.sha : null });
+    const diffText = getDiffText(root, { mode: 'branch', base: base ? base.sha : null, committedOnly: options.committedOnly });
     files = parseDiff(diffText).filter((file) => isChecked(file.path));
     // A branch run reads the diff, so a file that was never added was not checked at all.
     // Only the CLI asks for this: in the Action an untracked file was made by an earlier
@@ -175,6 +175,23 @@ export function runCheck(options) {
     commits = base ? getCommits(root, base.sha) : [];
   }
 
+  // A staged check scores the index and the Action scores commits, so those copies are read and not
+  // the files on disk. That is one git call per file, and both the header check and the rules need
+  // the text, so it is kept.
+  let revision = null;
+  if (options.mode === 'staged') {
+    revision = ':0';
+  } else if (options.committedOnly && options.mode === 'branch') {
+    revision = 'HEAD';
+  }
+  const sources = new Map();
+  const readAtRevision = (path) => {
+    if (!sources.has(path)) {
+      sources.set(path, readSourceLines(root, path, revision));
+    }
+    return sources.get(path);
+  };
+
   // Many generated files are named by a comment line, not by their path, so the skip comes after
   // the paths are known and the header has been read (#152, #262).
   files = files.filter((file) => {
@@ -183,7 +200,12 @@ export function runCheck(options) {
     if (style === 'text') {
       return true;
     }
-    const lines = options.mode === 'all' || isStdin ? topLines(file.lines) : headerLines(root, file);
+    let lines = topLines(file.lines);
+    if (revision) {
+      lines = (readAtRevision(file.path) || lines).slice(0, HEADER_LINES);
+    } else if (options.mode !== 'all' && !isStdin) {
+      lines = headerLines(root, file);
+    }
     return getExtension(file.path) === 'go' ? !hasGoGeneratedHeader(lines) : !hasGeneratedHeader(lines, style);
   });
 
@@ -218,9 +240,10 @@ export function runCheck(options) {
     }
     // The whole file is read for the markers, so a marker on an unchanged line counts. Only
     // languages that track multi-line strings pass it on as comment context.
-    const wholeFile = options.mode !== 'all' && !isStdin
-      ? readSourceLines(root, file.path, options.mode === 'staged')
-      : null;
+    let wholeFile = null;
+    if (options.mode !== 'all' && !isStdin) {
+      wholeFile = revision ? readAtRevision(file.path) : readSourceLines(root, file.path);
+    }
     if (ignoredRulesForFile(wholeFile || file.lines) === 'all') {
       ignoredFiles += 1;
       continue;

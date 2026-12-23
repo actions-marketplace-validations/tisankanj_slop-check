@@ -30,6 +30,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - `restating-comment` leaves numbered spec-step comments such as `// 4. Return headers.` alone.
 - `ignore`, `overrides` and `--ignore` match a folder path such as `src/legacy` or `src/*`
   against every file under it, and a trailing-slash name such as `tests/` at any depth.
+- Action: uncommitted edits to tracked files, such as changes an earlier workflow step makes, are no
+  longer scored as pull request code.
 
 ## [1.6.0] - 2026-12-22
 
