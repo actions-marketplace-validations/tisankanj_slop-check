@@ -512,7 +512,8 @@ slop-check [base]          check the current branch against base
 
 In branch mode slop-check also reads the files git does not track yet (an assistant just wrote them), so an
 untracked file is checked as if every line were new. Files in `.gitignore` and your `ignore` patterns stay
-out, and `--staged` still checks staged changes only. On a pull request the GitHub Action
+out, and `--staged` still checks staged changes only. In a CI job, where an earlier step may have written files,
+`--no-untracked` leaves untracked files out. On a pull request the GitHub Action
 reads only committed changes, so untracked files and uncommitted edits to tracked files, which come from earlier
 workflow steps, are not scored.
 
