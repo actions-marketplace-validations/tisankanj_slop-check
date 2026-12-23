@@ -516,3 +516,9 @@ test('PHP reads # comments while keeping #[Attribute] and strings as code (#256)
   assert.equal(getComment('$s = "color #fff";', 'slash', 'php'), null);
   assert.equal(getComment('$s = "# not a comment";', 'slash', 'php'), null);
 });
+
+test('a PHP # inside a word does not hide the real comment after it', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  assert.equal(getComment('It&#39;s <?php save(); // real comment', 'slash', 'php', state), 'real comment');
+  assert.equal(getComment('a{color:red}#main{color:blue}', 'slash', 'php', state), null);
+});
