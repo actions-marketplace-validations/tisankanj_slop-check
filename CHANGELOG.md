@@ -32,6 +32,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   against every file under it, and a trailing-slash name such as `tests/` at any depth.
 - Action: uncommitted edits to tracked files, such as changes an earlier workflow step makes, are no
   longer scored as pull request code.
+- `--stdin` reads `.slopcheckrc.json` from the repository root when it runs in a subfolder, as every
+  other mode does.
 
 ## [1.6.0] - 2026-12-22
 
