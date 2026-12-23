@@ -1030,3 +1030,16 @@ test('over-size files are counted when skipped in --all and untracked scans', (t
   const untracked = runCheck({ cwd: dir, mode: 'branch', untracked: true });
   assert.equal(untracked.skippedLarge, 1);
 });
+
+test('staged Scala edits read an unchanged triple-quoted opener', (t) => {
+  const dir = makeRepo(t);
+  const header = 'object Example {\n  val sample = """first line\n';
+  const trailer = '  """\n}\n';
+  commitFile(dir, 'Example.scala', `${header}  sample text\n${trailer}`);
+  writeFileSync(join(dir, 'Example.scala'), `${header}  // your code here\n  """\n  // your code here\n}\n`);
+  git(dir, 'add', 'Example.scala');
+  const result = runCheck({ cwd: dir, mode: 'staged' });
+  assert.deepEqual(result.findings.map(({ rule, file, line }) => [rule, file, line]), [
+    ['placeholder-code', 'Example.scala', 5],
+  ]);
+});
