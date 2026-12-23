@@ -38,6 +38,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   other mode does.
 - `--stdin` exits 2 when its input is not a unified diff, such as an HTML error page. It used to pass with
   "Nothing to check".
+- SARIF: each rule entry has the rule's own description, not the text of the first finding, and links to the
+  docs of the running version.
 
 ## [1.6.0] - 2026-12-22
 

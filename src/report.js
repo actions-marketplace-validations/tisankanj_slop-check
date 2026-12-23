@@ -1,6 +1,9 @@
 // Prints a result as text for people or as JSON for scripts.
 import { createHash } from 'node:crypto';
+import { RULES } from './rules.js';
 import { badgeMarkdown } from './score.js';
+
+const RULES_BY_ID = new Map(RULES.map((rule) => [rule.id, rule]));
 
 const RULE_COLUMN = 24;
 const COLORS = { bold: 1, dim: 2, red: 31, green: 32, yellow: 33 };
@@ -175,14 +178,16 @@ function sarifLevel(weight) {
 
 export function formatSarif(result, options = {}) {
   const fileFindings = result.findings.filter((finding) => finding.file);
+  const rulesRef = options.version ? `v${options.version}` : 'main';
   const rulesById = new Map();
   for (const finding of fileFindings) {
     if (!rulesById.has(finding.rule)) {
+      const ruleDef = RULES_BY_ID.get(finding.rule);
       rulesById.set(finding.rule, {
         id: finding.rule,
-        shortDescription: { text: finding.message },
-        defaultConfiguration: { level: sarifLevel(finding.weight) },
-        helpUri: `${REPO_URL}/blob/main/docs/rules.md#${finding.rule}`,
+        shortDescription: { text: ruleDef?.message ?? finding.message },
+        defaultConfiguration: { level: sarifLevel(ruleDef?.weight ?? finding.weight) },
+        helpUri: `${REPO_URL}/blob/${rulesRef}/docs/rules.md#${finding.rule}`,
       });
     }
   }
