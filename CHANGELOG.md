@@ -5,41 +5,62 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-23
+
 ### Added
 
-- PHP `#` comments are read, as `//` comments are. `#[Attribute]` stays code.
-- `type-escape` checks `<script lang="ts">` and `<script lang="tsx">` blocks in Vue and Svelte files.
+- PHP `#` comments are read, as `//` comments are. `#[Attribute]` stays code
+  ([#331](https://github.com/tisankanj/slop-check/pull/331),
+  [@monchorox](https://github.com/monchorox)).
+- `type-escape` checks `<script lang="ts">` and `<script lang="tsx">` blocks in Vue and Svelte files
+  ([#330](https://github.com/tisankanj/slop-check/pull/330),
+  [@monchorox](https://github.com/monchorox)).
 - Generated files are skipped in every language, not only Go, when a comment at the top is
-  `Code generated ... DO NOT EDIT.` or `@generated`.
-- `--no-untracked` leaves files git does not track out of a branch run, for CI jobs where an earlier step
-  wrote them.
+  `Code generated ... DO NOT EDIT.` or `@generated`
+  ([#336](https://github.com/tisankanj/slop-check/pull/336),
+  [@monchorox](https://github.com/monchorox)).
+- `--no-untracked` leaves files git does not track out of a branch run, for CI jobs where an earlier
+  step wrote them ([#328](https://github.com/tisankanj/slop-check/pull/328),
+  [@monchorox](https://github.com/monchorox)).
 
 ### Changed
 
-- `emoji-in-code` knows more log calls: Python `logging.*`, `LOGGER.*` and `Log.*`, C# `Console.Write` and
-  `Console.WriteLine`, Rust `println!` and `eprintln!`, Ruby `puts` and PHP `echo`.
+- `emoji-in-code` knows more log calls: Python `logging.*`, `LOGGER.*` and `Log.*`, C#
+  `Console.Write` and `Console.WriteLine`, Rust `println!` and `eprintln!`, Ruby `puts` and PHP
+  `echo` ([#329](https://github.com/tisankanj/slop-check/pull/329),
+  [@monchorox](https://github.com/monchorox)).
 
 ### Fixed
 
-- Scala: keep comment markers inside triple-quoted strings out of the findings, including when
-  the opening quotes are on an unchanged line ([#253](https://github.com/tisankanj/slop-check/issues/253)).
+- Scala: keep comment markers inside triple-quoted strings out of the findings, including when the
+  opening quotes are on an unchanged line ([#343](https://github.com/tisankanj/slop-check/pull/343),
+  [@cxi09l](https://github.com/cxi09l)).
 - A comment written right after `;`, `)`, `]`, `{`, `}` or `,` with no space (`load();// note`,
   `load()# note`) is read, and so is a `/* ... */` comment after code in JavaScript-style and CSS
-  files. `http://` is still not a comment.
+  files. `http://` is still not a comment ([#332](https://github.com/tisankanj/slop-check/pull/332),
+  [@jay23606](https://github.com/jay23606)).
 - `debug-leftover` in JavaScript, TypeScript and Python flags only a `console.log` or `print`
-  message that is just `debug`, `here`, `test` or `testing`, or starts with `debug:` or `here:`,
-  so normal output such as `console.log('Run npm test to check the install')` is not flagged.
-- `restating-comment` leaves numbered spec-step comments such as `// 4. Return headers.` alone.
-- `ignore`, `overrides` and `--ignore` match a folder path such as `src/legacy` or `src/*`
-  against every file under it, and a trailing-slash name such as `tests/` at any depth.
+  message that is just `debug`, `here`, `test` or `testing`, or starts with `debug:` or `here:`, so
+  normal output such as `console.log('Run npm test to check the install')` is not flagged
+  ([#337](https://github.com/tisankanj/slop-check/pull/337), [@shiwng](https://github.com/shiwng)).
+- `restating-comment` leaves numbered spec-step comments such as `// 4. Return headers.` alone
+  ([#338](https://github.com/tisankanj/slop-check/pull/338), [@shiwng](https://github.com/shiwng)).
+- `ignore`, `overrides` and `--ignore` match a folder path such as `src/legacy` or `src/*` against
+  every file under it, and a trailing-slash name such as `tests/` at any depth
+  ([#339](https://github.com/tisankanj/slop-check/pull/339), [@shiwng](https://github.com/shiwng)).
 - Action: uncommitted edits to tracked files, such as changes an earlier workflow step makes, are no
-  longer scored as pull request code.
+  longer scored as pull request code ([#340](https://github.com/tisankanj/slop-check/pull/340),
+  [@shiwng](https://github.com/shiwng)).
 - `--stdin` reads `.slopcheckrc.json` from the repository root when it runs in a subfolder, as every
-  other mode does.
-- `--stdin` exits 2 when its input is not a unified diff, such as an HTML error page. It used to pass with
-  "Nothing to check".
-- SARIF: each rule entry has the rule's own description, not the text of the first finding, and links to the
-  docs of the running version.
+  other mode does ([#333](https://github.com/tisankanj/slop-check/pull/333),
+  [@monchorox](https://github.com/monchorox)).
+- `--stdin` exits 2 when its input is not a unified diff, such as an HTML error page. It used to
+  pass with "Nothing to check" ([#334](https://github.com/tisankanj/slop-check/pull/334),
+  [@monchorox](https://github.com/monchorox)).
+- SARIF: each rule entry has the rule's own description, not the text of the first finding, and
+  links to the docs of the running version
+  ([#335](https://github.com/tisankanj/slop-check/pull/335),
+  [@monchorox](https://github.com/monchorox)).
 
 ## [1.6.0] - 2026-12-22
 
@@ -671,7 +692,8 @@ for all three changes.
   configuration, and `slop-check-ignore` comments.
 - Published the dependency-free CLI as `@tisankan/slop-check` for Node.js 20 or later.
 
-[Unreleased]: https://github.com/tisankanj/slop-check/compare/v1.6.0...main
+[Unreleased]: https://github.com/tisankanj/slop-check/compare/v1.7.0...main
+[1.7.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.7.0
 [1.6.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.6.0
 [1.5.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.5.0
 [1.4.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.4.0
