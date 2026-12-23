@@ -15,12 +15,13 @@ const SHALLOW_HINT = 'this is a shallow clone, so the base commit is missing. Us
 
 export class SlopCheckError extends Error {}
 
-export function git(args, cwd) {
+export function git(args, cwd, input) {
   try {
     return execFileSync('git', ['-c', 'core.quotePath=false', ...args], {
       cwd,
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      input,
       maxBuffer: 256 * 1024 * 1024,
     });
   } catch (error) {
@@ -44,6 +45,25 @@ function refExists(cwd, ref) {
     // rev-parse exits non-zero for a missing ref; that is the answer, not an error.
     return false;
   }
+}
+
+export function linguistIgnoredPaths(root, paths, revision) {
+  const skipped = new Set();
+  if (!paths.length) return skipped;
+  const from = revision === ':0' ? ['--cached'] : revision ? [`--source=${revision}`] : [];
+  let fields;
+  try {
+    fields = git(['check-attr', ...from, '-z', '--stdin', 'linguist-generated', 'linguist-vendored'],
+      root, paths.join('\0') + '\0').split('\0');
+  } catch (error) {
+    // Older Git cannot read attributes from HEAD. Check the files rather than trust a different snapshot.
+    if (revision === 'HEAD' && error.cause?.status === 129) return skipped;
+    throw error;
+  }
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    if (fields[i + 2] === 'set' || fields[i + 2] === 'true') skipped.add(fields[i]);
+  }
+  return skipped;
 }
 
 export function findRepoRoot(cwd) {

@@ -76,7 +76,7 @@ export function formatText(result, options) {
     const showAllHint = options.allHint !== false && result.mode !== 'stdin' && result.mode !== 'commit-msg';
     out.push(showAllHint ? 'Nothing to check. Use --all to check every tracked file.' : 'Nothing to check.');
     if (result.ignoredFiles > 0) {
-      out.push(`${result.ignoredFiles} ${result.ignoredFiles === 1 ? 'file' : 'files'} skipped by slop-check-ignore-file.`);
+      out.push(`${result.ignoredFiles} ${result.ignoredFiles === 1 ? 'file' : 'files'} skipped by file markers or Git attributes.`);
     }
     if (result.skippedLarge > 0) {
       out.push(`${result.skippedLarge} ${result.skippedLarge === 1 ? 'file' : 'files'} skipped: over 1 MiB.`);

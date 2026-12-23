@@ -43,6 +43,25 @@ function ruleIds(result) {
   return result.findings.map((finding) => finding.rule);
 }
 
+test('branch, staged and all scans skip generated and vendored paths', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, '.gitattributes'), '*.js linguist-generated=true\nkeep.js linguist-generated=false\nlib.js -linguist-generated linguist-vendored\n');
+  for (const file of ['two words.js', 'keep.js', 'lib.js']) writeFileSync(join(dir, file), 'debugger;\n');
+  git(dir, 'add', '.');
+  const check = (mode, extra = {}) => runCheck({ cwd: dir, mode, paths: ['two words.js', 'keep.js', 'lib.js'], ...extra });
+  for (const mode of ['branch', 'all', 'staged']) {
+    const result = check(mode);
+    assert.equal(result.ignoredFiles, 2);
+    assert.deepEqual(result.findings.map(f => f.file), ['keep.js']);
+  }
+  writeFileSync(join(dir, '.gitattributes'), '');
+  assert.equal(check('staged').ignoredFiles, 2);
+  git(dir, 'commit', '-q', '-m', 'feat: add client');
+  assert.equal(check('branch', { committedOnly: true }).ignoredFiles, 2);
+  assert.equal(check('branch').ignoredFiles, 0);
+});
+
 test('branch mode finds only lines added on the branch', (t) => {
   const dir = makeRepo(t);
   commitFile(dir, 'old.js', 'debugger;\n');

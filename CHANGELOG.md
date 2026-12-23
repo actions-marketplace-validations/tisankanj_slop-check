@@ -5,6 +5,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+- Skip files that Git attributes mark as generated or vendored.
+
 ## [1.7.0] - 2026-12-23
 
 ### Added
