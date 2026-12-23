@@ -454,6 +454,28 @@ test('same-line triple quotes do not carry Java text block state', () => {
   }
 });
 
+test('Scala triple-quoted strings keep line and block markers as text', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  assert.equal(getComment('val sample = """first line', 'slash', 'scala', state), null);
+  assert.equal(state.quote, '"""');
+  assert.equal(getComment('  // example marker', 'slash', 'scala', state), null);
+  assert.equal(getComment('  /* example block marker', 'slash', 'scala', state), null);
+  assert.equal(getComment('  """.stripMargin // real comment', 'slash', 'scala', state), 'real comment');
+  assert.equal(state.quote, null);
+});
+
+test('Scala raw strings consume a closing run of quotes without backslash escapes', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  assert.equal(getComment('val sample = """starts here', 'slash', 'scala', state), null);
+  assert.equal(getComment('  \\"""" // real comment', 'slash', 'scala', state), 'real comment');
+  for (const end of ['"""', '""""', '"""""']) {
+    const line = `val sample = """// example${end}; // real comment`;
+    assert.equal(getComment(line, 'slash', 'scala', state), 'real comment', line);
+  }
+  assert.equal(getComment('val sample = "a // b"; // real comment', 'slash', 'scala', state), 'real comment');
+  assert.equal(state.quote, null);
+});
+
 test('finds a comment written right after code with no space', () => {
   assert.equal(getComment('load();// Added error handling', 'slash', 'js'), 'Added error handling');
   assert.equal(getComment('if (ok) {// Added error handling', 'slash', 'js'), 'Added error handling');

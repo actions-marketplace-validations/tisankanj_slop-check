@@ -20,8 +20,8 @@ const HEREDOC_EXTENSIONS = new Set(['rb', ...SHELL_EXTENSIONS]);
 // and a backslash before the word, as in `cat << EOF` and `cat <<\EOF`.
 const RUBY_HEREDOC = /^<<([-~]?)(?:'(\w+)'|"(\w+)"|([A-Za-z_]\w*))/;
 const SHELL_HEREDOC = /^<<(-?)[ \t]*(?:'(\w+)'|"(\w+)"|\\?([A-Za-z_]\w*))/;
-// Kotlin has raw strings between triple quotes, which run over many lines.
-const KOTLIN_EXTENSIONS = new Set(['kt', 'kts']);
+// Kotlin and Scala have raw strings between triple quotes, which run over many lines.
+const RAW_TRIPLE_QUOTE_EXTENSIONS = new Set(['kt', 'kts', 'scala']);
 const BACKTICK_EXTENSIONS = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'go']);
 
 export function getBlockCommentSyntax(extension) {
@@ -53,8 +53,8 @@ function scanBlockComment(text, start, block, initialDepth = 1) {
 }
 
 export function tracksMultilineStrings(extension) {
-  return extension === 'py' || extension === 'jl' || extension === 'java' || KOTLIN_EXTENSIONS.has(extension) || POWERSHELL_EXTENSIONS.has(extension)
-    || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension);
+  return extension === 'py' || extension === 'jl' || extension === 'java' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
+    || POWERSHELL_EXTENSIONS.has(extension) || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension);
 }
 
 const QUOTES = ['"', "'", '`'];
@@ -498,14 +498,17 @@ function findInlineMarker(text, marker, extension, state, code) {
 
     if (quote) {
       // A backslash is plain text in a Go raw string and in shell single quotes.
-      // A Kotlin raw string has no escapes either.
       const literal = (extension === 'go' && quote === '`') || (quote === "'" && SHELL_EXTENSIONS.has(extension))
-        || (quote === '"""' && KOTLIN_EXTENSIONS.has(extension));
+        || (quote === '"""' && RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension));
       if (char === '\\' && !literal) {
         continuedQuote = i === text.length - 1;
         i += 1;
       } else if (text.startsWith(quote, i)) {
         i += quote.length - 1;
+        // Extra quotes at the end of a Scala raw string belong to its contents.
+        if (extension === 'scala' && quote === '"""') {
+          while (text[i + 1] === '"') i += 1;
+        }
         quote = null;
       } else if (interpolation && quote === '`' && BACKTICK_EXTENSIONS.has(extension) && extension !== 'go' && text.startsWith('${', i)) {
         interpolation.push(1);
@@ -568,7 +571,7 @@ function findInlineMarker(text, marker, extension, state, code) {
       const triple = char.repeat(3);
       const javaTextBlock = extension === 'java' && char === '"' && /^[ \t\f]*$/.test(text.slice(i + 3));
       const tripleQuoted = extension === 'py' ? char !== '`'
-        : javaTextBlock || (KOTLIN_EXTENSIONS.has(extension) && char === '"');
+        : javaTextBlock || (RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension) && char === '"');
       if (state && tripleQuoted && text.startsWith(triple, i)) {
         quote = triple;
         i += 2;
