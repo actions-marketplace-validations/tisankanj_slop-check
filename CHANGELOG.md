@@ -5,8 +5,20 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Added
+
+- PHP `#` comments are read, as `//` comments are. `#[Attribute]` stays code.
+
 ### Fixed
 
+- Scala: keep comment markers inside triple-quoted strings out of the findings, including when
+  the opening quotes are on an unchanged line ([#253](https://github.com/tisankanj/slop-check/issues/253)).
+- A comment written right after `;`, `)`, `]`, `{`, `}` or `,` with no space (`load();// note`,
+  `load()# note`) is read, and so is a `/* ... */` comment after code in JavaScript-style and CSS
+  files. `http://` is still not a comment.
+- `debug-leftover` in JavaScript, TypeScript and Python flags only a `console.log` or `print`
+  message that is just `debug`, `here`, `test` or `testing`, or starts with `debug:` or `here:`,
+  so normal output such as `console.log('Run npm test to check the install')` is not flagged.
 - `restating-comment` leaves numbered spec-step comments such as `// 4. Return headers.` alone.
 
 ## [1.6.0] - 2026-12-22

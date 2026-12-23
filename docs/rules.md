@@ -219,20 +219,19 @@ Medium. On by default. Skips test files, example files and files in `scripts/`,
 `script/`, `bin/`, `tools/` and `cli/`.
 
 Catches `debugger`, `breakpoint()`, `pdb.set_trace()`, `console.debug(...)`,
-`console.log('label:', value)` and `console.log` calls whose text says `debug`,
-`here`, `test` or `>>>`.
+`console.log('label:', value)` and `console.log` calls whose first string starts
+with `>>>`, consists of `debug` or `here`, or starts with `debug:` or a similar
+`debug`/`here` label. Bare `test` and `testing` messages can include a number or
+punctuation, such as `"test 2"` or `"TEST!"`.
 
 In Rust it flags the `dbg!` macro. In Ruby it flags `binding.pry`, `binding.irb`
 and `byebug`. In PHP it flags calls to `var_dump`, `dd` and `dump`.
-In Python it flags `print(f"{x=}")` and `print` calls whose text says `debug`,
-`here`, `test` or `>>>`, such as `print("here")` and `print("debug:", user)`.
+In Python it flags `print(f"{x=}")` and `print` calls whose first string matches
+the same rule, such as `print("here")` and `print("debug:", user)`.
 In Java, Go, C#, Kotlin, Ruby, Rust and PHP it flags plain print calls
 (`System.out.println`, `fmt.Println`, `fmt.Printf`, `log.Println`,
 `Console.WriteLine`, `println`, `puts`, `p`, `println!`, `eprintln!`, `echo`,
-`error_log` and similar) whose first string starts with `>>>`, consists of
-`debug` or `here`, or starts with `debug:` or a similar `debug`/`here` label.
-Bare `test` and `testing` messages can include a number or punctuation, such
-as `"test 2"` or `"TEST!"`.
+`error_log` and similar) whose first string matches the same rule.
 For example, replace `let size = dbg!(items.len());` with `let size = items.len();`.
 
 Why: debug output in a pull request means the change was not cleaned up.
@@ -260,9 +259,9 @@ fmt.Printf("debug: %v\n", user)
 ```
 
 Not flagged: `print(result)` and `print(f"Saved {count} files")` are ordinary
-output, not debugging. Neither are `fmt.Println(result)`,
-`System.out.println("Saved " + count)` and
-`System.out.println("Run the test suite here")`.
+output, not debugging. Neither are `console.log('Run npm test to check the install')`,
+`print("Test targets:")`, `fmt.Println(result)`, `System.out.println("Saved " + count)`
+and `System.out.println("Run the test suite here")`.
 
 ## type-escape
 
