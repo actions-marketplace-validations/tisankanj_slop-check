@@ -670,6 +670,19 @@ describe('emoji-in-code', () => {
     assertClean('emoji-in-code', 'README.md', '## Done ✅');
     assertClean('emoji-in-code', 'a.js', '// Copyright © 2026');
   });
+  test('flags emoji in Python, Rust, C#, Java, Ruby and PHP log calls (#266)', () => {
+    assertFlags('emoji-in-code', 'app.py', 'logging.info("🚀 starting")');
+    assertFlags('emoji-in-code', 'main.rs', 'println!("✅ ok");');
+    assertFlags('emoji-in-code', 'main.rs', 'eprintln!("❌ failed");');
+    assertFlags('emoji-in-code', 'Program.cs', 'Console.WriteLine("🚀 ready");');
+    assertFlags('emoji-in-code', 'App.java', 'LOGGER.info("✅ loaded");');
+    assertFlags('emoji-in-code', 'App.kt', 'Log.d("tag", "🔥 hot");');
+    assertFlags('emoji-in-code', 'app.rb', 'puts "✅ done"');
+    assertFlags('emoji-in-code', 'index.php', 'echo "🚀 hi";');
+    assertClean('emoji-in-code', 'app.py', 'logging.info("starting")');
+    assertClean('emoji-in-code', 'deploy.sh', 'echo "🚀 Deploying"');
+    assertClean('emoji-in-code', 'Dockerfile', 'RUN echo "✅ ok"');
+  });
 });
 
 describe('em-dash', () => {
