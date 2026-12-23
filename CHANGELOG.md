@@ -5,6 +5,14 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- Scala: keep comment markers inside triple-quoted strings out of the findings, including when
+  the opening quotes are on an unchanged line ([#253](https://github.com/tisankanj/slop-check/issues/253)).
+- A comment written right after `;`, `)`, `]`, `{`, `}` or `,` with no space (`load();// note`,
+  `load()# note`) is read, and so is a `/* ... */` comment after code in JavaScript-style and CSS
+  files. `http://` is still not a comment.
+
 ## [1.6.0] - 2026-12-22
 
 ### Added
