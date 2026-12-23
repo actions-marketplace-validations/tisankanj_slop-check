@@ -351,6 +351,13 @@ describe('restating-comment', () => {
     assert.ok(ruleIds('a.js', lines('// load the user', 'const user = loadUser(id);')).includes('restating-comment'));
     assert.ok(!ruleIds('a.js', lines('// The session expires after one hour, so', '// load the user', 'const user = loadUser(id);')).includes('restating-comment'));
   });
+  test('leaves numbered spec-step comments alone (#251)', () => {
+    assert.ok(!ruleIds('a.js', lines('// 4. Return headers.', 'return headers')).includes('restating-comment'));
+    assert.ok(!ruleIds('a.js', lines('// 4.2. Let url be request\'s current URL.', 'const url = requestCurrentURL(request)')).includes('restating-comment'));
+    assert.ok(!ruleIds('a.py', lines('# 3) Return response.', 'return response')).includes('restating-comment'));
+    assert.ok(!ruleIds('a.js', lines('// Step 3: Return response headers.', 'return responseHeaders')).includes('restating-comment'));
+    assert.ok(ruleIds('a.js', lines('// get user by id', 'const user = getUserById(id);')).includes('restating-comment'));
+  });
   test('needs the code line to be added right below', () => {
     assert.ok(!ruleIds('a.js', [[1, '// return the result'], [5, 'return result;']]).includes('restating-comment'));
   });

@@ -358,6 +358,8 @@ const STOP_WORDS = ['the', 'and', 'for', 'with', 'this', 'that', 'from', 'into',
 const CODE_IN_COMMENT = /[=(){}[\];`]/;
 // Section banners such as `# ---- USERS ----` label a block, they do not restate a line.
 const BANNER = /[─-╿]|[-=*#~_]{3,}|^[-=*#~_]{2,}.*[-=*#~_]{2,}$/;
+// Numbered steps copied from a spec (WHATWG, RFC) match the code line by line on purpose.
+const STEP_COMMENT = /^(?:\d+(?:\.\d+)*[.)]|step\s+\d+(?:\.\d+)*\s*:)/i;
 const SCRIPT_FOLDERS = ['scripts', 'script', 'bin', 'tools', 'cli'];
 
 // Code says some verbs with symbols, so `// increment the counter` matches `counter++`.
@@ -818,7 +820,7 @@ function isRestatingComment(ctx) {
   if (ctx.isDocstring) {
     return false;
   }
-  if (CODE_IN_COMMENT.test(ctx.comment) || BANNER.test(ctx.comment) || isGoDocComment(ctx)) {
+  if (STEP_COMMENT.test(ctx.comment) || CODE_IN_COMMENT.test(ctx.comment) || BANNER.test(ctx.comment) || isGoDocComment(ctx)) {
     return false;
   }
   // Single-word section labels such as `// render` are a common human habit.
