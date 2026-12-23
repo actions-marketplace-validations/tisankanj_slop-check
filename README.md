@@ -574,7 +574,7 @@ that GitHub code scanning reads: one result per file finding, with the rule id, 
 line. The level is `error` for weight 5 and above, `warning` for 3 and above, else `note`, the same split as
 `high`, `medium` and `low`. Each rule links to its section in [docs/rules.md](docs/rules.md).
 
-Code scanning compares a pull request's alerts with the base branch's, so check every file with `--all`, on
+Code scanning compares a pull request's alerts with the base branch's, so use the Action with `scope: all`, on
 pull requests and on pushes to the default branch:
 
 ```yaml
@@ -593,11 +593,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: npx @tisankan/slop-check --all --format sarif > slop-check.sarif
+      - uses: tisankanj/slop-check@v1
+        id: slop
+        with:
+          scope: all
+          sarif-file: slop-check.sarif
       - uses: github/codeql-action/upload-sarif@v4
         with:
-          sarif_file: slop-check.sarif
+          sarif_file: ${{ steps.slop.outputs.sarif-file }}
 ```
+
+The Action writes a SARIF file only when `sarif-file` is set, using the results of its existing scan. Its path is relative to the workspace, not `working-directory`. The parent directory must exist.
 
 With no base and no `--all`, slop-check finds no base branch in the one-commit checkout and the report comes
 out empty. Commit-level findings have no file and line, so they are not in the report.

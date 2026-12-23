@@ -25,6 +25,10 @@ inputs:
     description: Folder inside the workspace that holds the repository to check, for a repository checked out with actions/checkout path. It does not narrow the check to part of a repository; the whole repository that holds the folder is checked. Empty uses the workspace itself. A path outside the workspace fails the job.
     required: false
     default: ''
+  sarif-file:
+    description: SARIF report path relative to the workspace. Empty writes no report. The parent directory must exist inside the workspace.
+    required: false
+    default: ''
   comment:
     description: Post one PR comment with the score and keep it updated. Set to false to only write the job summary. Use on-findings to create a comment only for findings and keep existing reports up to date. Any other value fails the job.
     required: false
@@ -42,6 +46,8 @@ outputs:
     description: The slop score, from 0 to 100.
   findings:
     description: The number of findings.
+  sarif-file:
+    description: Absolute path of the SARIF report, when requested.
   label:
     description: The label for the score, for example Mostly human.
 runs:
