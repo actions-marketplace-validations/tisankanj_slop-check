@@ -680,6 +680,8 @@ describe('emoji-in-code', () => {
     assertFlags('emoji-in-code', 'app.rb', 'puts "✅ done"');
     assertFlags('emoji-in-code', 'index.php', 'echo "🚀 hi";');
     assertClean('emoji-in-code', 'app.py', 'logging.info("starting")');
+    assertClean('emoji-in-code', 'deploy.sh', 'echo "🚀 Deploying"');
+    assertClean('emoji-in-code', 'Dockerfile', 'RUN echo "✅ ok"');
   });
 });
 

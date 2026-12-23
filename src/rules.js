@@ -293,7 +293,13 @@ function isPlaceholderValue(text) {
 // The copyright, registered and trademark signs count as pictographic in Unicode.
 const EMOJI = /(?![©®™])\p{Extended_Pictographic}/u;
 const EMOJI_AT_START = /^(?![©®™])\p{Extended_Pictographic}/u;
-const LOG_CALL = /\b(?:console\.(?:log|info|warn|error|debug)\s*\(|(?:logger|logging|log)\.\w+\s*\(|Console\.Write(?:Line)?\s*\(|fmt\.Print\w*\s*\(|e?println!\s*\(|println\s*\(|print\s*\(|(?:puts|echo)(?:\s*\(|\s+['"`]))/i;
+const LOG_CALL = /\b(?:console\.(?:log|info|warn|error|debug)\s*\(|(?:logger|logging|log)\.\w+\s*\(|Console\.Write(?:Line)?\s*\(|fmt\.Print\w*\s*\(|e?println!\s*\(|println\s*\(|print\s*\()/i;
+// Ruby and PHP print without parentheses. `echo` counts only in PHP: a shell script talks to the
+// person who runs it, and there an emoji is not a log line.
+const LOG_STATEMENT_BY_EXTENSION = {
+  rb: /\bputs(?:\s*\(|\s+['"`])/,
+  php: /\becho(?:\s*\(|\s+['"`])/i,
+};
 const CONFIG_EXTENSIONS = ['yml', 'yaml', 'toml'];
 
 const BUZZWORDS = [
@@ -1115,7 +1121,8 @@ export const RULES = [
       if (ctx.comment !== null && EMOJI_AT_START.test(ctx.comment)) {
         return true;
       }
-      return !ctx.isCommentLine && LOG_CALL.test(ctx.text) && EMOJI.test(ctx.text);
+      const isLogCall = LOG_CALL.test(ctx.text) || LOG_STATEMENT_BY_EXTENSION[ctx.file.extension]?.test(ctx.text);
+      return !ctx.isCommentLine && isLogCall && EMOJI.test(ctx.text);
     },
   },
   {

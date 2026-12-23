@@ -9,6 +9,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 - PHP `#` comments are read, as `//` comments are. `#[Attribute]` stays code.
 
+### Changed
+
+- `emoji-in-code` knows more log calls: Python `logging.*`, `LOGGER.*` and `Log.*`, C# `Console.Write` and
+  `Console.WriteLine`, Rust `println!` and `eprintln!`, Ruby `puts` and PHP `echo`.
+
 ### Fixed
 
 - Scala: keep comment markers inside triple-quoted strings out of the findings, including when
