@@ -48,8 +48,8 @@ test('text report says when there is nothing to check', () => {
 
 test('text report says when files were skipped by slop-check-ignore-file (#49)', () => {
   const skipped = { ...RESULT, base: null, files: 0, ignoredFiles: 1, addedLines: 0, findings: [], score: 0, label: 'Hand-written' };
-  assert.match(formatText(skipped, { color: false }), /Nothing to check\. Use --all to check every tracked file\.\n1 file skipped by slop-check-ignore-file\.\n/);
-  assert.match(formatText({ ...skipped, ignoredFiles: 3 }, { color: false, allHint: false }), /Nothing to check\.\n3 files skipped by slop-check-ignore-file\.\n/);
+  assert.match(formatText(skipped, { color: false }), /Nothing to check\. Use --all to check every tracked file\.\n1 file skipped by file markers or Git attributes\.\n/);
+  assert.match(formatText({ ...skipped, ignoredFiles: 3 }, { color: false, allHint: false }), /Nothing to check\.\n3 files skipped by file markers or Git attributes\.\n/);
   assert.ok(!formatText({ ...skipped, ignoredFiles: 0 }, { color: false }).includes('skipped'));
   assert.match(formatText({ ...skipped, skippedLarge: 2 }, { color: false, allHint: false }), /2 files skipped: over 1 MiB\./);
 });

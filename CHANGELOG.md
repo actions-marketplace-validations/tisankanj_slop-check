@@ -5,6 +5,14 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Added
+
+- Files that `.gitattributes` marks `linguist-generated` or `linguist-vendored` are skipped
+  ([#359](https://github.com/tisankanj/slop-check/pull/359), [@shiwng](https://github.com/shiwng)).
+- Action: `sarif-file` writes the results of the check as a SARIF report, and the `sarif-file` output has
+  its path, so code scanning does not need a second run
+  ([#360](https://github.com/tisankanj/slop-check/pull/360), [@shiwng](https://github.com/shiwng)).
+
 ## [1.7.0] - 2026-12-23
 
 ### Added

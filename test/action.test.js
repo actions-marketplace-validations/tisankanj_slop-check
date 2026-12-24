@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatAnnotations, runAction } from '../src/action.js';
@@ -62,6 +62,51 @@ test('pull_request uses the PR base sha and writes summary and output', async (t
   assert.match(summary, /empty-catch/);
   assert.ok(summary.includes(baseSha.slice(0, 7)));
   assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\n');
+  assert.equal(existsSync(join(repo, 'slop.sarif')), false);
+});
+
+test('Action entry point writes the same SARIF findings as its summary and output', (t) => {
+  const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false', 'INPUT_SARIF-FILE': 'slop.sarif' } });
+  const main = fileURLToPath(new URL('../src/action-main.js', import.meta.url));
+  const result = spawnSync(process.execPath, [main], {
+    cwd: repo, env: { ...process.env, ...env, GITHUB_WORKSPACE: repo }, encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const sarif = JSON.parse(readFileSync(join(repo, 'slop.sarif'), 'utf8'));
+  assert.equal(sarif.version, '2.1.0');
+  assert.equal(sarif.runs[0].results.length, 1);
+  assert.equal(sarif.runs[0].results[0].ruleId, 'empty-catch');
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /empty-catch/);
+  assert.ok(readFileSync(env.GITHUB_OUTPUT, 'utf8').includes(`sarif-file=${realpathSync(join(repo, 'slop.sarif'))}\n`));
+});
+
+test('the SARIF report is written when the score fails the job, relative to the workspace', async (t) => {
+  const { repo, env } = setup(t, {
+    inputs: { INPUT_COMMENT: 'false', 'INPUT_MAX-SCORE': '0', 'INPUT_WORKING-DIRECTORY': 'app', 'INPUT_SARIF-FILE': 'reports/slop.sarif' },
+  });
+  const workspace = makeTempDir(t, 'slop-check-workspace-');
+  mkdirSync(join(workspace, 'reports'));
+  cpSync(repo, join(workspace, 'app'), { recursive: true });
+  const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: workspace }));
+  assert.deepEqual(result, { score: 25, failed: true });
+  const report = realpathSync(join(workspace, 'reports', 'slop.sarif'));
+  assert.equal(JSON.parse(readFileSync(report, 'utf8')).runs[0].results.length, 1);
+  assert.ok(readFileSync(env.GITHUB_OUTPUT, 'utf8').includes(`sarif-file=${report}\n`));
+});
+
+test('SARIF output rejects paths escaping the workspace without writing', async (t) => {
+  const { repo, temp, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+  const outside = join(temp, 'outside.sarif');
+  const symlink = join(repo, 'link.sarif');
+  symlinkSync(outside, symlink, 'file');
+  symlinkSync(temp, join(repo, 'outside-dir'), 'dir');
+  for (const target of [outside, 'link.sarif', 'outside-dir/outside.sarif', 'bad\noutput.sarif']) {
+    env['INPUT_SARIF-FILE'] = target;
+    const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+    assert.equal(existsSync(outside), false);
+    assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), '');
+  }
 });
 
 // A schedule run on main after the empty catch was merged: HEAD is the base, so there is no diff.
