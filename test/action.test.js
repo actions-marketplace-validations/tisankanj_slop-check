@@ -80,6 +80,20 @@ test('Action entry point writes the same SARIF findings as its summary and outpu
   assert.ok(readFileSync(env.GITHUB_OUTPUT, 'utf8').includes(`sarif-file=${realpathSync(join(repo, 'slop.sarif'))}\n`));
 });
 
+test('the SARIF report is written when the score fails the job, relative to the workspace', async (t) => {
+  const { repo, env } = setup(t, {
+    inputs: { INPUT_COMMENT: 'false', 'INPUT_MAX-SCORE': '0', 'INPUT_WORKING-DIRECTORY': 'app', 'INPUT_SARIF-FILE': 'reports/slop.sarif' },
+  });
+  const workspace = makeTempDir(t, 'slop-check-workspace-');
+  mkdirSync(join(workspace, 'reports'));
+  cpSync(repo, join(workspace, 'app'), { recursive: true });
+  const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: workspace }));
+  assert.deepEqual(result, { score: 25, failed: true });
+  const report = realpathSync(join(workspace, 'reports', 'slop.sarif'));
+  assert.equal(JSON.parse(readFileSync(report, 'utf8')).runs[0].results.length, 1);
+  assert.ok(readFileSync(env.GITHUB_OUTPUT, 'utf8').includes(`sarif-file=${report}\n`));
+});
+
 test('SARIF output rejects paths escaping the workspace without writing', async (t) => {
   const { repo, temp, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
   const outside = join(temp, 'outside.sarif');

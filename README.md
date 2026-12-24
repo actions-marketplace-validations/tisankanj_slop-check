@@ -136,12 +136,13 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 | `max-score` | empty | Fail the job when the score is above this whole number from 0 to 100. An empty input uses `maxScore` from `.slopcheckrc.json` if set. With neither limit set, scores do not fail the job. |
 | `fail-on` | empty | Fail the job when any finding is at or above this severity: `high`, `medium` or `low`, whatever the score. An empty input uses `failOn` from `.slopcheckrc.json` if set. Any other value fails the job. |
 | `working-directory` | empty | Folder inside the workspace that holds the repository to check, for a repository checked out with `actions/checkout` `path:`. It does not narrow the check to part of a repository: the whole repository that holds the folder is checked. A path outside the workspace fails the job. |
+| `sarif-file` | empty | Write the results as a SARIF report to this path, for [code scanning](#github-code-scanning-sarif). The path is relative to the workspace, not to `working-directory`, and its folder must exist. A path outside the workspace fails the job. Needs v1.8.0 or later. |
 | `comment` | `true` | Post one PR comment and update it on every push. Use `on-findings` to skip creating a comment on clean PRs while updating earlier reports, or `false` to disable comments. Takes `true`, `false` or `on-findings`, in any case; any other value fails the job. |
 | `annotations` | `true` | Show up to 10 file findings as inline annotations on the diff. When more qualify, the log shows the count. Takes `true` or `false`, in any case; any other value fails the job. |
 | `github-token` | `github.token` | Token used for the comment. |
 
-Outputs: `score`, `findings` (the number of findings) and `label` (for example
-`Mostly human`). Give the step an `id`, such as `id: slop`, to read them in later
+Outputs: `score`, `findings` (the number of findings), `label` (for example
+`Mostly human`) and, when `sarif-file` is set, `sarif-file` (the absolute path of the report). Give the step an `id`, such as `id: slop`, to read them in later
 steps as `${{ steps.slop.outputs.score }}`. Pull requests from forks get a
 read-only token, so they get the job summary but no comment.
 
@@ -598,16 +599,20 @@ jobs:
         id: slop
         with:
           scope: all
+          comment: false
           sarif-file: slop-check.sarif
       - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() && steps.slop.outputs.sarif-file }}
         with:
           sarif_file: ${{ steps.slop.outputs.sarif-file }}
 ```
 
-The Action writes a SARIF file only when `sarif-file` is set, using the results of its existing scan. Its path is relative to the workspace, not `working-directory`. The parent directory must exist.
+`sarif-file` needs v1.8.0 or later; an older version ignores it and uploads nothing. The `if` uploads the report
+also when the score is above `max-score` and the Action fails the job.
 
-With no base and no `--all`, slop-check finds no base branch in the one-commit checkout and the report comes
-out empty. Commit-level findings have no file and line, so they are not in the report.
+With an older version or on another CI system, run `npx @tisankan/slop-check --all --format sarif > slop-check.sarif`
+and upload that file. Without `--all`, slop-check finds no base branch in a one-commit checkout and the report
+comes out empty. Commit-level findings have no file and line, so they are not in the report.
 
 ## FAQ
 
