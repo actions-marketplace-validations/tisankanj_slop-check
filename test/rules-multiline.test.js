@@ -1028,3 +1028,27 @@ describe('Rust strings and nested comments (#253)', () => {
     assert.deepEqual(placeholderLines('a.js', 'run(); /* outer /* inner', '*/', '// your code here'), [3]);
   });
 });
+
+describe('block comments before multiline strings (#365)', () => {
+  function placeholderLines(path, ...texts) {
+    const fileLines = texts.map((text, index) => ({ number: index + 1, text }));
+    return checkFile({ path, lines: fileLines }, new Set(['placeholder-code'])).map((finding) => finding.line);
+  }
+
+  test('tracks multiline strings opened after a closed block comment on the same line', () => {
+    assert.deepEqual(placeholderLines('a.js', '/* sample */ const s = `', '// your code here', '`;', '// your code here'), [4]);
+    assert.deepEqual(placeholderLines('a.go', '/* sample */ const s = `', '// your code here', '`', '// your code here'), [4]);
+    assert.deepEqual(placeholderLines('a.kt', '/* sample */ val s = """', '// your code here', '"""', '// your code here'), [4]);
+    assert.deepEqual(placeholderLines('a.rs', '/* sample */ let s = "', '// your code here', '";', '// your code here'), [4]);
+  });
+
+  test('reads a block comment before a multiline string opener on the same line', () => {
+    assert.deepEqual(placeholderLines('a.js', 'run(); /* your code here */ const s = `', 'x`;', '// your code here'), [1, 3]);
+    assert.deepEqual(placeholderLines('a.go', 'run(); /* your code here */ s := `', 'x`', '// your code here'), [1, 3]);
+    assert.deepEqual(placeholderLines('a.js', 'const s = `/* your code here */', 'x`;', '// your code here'), [3]);
+  });
+
+  test('preserves findings for a closed block comment followed by a line comment', () => {
+    assert.deepEqual(placeholderLines('a.js', '/* note */ load(); // your code here'), [1]);
+  });
+});

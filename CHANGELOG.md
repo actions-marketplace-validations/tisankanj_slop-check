@@ -15,6 +15,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- A multiline string opened after a closed `/* ... */` block comment on the same line is now tracked
+  in JavaScript, Go, Kotlin and Rust, and a block comment before an unclosed multiline string on the
+  same line is now read in JavaScript and Go ([#365](https://github.com/tisankanj/slop-check/issues/365)).
 - Rust: a `//` or `/*` inside a string that runs over several lines, or inside a raw string such as
   `r#"..."#`, is not read as a comment. This part of
   [#253](https://github.com/tisankanj/slop-check/issues/253) also works when an unchanged line opens

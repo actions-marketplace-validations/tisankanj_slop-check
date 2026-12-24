@@ -839,6 +839,13 @@ export function getComment(text, style, extension = '', state = null) {
       return cleanBlockComment(endTrimmed.slice(1, -1).trim());
     }
     if (trimmed.startsWith('/*') || BLOCK_LINE_STAR.test(trimmed)) {
+      // A block comment that closes on this line can be followed by a multiline string opener.
+      if (state && style === 'slash' && trimmed.startsWith('/*')) {
+        const { closeAt } = scanSlashBlock(trimmed, 2, extension);
+        if (closeAt !== -1) {
+          findInlineMarker(trimmed.slice(closeAt + 2), MARKERS[style], extension, state);
+        }
+      }
       return cleanBlockComment(trimmed);
     }
     if (style === 'css') {
@@ -868,7 +875,7 @@ export function getComment(text, style, extension = '', state = null) {
   const blockState = hasBlock && state ? structuredClone(state) : null;
   const index = findInlineMarker(trimmed, marker, extension, state);
   if (index === -1) {
-    return hasBlock && (!state?.quote || extension === 'rs') ? trailingBlockComment(trimmed, extension, blockState) : null;
+    return hasBlock ? trailingBlockComment(trimmed, extension, blockState) : null;
   }
   // Zig `//!` is a doc comment, so its `!` is dropped. Other languages keep their reading.
   const leading = style === 'slash' && extension === 'zig' ? /^[/!#-]+/ : /^[/#-]+/;
