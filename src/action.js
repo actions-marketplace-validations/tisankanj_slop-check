@@ -2,11 +2,11 @@
 // and keeps one PR comment up to date with the score.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, normalize, relative, resolve, sep } from 'node:path';
+import { appendFileSync, constants, lstatSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import { loadConfig } from './config.js';
 import { commitExists, findRepoRoot, headContains, isShallowRepository, SlopCheckError } from './git.js';
-import { formatMarkdown, formatText } from './report.js';
+import { formatMarkdown, formatSarif, formatText } from './report.js';
 import { runCheck } from './run.js';
 
 const MARKER = '<!-- slop-check -->';
@@ -61,6 +61,7 @@ function readInputs(env) {
     comment: comment === 'on-findings' ? comment : parseBooleanInput(comment),
     annotations: parseBooleanInput(env.INPUT_ANNOTATIONS),
     workingDirectory: (env['INPUT_WORKING-DIRECTORY'] || '').trim(),
+    sarifFile: (env['INPUT_SARIF-FILE'] || '').trim(),
     paths: (env.INPUT_PATHS || '')
       .split(/[\n,]/)
       .map((value) => value.trim())
@@ -360,6 +361,32 @@ function resolveWorkingDirectory(cwd, workingDirectory) {
   return { dir: real, folder: inside.split(sep).join('/') };
 }
 
+function writeSarif(cwd, file, result) {
+  const workspace = realpathSync(cwd);
+  const target = resolve(workspace, file);
+  try {
+    const path = resolve(realpathSync(dirname(target)), basename(target));
+    const inside = relative(workspace, path);
+    if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+      throw new SlopCheckError('sarif-file must be inside the workspace');
+    }
+    if (/[\r\n]/.test(path)) {
+      throw new SlopCheckError('sarif-file must not contain a line break');
+    }
+    const existing = lstatSync(path, { throwIfNoEntry: false });
+    if (existing && !existing.isFile()) {
+      throw new SlopCheckError('sarif-file must be a regular file, not a symbolic link or directory');
+    }
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    const flag = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW || 0);
+    writeFileSync(path, formatSarif(result, { version }), { flag });
+    return path;
+  } catch (error) {
+    if (error instanceof SlopCheckError) throw error;
+    throw new SlopCheckError(`cannot write sarif-file "${file}". Ensure its parent folder exists in the workspace.`);
+  }
+}
+
 export async function runAction({ env, fetchFn, cwd }) {
   const inputs = readInputs(env);
   const event = readEvent(env);
@@ -367,6 +394,7 @@ export async function runAction({ env, fetchFn, cwd }) {
   let result;
   let config;
   let folder;
+  let sarifFile;
   try {
     const validMaxScore = Number.isInteger(inputs.maxScore) && inputs.maxScore >= 0 && inputs.maxScore <= 100;
     if (inputs.maxScore !== null && !validMaxScore) {
@@ -423,6 +451,9 @@ export async function runAction({ env, fetchFn, cwd }) {
         'no base branch found in this shallow clone. Use actions/checkout with fetch-depth: 0, or set scope: all to check every file.',
       );
     }
+    if (inputs.sarifFile) {
+      sarifFile = writeSarif(cwd, inputs.sarifFile, result);
+    }
   } catch (error) {
     if (!(error instanceof SlopCheckError)) {
       throw error;
@@ -447,6 +478,7 @@ export async function runAction({ env, fetchFn, cwd }) {
   }
   if (env.GITHUB_OUTPUT) {
     const outputs = [`score=${result.score}`, `findings=${result.findings.length}`, `label=${result.label}`];
+    if (sarifFile) outputs.push(`sarif-file=${sarifFile}`);
     appendFileSync(env.GITHUB_OUTPUT, `${outputs.join('\n')}\n`);
   }
 
