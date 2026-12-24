@@ -1,6 +1,6 @@
 // Runs the enabled rules over one file's added lines.
 
-import { BLOCK_LINE_STAR, PHP_EXTENSIONS, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, tracksMultilineStrings } from './comments.js';
+import { BLOCK_LINE_STAR, PHP_EXTENSIONS, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, scanSlashBlock, tracksMultilineStrings } from './comments.js';
 import { getLanguage, getRuleExtension, isExampleFile, isFixtureFile, isTestFile } from './languages.js';
 import { RULES, withoutJsxTextLines } from './rules.js';
 
@@ -245,7 +245,8 @@ function readComments(lines, style, extension = '') {
   const block = style === 'hash' ? getBlockCommentSyntax(extension) : null;
   const tracksStrings = tracksMultilineStrings(extension);
   let stringState = null;
-  let inBlock = false;
+  // How many block comments are open. Only Rust can have more than one.
+  let blockDepth = 0;
   let inHtmlBlock = false;
   let inPod = false;
   let inEnd = false;
@@ -254,7 +255,7 @@ function readComments(lines, style, extension = '') {
   for (const line of lines) {
     const contiguous = previousNumber !== null && line.number === previousNumber + 1;
     if (!contiguous) {
-      inBlock = false;
+      blockDepth = 0;
       inHtmlBlock = false;
       inPod = false;
       stringState = tracksStrings ? { quote: null, interpolation: [], inBlock: false, heredocs: [], blockDepth: 0 } : null;
@@ -315,9 +316,9 @@ function readComments(lines, style, extension = '') {
       continue;
     }
 
-    if (inBlock) {
+    if (blockDepth) {
       result.push({ comment: cleanBlockLine(line.text), isCommentLine: true, isDoc: false });
-      inBlock = !trimmed.includes('*/');
+      blockDepth = scanSlashBlock(trimmed, 0, extension, blockDepth).depth;
       continue;
     }
     if (inHtmlBlock) {
@@ -330,7 +331,7 @@ function readComments(lines, style, extension = '') {
       continue;
     }
     if (!inString && (style === 'slash' || style === 'css') && trimmed.startsWith('/*')) {
-      inBlock = !trimmed.slice(2).includes('*/');
+      blockDepth = scanSlashBlock(trimmed, 2, extension).depth;
     }
     if (!inString && style === 'html' && trimmed.startsWith('<!--')) {
       inHtmlBlock = findHtmlCommentEnd(trimmed, 4) === -1;
@@ -343,7 +344,7 @@ function readComments(lines, style, extension = '') {
     const starIsCode = starStyle && afterCode && trimmed.startsWith('*') && !trimmed.startsWith('*/');
     const comment = commentOf(starIsCode ? line.text.replace(LEADING_STAR, '$1 ') : line.text, style, extension, stringState);
     if (stringState?.inBlock) {
-      inBlock = true;
+      blockDepth = stringState.inBlock;
       stringState.inBlock = false;
     }
     const markers = {
