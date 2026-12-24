@@ -62,6 +62,26 @@ test('branch, staged and all scans skip generated and vendored paths', (t) => {
   assert.equal(check('branch').ignoredFiles, 0);
 });
 
+test('a Git without check-attr --source still checks the marked files', { skip: process.platform === 'win32' }, (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, '.gitattributes'), '*.js linguist-generated\n');
+  commitFile(dir, 'client.js', 'debugger;\n');
+  const check = () => runCheck({ cwd: dir, mode: 'branch', committedOnly: true });
+  assert.equal(check().ignoredFiles, 1);
+
+  const bin = makeTempDir(t, 'slop-check-old-git-');
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *--source=*) echo "error: unknown option" >&2; exit 129;; esac\nexec "${realGit}" "$@"\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  const path = process.env.PATH;
+  t.after(() => { process.env.PATH = path; });
+  process.env.PATH = `${bin}:${path}`;
+  const result = check();
+  assert.equal(result.ignoredFiles, 0);
+  assert.deepEqual(ruleIds(result), ['debug-leftover']);
+});
+
 test('branch mode finds only lines added on the branch', (t) => {
   const dir = makeRepo(t);
   commitFile(dir, 'old.js', 'debugger;\n');
