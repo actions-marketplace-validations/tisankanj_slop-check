@@ -476,6 +476,44 @@ test('Scala raw strings consume a closing run of quotes without backslash escape
   assert.equal(state.quote, null);
 });
 
+test('Rust raw strings keep markers inside matching hash delimiters', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  assert.equal(getComment('let sample = r##"first', 'slash', 'rs', state), null);
+  assert.equal(getComment('  "# // inside the string', 'slash', 'rs', state), null);
+  assert.equal(getComment('  /* inside the string */', 'slash', 'rs', state), null);
+  assert.equal(getComment('  // inside the string', 'slash', 'rs', state), null);
+  assert.equal(getComment(String.raw`  \"##; // outside the string`, 'slash', 'rs', state), 'outside the string');
+  assert.equal(state.quote, null);
+});
+
+test('Rust raw byte and C strings and zero-hash raw strings close normally', () => {
+  for (const prefix of ['r', 'br', 'cr']) {
+    const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+    assert.equal(getComment(`let sample = ${prefix}"first`, 'slash', 'rs', state), null);
+    assert.equal(getComment('// example marker', 'slash', 'rs', state), null);
+    assert.equal(getComment(String.raw`\"; // outside the string`, 'slash', 'rs', state), 'outside the string');
+    assert.equal(getComment(`let oneline = ${prefix}#"// inside"#; // outside`, 'slash', 'rs', state), 'outside');
+    assert.equal(getComment('// next comment', 'slash', 'rs', state), 'next comment');
+  }
+});
+
+test('Rust ordinary multiline strings still escape quotes', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  assert.equal(getComment('let sample = "first', 'slash', 'rs', state), null);
+  assert.equal(getComment(String.raw`  \" // inside the string`, 'slash', 'rs', state), null);
+  assert.equal(getComment('  // inside the string', 'slash', 'rs', state), null);
+  assert.equal(getComment('  "; // outside the string', 'slash', 'rs', state), 'outside the string');
+  assert.equal(state.quote, null);
+});
+
+test('Rust lifetimes, raw identifiers and character literals do not hide later comments', () => {
+  const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+  assert.equal(getComment("fn example<'a>(name: &'a str) { // lifetime", 'slash', 'rs', state), 'lifetime');
+  assert.equal(getComment("let r#type = '/'; // character", 'slash', 'rs', state), 'character');
+  assert.equal(getComment("let quote = '\\''; // escaped character", 'slash', 'rs', state), 'escaped character');
+  assert.equal(getComment('// real comment', 'slash', 'rs', state), 'real comment');
+});
+
 test('finds a comment written right after code with no space', () => {
   assert.equal(getComment('load();// Added error handling', 'slash', 'js'), 'Added error handling');
   assert.equal(getComment('if (ok) {// Added error handling', 'slash', 'js'), 'Added error handling');

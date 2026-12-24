@@ -57,7 +57,7 @@ function scanBlockComment(text, start, block, initialDepth = 1) {
 }
 
 export function tracksMultilineStrings(extension) {
-  return extension === 'py' || extension === 'jl' || extension === 'java' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
+  return extension === 'py' || extension === 'jl' || extension === 'java' || extension === 'rs' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
     || POWERSHELL_EXTENSIONS.has(extension) || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension);
 }
 
@@ -490,6 +490,7 @@ function readJsxText(text) {
 
 function findInlineMarker(text, marker, extension, state, code) {
   let quote = state?.quote ?? null;
+  let rustRaw = state?.rustRaw ?? false;
   // A line without `<` holds no tag, so it holds no JSX text either.
   const jsx = JSX_EXTENSIONS.has(extension) && text.includes('<') ? readJsxText(text) : null;
   // Each open ${...} expression has its own brace depth; a nested template
@@ -503,7 +504,7 @@ function findInlineMarker(text, marker, extension, state, code) {
     if (quote) {
       // A backslash is plain text in a Go raw string and in shell single quotes.
       const literal = (extension === 'go' && quote === '`') || (quote === "'" && SHELL_EXTENSIONS.has(extension))
-        || (quote === '"""' && RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension));
+        || (quote === '"""' && RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)) || rustRaw;
       if (char === '\\' && !literal) {
         continuedQuote = i === text.length - 1;
         i += 1;
@@ -514,6 +515,7 @@ function findInlineMarker(text, marker, extension, state, code) {
           while (text[i + 1] === '"') i += 1;
         }
         quote = null;
+        rustRaw = false;
       } else if (interpolation && quote === '`' && BACKTICK_EXTENSIONS.has(extension) && extension !== 'go' && text.startsWith('${', i)) {
         interpolation.push(1);
         i += 1;
@@ -563,6 +565,16 @@ function findInlineMarker(text, marker, extension, state, code) {
       continue;
     }
 
+    if (extension === 'rs' && /[rbc]/.test(char) && !/\w/.test(text[i - 1] || '')) {
+      const raw = /^(?:[bc]?r)(#{0,255})"/.exec(text.slice(i));
+      if (raw) {
+        quote = '"' + raw[1];
+        rustRaw = true;
+        i += raw[0].length - 1;
+        continue;
+      }
+    }
+
     if (QUOTES.includes(char)) {
       code?.push('""');
       if (char === "'" && extension === 'rs' && isRustLifetime(text, i)) {
@@ -603,6 +615,7 @@ function findInlineMarker(text, marker, extension, state, code) {
     if (startsHere && !shellWord && (afterSpace || state)) {
       if (state) {
         state.quote = null;
+        if (extension === 'rs') state.rustRaw = false;
         if (jsx && !jsx.openAtEnd) {
           state.jsxBacktick = false;
         }
@@ -637,8 +650,10 @@ function findInlineMarker(text, marker, extension, state, code) {
     // Ruby quotes stay on one line: a quote in a regex such as /["']/ would otherwise
     // hide every comment below it. Shell strings have no such literal, so they carry.
     const multiline = (quote && SHELL_EXTENSIONS.has(extension))
-      || (quote === '`' && BACKTICK_EXTENSIONS.has(extension)) || quote?.length === 3;
+      || (quote === '`' && BACKTICK_EXTENSIONS.has(extension)) || quote?.length === 3
+      || (extension === 'rs' && (quote === '"' || rustRaw));
     state.quote = multiline || (code && continuedQuote) ? quote : null;
+    if (extension === 'rs') state.rustRaw = rustRaw;
     // A backtick skipped in JSX text waits for its partner on a later line only while
     // the text is still open. A line whose elements all closed has seen the whole text
     // node, so a leftover backtick must not swallow the next real template opener.

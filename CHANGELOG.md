@@ -13,6 +13,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   its path, so code scanning does not need a second run
   ([#360](https://github.com/tisankanj/slop-check/pull/360), [@shiwng](https://github.com/shiwng)).
 
+### Fixed
+
+- Rust: keep comment markers inside multiline ordinary and raw strings out of the findings,
+  including when an unchanged line opens the string.
+
 ## [1.7.0] - 2026-12-23
 
 ### Added
