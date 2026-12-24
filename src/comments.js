@@ -56,6 +56,11 @@ function scanBlockComment(text, start, block, initialDepth = 1) {
   return { closeAt: -1, depth };
 }
 
+// Reads on from inside a `/*` comment. Rust nests them, so an inner close does not end the outer one.
+export function scanSlashBlock(text, start, extension, depth = 1) {
+  return scanBlockComment(text, start, { open: '/*', close: '*/', nest: extension === 'rs' }, depth);
+}
+
 export function tracksMultilineStrings(extension) {
   return extension === 'py' || extension === 'jl' || extension === 'java' || extension === 'rs' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
     || POWERSHELL_EXTENSIONS.has(extension) || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension);
@@ -625,16 +630,16 @@ function findInlineMarker(text, marker, extension, state, code) {
 
     if (state && marker === '//' && text.startsWith('/*', i)) {
       code?.push(' ');
-      const end = text.indexOf('*/', i + 2);
-      if (end === -1) {
-        state.inBlock = true;
+      const { closeAt, depth } = scanSlashBlock(text, i + 2, extension);
+      if (closeAt === -1) {
+        state.inBlock = depth;
         break;
       }
-      i = end + 1;
+      i = closeAt + 1;
       continue;
     }
 
-    if ((marker === '//' || marker === '/*') && extension !== 'go' && char === '/' && isRegexStart(text, i)) {
+    if ((marker === '//' || marker === '/*') && extension !== 'go' && extension !== 'rs' && char === '/' && isRegexStart(text, i)) {
       const regexEnd = skipRegexLiteral(text, i);
 
       if (regexEnd !== -1) {
@@ -863,7 +868,7 @@ export function getComment(text, style, extension = '', state = null) {
   const blockState = hasBlock && state ? structuredClone(state) : null;
   const index = findInlineMarker(trimmed, marker, extension, state);
   if (index === -1) {
-    return hasBlock && !state?.quote ? trailingBlockComment(trimmed, extension, blockState) : null;
+    return hasBlock && (!state?.quote || extension === 'rs') ? trailingBlockComment(trimmed, extension, blockState) : null;
   }
   // Zig `//!` is a doc comment, so its `!` is dropped. Other languages keep their reading.
   const leading = style === 'slash' && extension === 'zig' ? /^[/!#-]+/ : /^[/#-]+/;

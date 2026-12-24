@@ -15,8 +15,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
-- Rust: keep comment markers inside multiline ordinary and raw strings out of the findings,
-  including when an unchanged line opens the string.
+- Rust: a `//` or `/*` inside a string that runs over several lines, or inside a raw string such as
+  `r#"..."#`, is not read as a comment. This part of
+  [#253](https://github.com/tisankanj/slop-check/issues/253) also works when an unchanged line opens
+  the string ([#363](https://github.com/tisankanj/slop-check/pull/363),
+  [@shiwng](https://github.com/shiwng)).
 
 ## [1.7.0] - 2026-12-23
 

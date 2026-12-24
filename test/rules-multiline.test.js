@@ -1001,3 +1001,30 @@ test('a PHP # comment on its own line is read like a // comment', () => {
   assert.deepEqual(rulesOf('<?php\n# var_dump($user);'), rulesOf('<?php\n// var_dump($user);'));
   assert.deepEqual(rulesOf('<?php\n#[Get] // Get the user by id\n$user = getUserById($id);'), []);
 });
+
+describe('Rust strings and nested comments (#253)', () => {
+  function placeholderLines(path, ...texts) {
+    const fileLines = texts.map((text, index) => ({ number: index + 1, text }));
+    return checkFile({ path, lines: fileLines }, new Set(['placeholder-code'])).map((finding) => finding.line);
+  }
+
+  test('a quote in a nested block comment does not open a string', () => {
+    assert.deepEqual(placeholderLines('a.rs', '/* outer', '/* inner */', '5" wide', '*/', '// your code here'), [5]);
+    assert.deepEqual(placeholderLines('a.rs', 'run(); /* outer /* inner */ 5" wide', '*/', '// your code here'), [3]);
+    assert.deepEqual(placeholderLines('a.rs', 'run(); /* outer /* inner */ 5" wide */', '// your code here'), [2]);
+  });
+
+  test('a division at the start of a line is not a regex', () => {
+    assert.deepEqual(placeholderLines('a.rs', 'let x = total', '    / parse("a/b");', '// your code here'), [3]);
+  });
+
+  test('reads a block comment on the line that opens a string', () => {
+    assert.deepEqual(placeholderLines('a.rs', 'run(); /* your code here */ let s = "', 'x";', '// your code here'), [1, 3]);
+    assert.deepEqual(placeholderLines('a.rs', 'let s = "/* your code here */', 'x";', '// your code here'), [3]);
+  });
+
+  test('other languages still close a block comment at the first marker', () => {
+    assert.deepEqual(placeholderLines('a.go', '/* outer /* inner', '*/', 'text := `', '// your code here', '`'), []);
+    assert.deepEqual(placeholderLines('a.js', 'run(); /* outer /* inner', '*/', '// your code here'), [3]);
+  });
+});
