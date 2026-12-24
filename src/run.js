@@ -7,7 +7,7 @@ import { tracksMultilineStrings } from './comments.js';
 import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
 import { parseDiff } from './diff.js';
 import { hasGeneratedHeader, hasGoGeneratedHeader } from './generated.js';
-import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, isOverSizeLimit, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
+import { defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, isOverSizeLimit, linguistIgnoredPaths, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
 import { getExtension, getLanguage, getRuleExtension } from './languages.js';
 import { readNotebook } from './notebooks.js';
 import { scoreFindings } from './score.js';
@@ -189,6 +189,8 @@ export function runCheck(options) {
   } else if (options.committedOnly && options.mode === 'branch') {
     revision = 'HEAD';
   }
+  const marked = isStdin ? new Set() : linguistIgnoredPaths(root, files.map(file => file.path), revision);
+  files = files.filter(file => !marked.has(file.path));
   const sources = new Map();
   const readAtRevision = (path) => {
     if (!sources.has(path)) {
@@ -218,7 +220,7 @@ export function runCheck(options) {
   const findings = [];
   const checkedFiles = [];
   const notebookWarnings = [];
-  let ignoredFiles = 0;
+  let ignoredFiles = marked.size;
   for (const file of files) {
     if (isNotebook(file.path)) {
       const notebook = readNotebook(file.path, file.lines);
