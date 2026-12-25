@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync,
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatAnnotations, runAction } from '../src/action.js';
+import { runCheck } from '../src/run.js';
 import { commitFile, git, makeDirtyBranch, makeTempDir } from './helpers.js';
 
 const MARKER = '<!-- slop-check -->';
@@ -116,6 +117,51 @@ function setupMergedSchedule(t, scope) {
   git(repo, 'merge', '-q', '--ff-only', 'feature');
   return { repo, env };
 }
+
+test('baseline input overrides config and the summary counts hidden findings', async (t) => {
+  const { repo, env } = setupMergedSchedule(t, 'all');
+  runCheck({ cwd: repo, mode: 'all', updateBaseline: 'known.json' });
+  mkdirSync(join(repo, 'pkg'));
+  env['INPUT_WORKING-DIRECTORY'] = 'pkg';
+  const config = join(repo, '.slopcheckrc.json');
+  writeFileSync(config, '{"baseline":"known.json"}');
+  env['INPUT_MAX-SCORE'] = '0';
+  const check = () => runAction({ env, cwd: repo, fetchFn: fakeFetch([]).fetchFn });
+  assert.deepEqual(await quietly(check), { score: 0, failed: false });
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /Baseline hid 1 finding\./);
+  writeFileSync(config, '{"baseline":"missing.json"}');
+  env.INPUT_BASELINE = 'known.json';
+  assert.deepEqual(await quietly(check), { score: 0, failed: false });
+  writeFileSync(join(repo, 'broken.json'), '{');
+  for (const file of ['', 'broken.json']) {
+    env.INPUT_BASELINE = file;
+    const { result, output } = await captureStdout(check);
+    assert.equal(result.exitCode, 2);
+    assert.match(output, /::error::.*baseline.*(missing|broken)\.json/);
+  }
+});
+
+test('baseline input cannot follow a directory link outside the checkout', async (t) => {
+  const { repo, env } = setupMergedSchedule(t, 'all');
+  const outside = makeTempDir(t, 'slop-check-outside-');
+  writeFileSync(join(outside, 'known.json'), '{"version":1,"findings":[]}');
+  symlinkSync(outside, join(repo, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+  env.INPUT_BASELINE = 'link/known.json';
+  const { result, output } = await captureStdout(() => runAction({ env, cwd: repo }));
+  assert.equal(result.exitCode, 2);
+  assert.match(output, /baseline.*inside the repository/);
+});
+
+test('baseline config is ignored on a PR diff but an explicit input is an error', async (t) => {
+  const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+  writeFileSync(join(repo, '.slopcheckrc.json'), '{"baseline":"missing.json"}');
+  const check = () => runAction({ env, cwd: repo, fetchFn: fakeFetch([]).fetchFn });
+  assert.deepEqual(await quietly(check), { score: 25, failed: false });
+  env.INPUT_BASELINE = 'known.json';
+  const { result, output } = await captureStdout(check);
+  assert.equal(result.exitCode, 2);
+  assert.match(output, /baseline.*scope.*all/);
+});
 
 test('scope all checks every tracked file on a schedule run', async (t) => {
   const { repo, env } = setupMergedSchedule(t, 'all');

@@ -133,6 +133,7 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 | --- | --- | --- |
 | `paths` | empty | Path or glob inside the repository to check, one per line or comma separated. Relative paths are read from `working-directory`, giving each package in a monorepo its own score and `max-score`. Empty checks the whole repository. |
 | `scope` | `diff` | What to check. `diff` checks the changes since the base, as on a pull request. `all` checks every tracked file, which a `schedule` or `workflow_dispatch` run needs, since there is no diff there. |
+| `baseline` | empty | With `scope: all`, hide findings recorded in this file relative to the repository root. An empty input uses `baseline` from `.slopcheckrc.json`. |
 | `max-score` | empty | Fail the job when the score is above this whole number from 0 to 100. An empty input uses `maxScore` from `.slopcheckrc.json` if set. With neither limit set, scores do not fail the job. |
 | `fail-on` | empty | Fail the job when any finding is at or above this severity: `high`, `medium` or `low`, whatever the score. An empty input uses `failOn` from `.slopcheckrc.json` if set. Any other value fails the job. |
 | `working-directory` | empty | Folder inside the workspace that holds the repository to check, for a repository checked out with `actions/checkout` `path:`. It does not narrow the check to part of a repository: the whole repository that holds the folder is checked. A path outside the workspace fails the job. |
@@ -271,7 +272,7 @@ also why AI credit lines in commits are off by default: many teams require them.
 
 ## Config
 
-Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A broken config (bad JSON, a non-object, or an invalid `maxScore` or `failOn`) is a usage error: slop-check exits `2` instead of running with defaults. Unknown keys, unknown rule names, and a wrong type for `rules`, `ignore` or `overrides` only give a warning.
+Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A broken config (bad JSON, a non-object, or an invalid `baseline`, `maxScore` or `failOn`) is a usage error: slop-check exits `2` instead of running with defaults. Unknown keys, unknown rule names, and a wrong type for `rules`, `ignore` or `overrides` only give a warning.
 
 ```json
 {
@@ -347,7 +348,16 @@ and prints the full report. A score limit still applies to that run, so it can
 exit `1` after the file is saved. After a merge conflict in the file, delete it
 and record it again.
 
-These are command line flags. The GitHub Action does not read a baseline yet.
+To use the same file for every full check, add `"baseline": ".slop-baseline.json"`
+to `.slopcheckrc.json`. The path is relative to the repository root, even when
+you run from a subfolder. `--baseline` overrides it and `--update-baseline`
+ignores it.
+
+The GitHub Action reads the same setting with `scope: all` and shows how many
+findings the baseline hid in the job summary. To choose a different file for
+one workflow, set the `baseline` input to its path inside the repository.
+With `scope: diff`, the Action ignores the config key and rejects a non-empty
+`baseline` input. A missing or invalid baseline fails the full check.
 
 ## Git pre-commit hook
 
@@ -570,7 +580,7 @@ picks; `--fail-on high` catches that case, and leaves the low rules alone.
 Exit codes: `0` done, `1` score above `--max-score` or a finding at or above `--fail-on`, `2` usage, git error, or a broken `.slopcheckrc.json`.
 
 `--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, skippedLarge, addedLines, findings }`,
-and `baselined`, the number of hidden findings, when `--baseline` is used.
+and `baselined`, the number of hidden findings, when a baseline is read.
 `maxScore` is the active score limit (`number` or `null`), `failOn` is the active severity
 level (`"high"`, `"medium"`, `"low"` or `null`), and `passed` is `true` when the score does
 not exceed `maxScore` and no finding is at or above `failOn`. Each finding has `rule`, `weight`, `message`, and either `file`
