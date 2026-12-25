@@ -26,8 +26,9 @@ export function openBaseline({ cwd, mode, baseline, updateBaseline }) {
   if (baseline !== undefined && updateBaseline !== undefined) {
     throw new SlopCheckError('use --baseline or --update-baseline, not both');
   }
-  if (mode === 'commit-msg') {
-    throw new SlopCheckError('a baseline only applies to file findings');
+  // A diff shows added lines only, so an old copy of a line cannot be told from a new one.
+  if (mode !== 'all') {
+    throw new SlopCheckError('--baseline and --update-baseline only work with --all');
   }
   const path = resolve(cwd, baseline ?? updateBaseline);
   const updating = updateBaseline !== undefined;
@@ -53,8 +54,12 @@ export function openBaseline({ cwd, mode, baseline, updateBaseline }) {
       this.hidden += 1;
       return true;
     },
-    save() {
+    save(fileCount) {
       if (!updating) return;
+      // A typo in `--path` would otherwise empty a good baseline.
+      if (fileCount === 0) {
+        throw new SlopCheckError(`no files were checked, so baseline ${path} was not saved`);
+      }
       try {
         writeFileSync(path, JSON.stringify({ version: 1, findings: findings.sort() }, null, 2) + '\n');
       } catch (error) {

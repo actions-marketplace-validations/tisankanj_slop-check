@@ -340,9 +340,14 @@ copy still raises a finding. The text report shows how many findings were
 hidden, and `--json` includes that count in `baselined`. Both `--max-score`
 and `--fail-on` check the remaining findings.
 
-Use the same scope for both runs. A diff alone cannot count unchanged copies.
-Commit messages are never filtered. Running `--update-baseline` again replaces
-the recorded list with the current file findings and prints the full report.
+Both flags need `--all`, since a diff cannot tell an old copy of a line from a
+new one. Use the same `--path` and `--ignore` values for both runs. Running
+`--update-baseline` again replaces the recorded list with the current findings
+and prints the full report. A score limit still applies to that run, so it can
+exit `1` after the file is saved. After a merge conflict in the file, delete it
+and record it again.
+
+These are command line flags. The GitHub Action does not read a baseline yet.
 
 ## Git pre-commit hook
 
@@ -522,8 +527,8 @@ slop-check [base]          check the current branch against base
   --staged                 check staged changes only
   --commit-msg <file>      check a commit message file (for a commit-msg hook)
   --all                    check every tracked file
-  --baseline <file>        hide findings recorded in a baseline
-  --update-baseline <file> save current file findings as a baseline
+  --baseline <file>        with --all, hide findings recorded in a baseline
+  --update-baseline <file> with --all, save the current findings as a baseline
   --no-untracked           skip untracked files in branch mode
   --stdin                  read a unified diff from standard input
   --json                   print JSON instead of text
@@ -564,7 +569,8 @@ picks; `--fail-on high` catches that case, and leaves the low rules alone.
 
 Exit codes: `0` done, `1` score above `--max-score` or a finding at or above `--fail-on`, `2` usage, git error, or a broken `.slopcheckrc.json`.
 
-`--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, skippedLarge, addedLines, findings }`.
+`--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, skippedLarge, addedLines, findings }`,
+and `baselined`, the number of hidden findings, when `--baseline` is used.
 `maxScore` is the active score limit (`number` or `null`), `failOn` is the active severity
 level (`"high"`, `"medium"`, `"low"` or `null`), and `passed` is `true` when the score does
 not exceed `maxScore` and no finding is at or above `failOn`. Each finding has `rule`, `weight`, `message`, and either `file`

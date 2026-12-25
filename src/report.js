@@ -59,6 +59,11 @@ export function countBySeverity(findings) {
   return `${high} high, ${medium} medium, ${low} low.`;
 }
 
+function baselineNote(result) {
+  if (result.baselined === undefined) return [];
+  return [`Baseline hid ${result.baselined} ${result.baselined === 1 ? 'finding' : 'findings'}.`];
+}
+
 export function formatText(result, options) {
   const useColor = options.color;
   const fileWord = result.files === 1 ? 'file' : 'files';
@@ -70,14 +75,12 @@ export function formatText(result, options) {
     ? `${result.addedLines} ${lineWord}`
     : `${result.files} ${fileWord}, ${result.addedLines} ${lineWord}`;
   const out = [`slop-check  ${describeScope(result)}  ${counts}`, ''];
-  if (result.baselined !== undefined) {
-    out.push(`Baseline hid ${result.baselined} ${result.baselined === 1 ? 'finding' : 'findings'}.`);
-  }
 
   if (result.addedLines === 0 && result.findings.length === 0) {
     // The Action, --stdin and --commit-msg have no --all mode to suggest (#91, #193, #45).
     const showAllHint = options.allHint !== false && result.mode !== 'stdin' && result.mode !== 'commit-msg';
     out.push(showAllHint ? 'Nothing to check. Use --all to check every tracked file.' : 'Nothing to check.');
+    out.push(...baselineNote(result));
     if (result.ignoredFiles > 0) {
       out.push(`${result.ignoredFiles} ${result.ignoredFiles === 1 ? 'file' : 'files'} skipped by file markers or Git attributes.`);
     }
@@ -123,6 +126,7 @@ export function formatText(result, options) {
   const scoreText = paint(`Slop score: ${result.score}/100  ${result.label}`, SCORE_COLORS[result.color], useColor);
   const summary = result.findings.length === 0 ? 'No slop found.' : countBySeverity(result.findings);
   out.push(scoreText, `${summary}  Run with --badge to add it to your README.`);
+  out.push(...baselineNote(result));
   if (result.skippedLarge > 0) {
     out.push(`${result.skippedLarge} ${result.skippedLarge === 1 ? 'file' : 'files'} skipped: over 1 MiB.`);
   }

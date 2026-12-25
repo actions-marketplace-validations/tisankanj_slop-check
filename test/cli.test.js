@@ -1074,6 +1074,7 @@ test('--baseline filters before both gates and reports the hidden count', (t) =>
   const text = run(dir, args);
   assert.equal(text.code, 0, text.stderr);
   assert.match(text.stdout, /Baseline hid 1 finding\./);
+  assert.match(run(dir, ['--all', '--path', 'typo', '--baseline', file]).stdout, /Nothing to check\..*\nBaseline hid 0 findings\./);
   const clean = JSON.parse(run(dir, [...args, '--json']).stdout);
   assert.equal(clean.score, 0);
   assert.equal(clean.baselined, 1);
@@ -1086,6 +1087,33 @@ test('--baseline filters before both gates and reports the hidden count', (t) =>
   assert.equal(JSON.parse(changed.stdout).baselined, 0);
   assert.match(changed.stderr, /--fail-on/);
   assert.match(changed.stderr, /--max-score/);
+  // The count is part of the summary, not the first line of the findings.
+  assert.match(run(dir, args).stdout, /all tracked files.*\n\nb\.js\n[\s\S]*Slop score.*\n.*\nBaseline hid 0 findings\./);
+});
+
+test('--update-baseline saves the file even when the run is over the limit', (t) => {
+  const dir = makeDirtyBranch(t);
+  const file = '.slop-baseline.json';
+  assert.equal(run(dir, ['--all', '--update-baseline', file, '--max-score', '0']).code, 1);
+  assert.equal(run(dir, ['--all', '--baseline', file, '--max-score', '0']).code, 0);
+});
+
+test('the baseline flags need --all and a run that checked something', (t) => {
+  const dir = makeDirtyBranch(t);
+  const file = '.slop-baseline.json';
+  run(dir, ['--all', '--update-baseline', file]);
+  const saved = readFileSync(join(dir, file), 'utf8');
+  for (const flag of ['--baseline', '--update-baseline']) {
+    for (const args of [[], ['--staged'], ['--stdin'], ['--commit-msg', 'b.js']]) {
+      const result = run(dir, [flag, file, ...args]);
+      assert.equal(result.code, 2);
+      assert.match(result.stderr, /only work with --all/);
+    }
+  }
+  const typo = run(dir, ['--all', '--path', 'typo', '--update-baseline', file]);
+  assert.equal(typo.code, 2);
+  assert.match(typo.stderr, /no files were checked/);
+  assert.equal(readFileSync(join(dir, file), 'utf8'), saved);
 });
 
 test('baseline errors are actionable and never replace unrelated files', (t) => {

@@ -19,8 +19,8 @@ Options:
   --staged                 check staged changes only
   --commit-msg <file>      check a commit message file (for a commit-msg hook)
   --all                    check every tracked file
-  --baseline <file>        hide findings recorded in a baseline
-  --update-baseline <file> save current file findings as a baseline
+  --baseline <file>        with --all, hide findings recorded in a baseline
+  --update-baseline <file> with --all, save the current findings as a baseline
   --no-untracked           skip untracked files in branch mode
   --stdin                  read a unified diff from standard input
   --json                   print JSON instead of text

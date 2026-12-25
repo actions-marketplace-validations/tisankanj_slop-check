@@ -274,7 +274,7 @@ export function runCheck(options) {
   }
 
   const addedLines = countScannedLines(checkedFiles);
-  baseline?.save();
+  baseline?.save(checkedFiles.length);
   const score = scoreFindings(findings, addedLines);
   return {
     base: base ? base.name : null,
