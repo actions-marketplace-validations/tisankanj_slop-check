@@ -691,7 +691,7 @@ function readAddedLineData(file, info, needsCode) {
   return useSource ? file.lines.map(({ number }) => data[number - 1]) : data;
 }
 
-export function checkFile(file, allEnabled) {
+export function checkFile(file, allEnabled, baseline, path = file.path) {
   const language = getLanguage(file.path);
   if (!language) {
     return [];
@@ -768,6 +768,7 @@ export function checkFile(file, allEnabled) {
         continue;
       }
       if (contexts.some((ctx) => rule.check(ctx))) {
+        if (baseline?.hides(rule.id, path, line.text)) continue;
         findings.push({ rule: rule.id, weight: rule.weight, message: rule.messageFor?.(activeInfo) ?? rule.message, file: file.path, line: line.number });
       }
     }

@@ -19,6 +19,8 @@ Options:
   --staged                 check staged changes only
   --commit-msg <file>      check a commit message file (for a commit-msg hook)
   --all                    check every tracked file
+  --baseline <file>        hide findings recorded in a baseline
+  --update-baseline <file> save current file findings as a baseline
   --no-untracked           skip untracked files in branch mode
   --stdin                  read a unified diff from standard input
   --json                   print JSON instead of text
@@ -39,6 +41,8 @@ const OPTIONS = {
   staged: { type: 'boolean' },
   'commit-msg': { type: 'boolean' },
   all: { type: 'boolean' },
+  baseline: { type: 'string' },
+  'update-baseline': { type: 'string' },
   'no-untracked': { type: 'boolean' },
   stdin: { type: 'boolean' },
   json: { type: 'boolean' },
@@ -129,7 +133,7 @@ function parseMaxScore(value) {
   return number;
 }
 
-const VALUE_OPTIONS = new Set(['--max-score', '--ignore', '--fail-on']);
+const VALUE_OPTIONS = new Set(['--max-score', '--ignore', '--fail-on', '--baseline', '--update-baseline']);
 
 // `--commit-msg` takes the file as a positional so pre-commit can run
 // `slop-check --commit-msg <user-args...> <file>`, while still allowing
@@ -307,6 +311,7 @@ function main() {
   }
   const diffText = flags.stdin ? readFileSync(0, 'utf8') : undefined;
   const result = runCheck({
+    baseline: flags.baseline, updateBaseline: flags['update-baseline'],
     cwd: process.cwd(), mode, ref: positionals[0], commitMsg: commitMsgFile, config, diffText,
     paths: flags.path, untracked: !flags['no-untracked'], notebooks: flags.format !== 'gitlab' && flags.format !== 'sarif',
   });

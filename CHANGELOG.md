@@ -7,6 +7,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Added
 
+- The CLI can record existing findings with `--update-baseline` and check only
+  new findings with `--baseline` ([#277](https://github.com/tisankanj/slop-check/issues/277)).
 - Files that `.gitattributes` marks `linguist-generated` or `linguist-vendored` are skipped
   ([#359](https://github.com/tisankanj/slop-check/pull/359), [@shiwng](https://github.com/shiwng)).
 - Action: `sarif-file` writes the results of the check as a SARIF report, and the `sarif-file` output has

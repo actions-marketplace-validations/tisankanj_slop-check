@@ -70,6 +70,9 @@ export function formatText(result, options) {
     ? `${result.addedLines} ${lineWord}`
     : `${result.files} ${fileWord}, ${result.addedLines} ${lineWord}`;
   const out = [`slop-check  ${describeScope(result)}  ${counts}`, ''];
+  if (result.baselined !== undefined) {
+    out.push(`Baseline hid ${result.baselined} ${result.baselined === 1 ? 'finding' : 'findings'}.`);
+  }
 
   if (result.addedLines === 0 && result.findings.length === 0) {
     // The Action, --stdin and --commit-msg have no --all mode to suggest (#91, #193, #45).
@@ -240,6 +243,7 @@ export function formatJson(result, options = {}) {
     mode: result.mode,
     files: result.files,
     skippedLarge: result.skippedLarge ?? 0,
+    baselined: result.baselined,
     addedLines: result.addedLines,
     findings: result.findings,
   };

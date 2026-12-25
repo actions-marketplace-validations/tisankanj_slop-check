@@ -28,7 +28,7 @@ test('--version prints the package version', () => {
 test('--help lists every flag', () => {
   const { stdout, code } = run(tmpdir(), ['--help']);
   assert.equal(code, 0);
-  for (const flag of ['--staged', '--all', '--stdin', '--commit-msg', '--json', '--badge', '--format', '--max-score', '--fail-on', '--ignore', '--list-rules', '--explain', '--no-color', '--help', '--version']) {
+  for (const flag of ['--staged', '--all', '--baseline', '--update-baseline', '--stdin', '--commit-msg', '--json', '--badge', '--format', '--max-score', '--fail-on', '--ignore', '--list-rules', '--explain', '--no-color', '--help', '--version']) {
     assert.ok(stdout.includes(flag), flag);
   }
 });
@@ -1061,4 +1061,49 @@ test('--no-untracked skips untracked files in branch mode while default includes
 
   const help = run(dir, ['--help']);
   assert.match(help.stdout, /--no-untracked/);
+});
+
+test('--baseline filters before both gates and reports the hidden count', (t) => {
+  const dir = makeDirtyBranch(t);
+  const file = '.slop-baseline.json';
+  const update = run(dir, ['--all', '--update-baseline', file]);
+  assert.equal(update.code, 0, update.stderr);
+  assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /catch/);
+
+  const args = ['--all', '--baseline', file, '--max-score', '0', '--fail-on', 'high'];
+  const text = run(dir, args);
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stdout, /Baseline hid 1 finding\./);
+  const clean = JSON.parse(run(dir, [...args, '--json']).stdout);
+  assert.equal(clean.score, 0);
+  assert.equal(clean.baselined, 1);
+  assert.equal(clean.passed, true);
+  assert.deepEqual(clean.findings, []);
+
+  writeFileSync(join(dir, 'b.js'), 'try {} catch (e) {}\n');
+  const changed = run(dir, [...args, '--json']);
+  assert.equal(changed.code, 1);
+  assert.equal(JSON.parse(changed.stdout).baselined, 0);
+  assert.match(changed.stderr, /--fail-on/);
+  assert.match(changed.stderr, /--max-score/);
+});
+
+test('baseline errors are actionable and never replace unrelated files', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, 'bad.json'), '{"version":1,"findings":["bad"]}');
+  for (const args of [
+    ['--baseline', 'missing.json'],
+    ['--baseline', 'bad.json'],
+    ['--update-baseline', 'missing/out.json'],
+    ['--baseline', 'clean.js'],
+    ['--update-baseline', 'clean.js'],
+    ['--baseline', 'a', '--update-baseline', 'b'],
+  ]) {
+    const result = run(dir, ['--all', ...args]);
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /baseline/i);
+    assert.doesNotMatch(result.stderr, /const a = 1/);
+    assert.doesNotMatch(result.stderr, /\n +at /);
+  }
+  assert.equal(readFileSync(join(dir, 'clean.js'), 'utf8'), 'const a = 1;\n');
 });
