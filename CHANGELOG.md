@@ -17,6 +17,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- A string that runs over several lines is tracked when it opens right after a block comment, in every
+  language where such strings are read. A block comment before a string that stays open is read in
+  JavaScript, Go, Kotlin and Java too, and nested block comments end at the right marker in Kotlin and
+  Scala ([#366](https://github.com/tisankanj/slop-check/pull/366),
+  [@volkan-creator](https://github.com/volkan-creator)).
 - Rust: a `//` or `/*` inside a string that runs over several lines, or inside a raw string such as
   `r#"..."#`, is not read as a comment. This part of
   [#253](https://github.com/tisankanj/slop-check/issues/253) also works when an unchanged line opens
