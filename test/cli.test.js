@@ -133,6 +133,27 @@ test('--badge prints only the badge', (t) => {
   );
 });
 
+test('FORCE_COLOR enables colour in a pipe unless explicitly disabled', (t) => {
+  const dir = makeDirtyBranch(t);
+  const forced = { FORCE_COLOR: '1' };
+  const plain = run(dir, [], { FORCE_COLOR: '' }).stdout;
+  assert.ok(!plain.includes('\x1b['));
+  for (const value of ['1', '0', 'yes']) {
+    assert.ok(run(dir, [], { FORCE_COLOR: value }).stdout.includes('\x1b['), value);
+  }
+  assert.equal(run(dir, ['--no-color'], forced).stdout, plain);
+  assert.equal(run(dir, [], { ...forced, NO_COLOR: '1' }).stdout, plain);
+});
+
+test('FORCE_COLOR leaves non-text reports uncoloured', (t) => {
+  const dir = makeDirtyBranch(t);
+  for (const args of [['--json'], ['--badge'], ['--format', 'gitlab'], ['--format', 'sarif'], ['--format', 'markdown']]) {
+    const { code, stdout } = run(dir, args, { FORCE_COLOR: '1' });
+    assert.equal(code, 0);
+    assert.ok(!stdout.includes('\x1b['), args.join(' '));
+  }
+});
+
 test('NO_COLOR and --no-color turn colour off', (t) => {
   assert.ok(!run(makeDirtyBranch(t), [], { NO_COLOR: '1' }).stdout.includes('\x1b['));
   assert.ok(!run(makeDirtyBranch(t), ['--no-color']).stdout.includes('\x1b['));

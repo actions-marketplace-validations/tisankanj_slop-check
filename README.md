@@ -550,7 +550,9 @@ slop-check [base]          check the current branch against base
   --path <path>            check only this file or folder, or a glob (repeatable)
   --list-rules             print every rule with its weight and status (supports --json)
   --explain <rule>         explain a rule with examples
-  --no-color               plain output (NO_COLOR is also respected)
+  --no-color               disable colour (also set by NO_COLOR)
+                           Non-empty FORCE_COLOR enables colour in pipes
+                           unless --no-color or NO_COLOR disables it.
   -h, --help               show help
   -v, --version            show the version
 ```
