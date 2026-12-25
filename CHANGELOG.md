@@ -7,6 +7,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Added
 
+- `empty-catch` flags empty catch-all handlers in PowerShell scripts and modules, and in Swift.
+
 - A non-empty `FORCE_COLOR` enables colour in piped text reports.
   `--no-color` and `NO_COLOR` still take precedence
   ([#405](https://github.com/tisankanj/slop-check/pull/405), [@k48561276-a11y](https://github.com/k48561276-a11y)).

@@ -318,10 +318,11 @@ const BUZZWORDS = [
   /\bnavigat(?:e|ing) the complexities\b/i,
 ];
 
-// `catch {}` without a name and `except ImportError: pass` are deliberate choices
-// in human code, so only a named catch or a broad Python except counts.
+// In JavaScript, a catch without a binding can discard the error on purpose.
 const EMPTY_CATCH_SAME_LINE = /(?<!\.\s*)\bcatch\s*\(([^)]*)\)\s*\{\s*\}/;
 const CATCH_OPENS_BLOCK = /(?<!\.\s*)\bcatch\s*\(([^)]*)\)\s*\{\s*$/;
+const POWERSHELL_BROAD_CATCH = /(?:^|\})\s*catch\s*(?=\{|$)/i;
+const SWIFT_BROAD_CATCH = /(?:^|\})\s*catch(?:\s+let\s+[A-Za-z_]\w*)?\s*(?=\{|$)/;
 const CATCH_NO_BRACE = /(?<!\.\s*)\bcatch\s*\(([^)]*)\)\s*$/;
 const PROMISE_CATCH_OPENS = String.raw`(?:\)\s*\??|^\s*)\.\s*catch\s*\(\s*(?:async\s*)?(?:(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>|function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^()]*\))\s*\{`;
 const EMPTY_PROMISE_CATCH = new RegExp(String.raw`${PROMISE_CATCH_OPENS}\s*\}\s*,?\s*\)`);
@@ -690,12 +691,26 @@ function isDeliberateCatchName(params, ext) {
   return name === 'ignore' || name === 'ignored' || name.startsWith('_');
 }
 
+function emptyBroadCatch(ctx, code, pattern) {
+  const header = pattern.exec(code);
+  if (!header || ctx.startsInString || ctx.comment != null) return false;
+  // Keep comments in the body: even an otherwise empty handler can explain itself.
+  const body = [code.slice(header.index + header[0].length), ...ctx.lookahead.map((line) => line.text)];
+  return /^\s*\{\s*\}/.test(body.join('\n'));
+}
+
 function isEmptyCatch(ctx) {
   if (ctx.isCommentLine) {
     return false;
   }
   const code = withoutStrings(ctx.text);
   const nextLine = ctx.next ? ctx.next.text.trim() : '';
+  if (ctx.file.extension === 'ps1' || ctx.file.extension === 'psm1') {
+    return emptyBroadCatch(ctx, code, POWERSHELL_BROAD_CATCH);
+  }
+  if (ctx.file.extension === 'swift') {
+    return emptyBroadCatch(ctx, code, SWIFT_BROAD_CATCH);
+  }
   if (ctx.file.extension === 'py') {
     return PYTHON_EXCEPT_PASS.test(code) || (PYTHON_BROAD_EXCEPT_OPENS.test(code) && nextLine === 'pass');
   }
