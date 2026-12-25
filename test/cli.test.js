@@ -14,7 +14,8 @@ function run(cwd, args, env = {}, input = undefined) {
   const result = spawnSync(process.execPath, [BIN, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '', ...env },
+    // The test runner sets FORCE_COLOR in a terminal, and these tests compare plain text.
+    env: { ...process.env, NO_COLOR: '', FORCE_COLOR: undefined, ...env },
     input,
   });
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
