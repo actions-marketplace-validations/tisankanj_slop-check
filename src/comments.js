@@ -680,16 +680,25 @@ function lastNonEmpty(items) {
   return '';
 }
 
-function scanHashLine(text, extension, state) {
+function scanHashLine(line, extension, state) {
   const block = getBlockCommentSyntax(extension);
   const isPowerShell = POWERSHELL_EXTENSIONS.has(extension);
   let quote = state?.quote ?? null;
+  const text = line.trimStart();
+  let i = 0;
+  if (isPowerShell && quote?.endsWith('@')) {
+    // A here-string terminator must start in column one. Code can follow it.
+    if (!line.startsWith(quote)) {
+      return { comment: null, comments: [], codeText: line, isCommentLine: false, sawBlock: false };
+    }
+    i = quote.length;
+    quote = null;
+  }
   let blockDepth = state?.blockDepth ?? 0;
   const comments = [];
   const codeParts = [];
   let codeStart = 0;
   let sawBlock = false;
-  let i = 0;
 
   if (blockDepth > 0) {
     const { closeAt, depth } = scanBlockComment(text, 0, block, blockDepth);
@@ -730,6 +739,11 @@ function scanHashLine(text, extension, state) {
     if (isPowerShell && char === '`') {
       i += 1;
       continue;
+    }
+
+    if (state && isPowerShell && char === '@' && /^@["'][ \t]*$/.test(text.slice(i))) {
+      quote = text[i + 1] + '@';
+      break;
     }
 
     if (QUOTES.includes(char)) {
@@ -783,7 +797,7 @@ function scanHashLine(text, extension, state) {
     codeParts.push(text.slice(codeStart));
   }
   if (state) {
-    state.quote = quote?.length === 3 ? quote : null;
+    state.quote = quote?.length > 1 ? quote : null;
     state.blockDepth = blockDepth;
   }
 
@@ -799,7 +813,7 @@ export function readHashBlockLine(text, extension, state) {
   if (!state.quote && !state.blockDepth && trimmed.startsWith('#!')) {
     return { comment: null, isCommentLine: false, isDoc: false };
   }
-  const { comment, comments, codeText, isCommentLine, sawBlock } = scanHashLine(trimmed, extension, state);
+  const { comment, comments, codeText, isCommentLine, sawBlock } = scanHashLine(text, extension, state);
   const entry = { comment, comments, isCommentLine, isDoc: false };
   if (sawBlock && !isCommentLine) {
     entry.text = codeText;
@@ -872,7 +886,7 @@ export function getComment(text, style, extension = '', state = null) {
     return null;
   }
   if (style === 'hash' && getBlockCommentSyntax(extension)) {
-    return scanHashLine(trimmed, extension, state).comment;
+    return scanHashLine(text, extension, state).comment;
   }
 
   const marker = MARKERS[style];

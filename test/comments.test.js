@@ -198,6 +198,28 @@ test('finds PowerShell line and <# #> block comments', () => {
   assert.equal(getComment('#!/usr/bin/env pwsh', 'hash', 'ps1'), null);
 });
 
+test('PowerShell here-strings end only at a matching terminator in column one', () => {
+  for (const [extension, quote, other] of [['ps1', '"', "'"], ['psm1', "'", '"']]) {
+    const state = { quote: null, blockDepth: 0 };
+    const read = (line) => getComment(line, 'hash', extension, state);
+    assert.equal(read('$example = @' + quote + '  '), null);
+    assert.equal(read('# your code here'), null);
+    assert.equal(read(other + '@'), null);
+    assert.equal(read('  ' + quote + '@'), null);
+    assert.equal(read('<# not a block'), null);
+    assert.equal(read(quote + '@ # after'), 'after');
+    assert.equal(read('# your code here'), 'your code here');
+  }
+});
+
+test('PowerShell lookalikes do not hide later comments', () => {
+  for (const line of ['# @"', '<# @" #>', '$s = "user@"', '$s = @"text"@', 'Write-Host `@"']) {
+    const state = { quote: null, blockDepth: 0 };
+    getComment(line, 'hash', 'ps1', state);
+    assert.equal(getComment('# real comment', 'hash', 'ps1', state), 'real comment', line);
+  }
+});
+
 test('finds Julia line and nested #= =# block comments', () => {
   assert.equal(getComment('# ... existing code ...', 'hash', 'jl'), '... existing code ...');
   assert.equal(getComment('#= ... existing code ... =#', 'hash', 'jl'), '... existing code ...');

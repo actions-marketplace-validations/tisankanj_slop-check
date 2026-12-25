@@ -865,6 +865,21 @@ describe('Zig, Solidity, PowerShell and Julia comments (#195)', () => {
     );
   });
 
+  test('PowerShell here-strings keep comment examples out of the findings', () => {
+    const findings = checkFile({
+      path: 'module.psm1',
+      lines: lines(
+        '<# example #> $template = @"',
+        '# your code here',
+        '  "@',
+        '# your code here',
+        '"@',
+        '# your code here',
+      ).map(([number, text]) => ({ number, text })),
+    }, DEFAULT_RULES);
+    assert.deepEqual(findings.map((f) => [f.rule, f.line]), [['placeholder-code', 6]]);
+  });
+
   test('reads PowerShell <# ... #> blocks and code after them', () => {
     const psFindings = checkFile({
       path: 'Cart.ps1',

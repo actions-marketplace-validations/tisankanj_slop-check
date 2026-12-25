@@ -18,6 +18,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- PowerShell here-strings in `.ps1` and `.psm1` files no longer turn lines beginning with
+  `#` or `<#` into comment findings ([#253](https://github.com/tisankanj/slop-check/issues/253)).
 - A string that runs over several lines is tracked when it opens right after a block comment, in every
   language where such strings are read. A block comment before a string that stays open is read in
   JavaScript, Go, Kotlin and Java too, and nested block comments end at the right marker in Kotlin and
