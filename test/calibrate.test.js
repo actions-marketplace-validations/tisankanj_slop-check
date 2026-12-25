@@ -25,7 +25,8 @@ const SCRIPT = fileURLToPath(new URL('../scripts/calibrate.js', import.meta.url)
 function runScript(args) {
   const result = spawnSync(process.execPath, [SCRIPT, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '1' },
+    // Node warns on stderr when both variables are set.
+    env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: undefined },
   });
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }

@@ -14,7 +14,8 @@ function run(cwd, args, env = {}, input = undefined) {
   const result = spawnSync(process.execPath, [BIN, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '', ...env },
+    // The test runner sets FORCE_COLOR in a terminal, and these tests compare plain text.
+    env: { ...process.env, NO_COLOR: '', FORCE_COLOR: undefined, ...env },
     input,
   });
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -131,6 +132,27 @@ test('--badge prints only the badge', (t) => {
     run(makeDirtyBranch(t), ['--badge']).stdout,
     '[![slop score](https://img.shields.io/badge/slop_score-25-yellow)](https://github.com/tisankanj/slop-check)\n',
   );
+});
+
+test('FORCE_COLOR enables colour in a pipe unless explicitly disabled', (t) => {
+  const dir = makeDirtyBranch(t);
+  const forced = { FORCE_COLOR: '1' };
+  const plain = run(dir, [], { FORCE_COLOR: '' }).stdout;
+  assert.ok(!plain.includes('\x1b['));
+  for (const value of ['1', '0', 'yes']) {
+    assert.ok(run(dir, [], { FORCE_COLOR: value }).stdout.includes('\x1b['), value);
+  }
+  assert.equal(run(dir, ['--no-color'], forced).stdout, plain);
+  assert.equal(run(dir, [], { ...forced, NO_COLOR: '1' }).stdout, plain);
+});
+
+test('FORCE_COLOR leaves non-text reports uncoloured', (t) => {
+  const dir = makeDirtyBranch(t);
+  for (const args of [['--json'], ['--badge'], ['--format', 'gitlab'], ['--format', 'sarif'], ['--format', 'markdown']]) {
+    const { code, stdout } = run(dir, args, { FORCE_COLOR: '1' });
+    assert.equal(code, 0);
+    assert.ok(!stdout.includes('\x1b['), args.join(' '));
+  }
 });
 
 test('NO_COLOR and --no-color turn colour off', (t) => {
