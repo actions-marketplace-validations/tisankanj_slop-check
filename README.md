@@ -133,7 +133,7 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 | --- | --- | --- |
 | `paths` | empty | Path or glob inside the repository to check, one per line or comma separated. Relative paths are read from `working-directory`, giving each package in a monorepo its own score and `max-score`. Empty checks the whole repository. |
 | `scope` | `diff` | What to check. `diff` checks the changes since the base, as on a pull request. `all` checks every tracked file, which a `schedule` or `workflow_dispatch` run needs, since there is no diff there. |
-| `baseline` | empty | With `scope: all`, hide findings recorded in this file relative to the repository root. An empty input uses `baseline` from `.slopcheckrc.json`. |
+| `baseline` | empty | With `scope: all`, hide findings recorded in this file relative to the repository root. An empty input uses `baseline` from `.slopcheckrc.json`. A missing file or a path outside the repository fails the job. Needs v1.8.0 or later. |
 | `max-score` | empty | Fail the job when the score is above this whole number from 0 to 100. An empty input uses `maxScore` from `.slopcheckrc.json` if set. With neither limit set, scores do not fail the job. |
 | `fail-on` | empty | Fail the job when any finding is at or above this severity: `high`, `medium` or `low`, whatever the score. An empty input uses `failOn` from `.slopcheckrc.json` if set. Any other value fails the job. |
 | `working-directory` | empty | Folder inside the workspace that holds the repository to check, for a repository checked out with `actions/checkout` `path:`. It does not narrow the check to part of a repository: the whole repository that holds the folder is checked. A path outside the workspace fails the job. |

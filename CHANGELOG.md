@@ -8,7 +8,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 ### Added
 
 - Full checks can read a `baseline` from `.slopcheckrc.json` or the GitHub Action
-  input. The job summary shows how many findings it hid.
+  input. The job summary shows how many findings it hid
+  ([#371](https://github.com/tisankanj/slop-check/pull/371), [@loaff123](https://github.com/loaff123)).
 - `--all --update-baseline <file>` records the findings a codebase has now, and
   `--all --baseline <file>` hides them, so a score limit fails only on new ones
   ([#367](https://github.com/tisankanj/slop-check/pull/367), [@loaff123](https://github.com/loaff123)).
