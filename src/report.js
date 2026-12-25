@@ -266,9 +266,10 @@ function codeFence(text) {
   return '`'.repeat(Math.max(3, longest + 1));
 }
 
-function shortenReport(findings, fullReport) {
+function shortenReport(result, fullReport) {
+  const { findings } = result;
   const footer = `... report cut short; see the full report ${fullReport}.`;
-  const lines = [countBySeverity(findings), ''];
+  const lines = [countBySeverity(findings), ...baselineNote(result), ''];
   let remaining = MAX_REPORT_LENGTH - lines.join('\n').length - 1 - footer.length;
   for (const finding of [...findings].sort((a, b) => b.weight - a.weight)) {
     const place = finding.cell ? ` cell ${finding.cell}, line ${finding.line}` : `:${finding.line}`;
@@ -295,7 +296,7 @@ export function formatMarkdown(result, options = {}) {
   const version = options.version;
   const docsUrl = options.docsUrl ?? (version ? `${REPO_URL}/blob/v${version}/docs/rules.md` : `${REPO_URL}/blob/main/docs/rules.md`);
   const fullText = formatText(result, { color: false, allHint: false });
-  const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result.findings, options.fullReport ?? 'in the text output') : fullText;
+  const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result, options.fullReport ?? 'in the text output') : fullText;
   const fence = codeFence(text);
   const lines = [];
   if (options.marker) {

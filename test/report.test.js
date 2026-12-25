@@ -104,6 +104,12 @@ test('gitlab report is one entry per file finding with a stable fingerprint', ()
   assert.equal(report.find((item) => item.check_name === 'buzzword').severity, 'info');
 });
 
+test('baseline count survives a shortened Markdown report', () => {
+  const md = formatMarkdown({ ...RESULT, baselined: 2, findings: Array(2000).fill(RESULT.findings[0]) });
+  assert.match(md, /report cut short/);
+  assert.match(md, /Baseline hid 2 findings\./);
+});
+
 test('markdown report matches action summary structure and supports optional marker (#282)', () => {
   const md = formatMarkdown(RESULT, { version: '1.5.0' });
   assert.match(md, /^### Slop score: 7\/100 \(Mostly human\)\n\n```text\n/);

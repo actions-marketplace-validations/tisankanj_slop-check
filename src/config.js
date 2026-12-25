@@ -2,11 +2,12 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isBaselinePath } from './baseline.js';
 import { RULES } from './rules.js';
 
 const CONFIG_FILE = '.slopcheckrc.json';
 
-export const KNOWN_KEYS = ['rules', 'ignore', 'overrides', 'maxScore', 'failOn'];
+export const KNOWN_KEYS = ['rules', 'ignore', 'overrides', 'maxScore', 'failOn', 'baseline'];
 // Allowed so a config can point at schema/slopcheckrc.schema.json for editor completion.
 export const ALLOWED_KEYS = ['$schema'];
 const OVERRIDE_KEYS = ['files', 'rules'];
@@ -316,6 +317,14 @@ export function loadConfig(rootDir) {
       config.failOn = raw.failOn;
     } else {
       config.errors.push(`"failOn" in ${CONFIG_FILE} must be "high", "medium" or "low"`);
+    }
+  }
+
+  if (raw.baseline !== undefined) {
+    if (isBaselinePath(raw.baseline)) {
+      config.baseline = raw.baseline;
+    } else {
+      config.errors.push(`"baseline" in ${CONFIG_FILE} must be a relative path inside the repository`);
     }
   }
 
