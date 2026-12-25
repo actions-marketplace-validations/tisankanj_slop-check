@@ -764,8 +764,9 @@ Thank you to everyone who has made slop-check better:
 [Abisena Rais](https://github.com/senarais),
 [SidMan Studio Labs](https://github.com/sidman-labs),
 [Luis A.Muniz Irizarry](https://github.com/ImagineNotChetng),
-[Krish Shah](https://github.com/Krshs90) and
-[lklk](https://github.com/cxi09l).
+[Krish Shah](https://github.com/Krshs90),
+[lklk](https://github.com/cxi09l) and
+[Volkan Tuncay](https://github.com/volkan-creator).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.
