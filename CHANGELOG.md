@@ -5,6 +5,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Changed
+
+- The GitHub Action now marks high findings as errors, medium as warnings and low as notices.
+  Each level has its own limit. The conditions for failing the step are unchanged.
+
 ### Added
 
 - A non-empty `FORCE_COLOR` enables colour in piped text reports.
