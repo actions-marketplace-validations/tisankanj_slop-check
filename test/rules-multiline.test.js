@@ -1048,6 +1048,22 @@ describe('block comments before multiline strings (#365)', () => {
     assert.deepEqual(placeholderLines('a.js', 'const s = `/* your code here */', 'x`;', '// your code here'), [3]);
   });
 
+  test('tracks a string or a block comment that opens where a longer block comment closes', () => {
+    assert.deepEqual(placeholderLines('a.js', '/* sample', 'text */ const s = `', '// your code here', '`;', '// your code here'), [5]);
+    assert.deepEqual(placeholderLines('a.rs', '/* sample', ' */ let s = "', '// your code here', '";', '// your code here'), [5]);
+    assert.deepEqual(placeholderLines('a.js', '/* sample', ' */ run(); /* next', 'your code here', '*/', 'your code here'), [3]);
+    assert.deepEqual(placeholderLines('a.js', 'const s = `${ /* sample', ' */ name}`;', '// your code here'), [3]);
+  });
+
+  test('ends a nested Kotlin or Scala comment at its own close marker', () => {
+    assert.deepEqual(placeholderLines('a.kt', '/* outer /* inner */ use """ for raw */', '// your code here'), [2]);
+    assert.deepEqual(placeholderLines('a.scala', '/* outer /* inner */', 'use """ for raw */', '// your code here'), [3]);
+  });
+
+  test('does not read a backtick in the text after a JSX comment', () => {
+    assert.deepEqual(placeholderLines('a.jsx', '<p>', '{/* a', 'b */} Press the ` key', '</p>', '// your code here'), [5]);
+  });
+
   test('preserves findings for a closed block comment followed by a line comment', () => {
     assert.deepEqual(placeholderLines('a.js', '/* note */ load(); // your code here'), [1]);
   });

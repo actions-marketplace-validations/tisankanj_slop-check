@@ -25,6 +25,7 @@ const RUBY_HEREDOC = /^<<([-~]?)(?:'(\w+)'|"(\w+)"|([A-Za-z_]\w*))/;
 const SHELL_HEREDOC = /^<<(-?)[ \t]*(?:'(\w+)'|"(\w+)"|\\?([A-Za-z_]\w*))/;
 // Kotlin and Scala have raw strings between triple quotes, which run over many lines.
 const RAW_TRIPLE_QUOTE_EXTENSIONS = new Set(['kt', 'kts', 'scala']);
+const NESTED_COMMENT_EXTENSIONS = new Set(['rs', 'kt', 'kts', 'scala']);
 export const PHP_EXTENSIONS = new Set(['php', 'phtml']);
 const BACKTICK_EXTENSIONS = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'go']);
 
@@ -56,9 +57,10 @@ function scanBlockComment(text, start, block, initialDepth = 1) {
   return { closeAt: -1, depth };
 }
 
-// Reads on from inside a `/*` comment. Rust nests them, so an inner close does not end the outer one.
+// Reads on from inside a `/*` comment. Rust, Kotlin and Scala nest them, so an inner close does not
+// end the outer one.
 export function scanSlashBlock(text, start, extension, depth = 1) {
-  return scanBlockComment(text, start, { open: '/*', close: '*/', nest: extension === 'rs' }, depth);
+  return scanBlockComment(text, start, { open: '/*', close: '*/', nest: NESTED_COMMENT_EXTENSIONS.has(extension) }, depth);
 }
 
 export function tracksMultilineStrings(extension) {
@@ -816,6 +818,15 @@ function trailingBlockComment(text, extension, state) {
   return cleanBlockComment(slice);
 }
 
+// Code can go on after a block comment closes, and a string or a new block comment that opens
+// there can run over the next lines. Only `state` is updated.
+export function trackAfterBlock(text, closeAt, extension, state) {
+  const rest = text.slice(closeAt + 2);
+  // Text follows a JSX comment, `{/* ... */}`, and a backtick in text opens nothing.
+  if (rest.startsWith('}') && !state.interpolation.length) return;
+  findInlineMarker(rest, '//', extension, state);
+}
+
 export function getComment(text, style, extension = '', state = null) {
   // Make passes a tab-prefixed recipe line to the shell instead of parsing it as Make syntax.
   if (style === 'hash' && extension === 'mk' && text.startsWith('\t')) {
@@ -839,11 +850,10 @@ export function getComment(text, style, extension = '', state = null) {
       return cleanBlockComment(endTrimmed.slice(1, -1).trim());
     }
     if (trimmed.startsWith('/*') || BLOCK_LINE_STAR.test(trimmed)) {
-      // A block comment that closes on this line can be followed by a multiline string opener.
       if (state && style === 'slash' && trimmed.startsWith('/*')) {
         const { closeAt } = scanSlashBlock(trimmed, 2, extension);
         if (closeAt !== -1) {
-          findInlineMarker(trimmed.slice(closeAt + 2), MARKERS[style], extension, state);
+          trackAfterBlock(trimmed, closeAt, extension, state);
         }
       }
       return cleanBlockComment(trimmed);
