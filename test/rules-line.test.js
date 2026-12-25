@@ -41,6 +41,33 @@ describe('placeholder-code', () => {
     assertFlags('placeholder-code', 'a.js', '// [... existing code ...]');
     assertFlags('placeholder-code', 'a.js', '// (previous code)');
   });
+  test('flags omissions and short references to missing code (#404)', () => {
+    assertFlags('placeholder-code', 'a.js', '// Error handling omitted for brevity');
+    assertFlags('placeholder-code', 'a.js', '// ... (imports omitted for brevity)');
+    assertFlags('placeholder-code', 'a.js', '// (code unchanged)');
+    assertFlags('placeholder-code', 'a.js', '// implementation same as above');
+    assertFlags('placeholder-code', 'a.js', '// ... same as before ...');
+    assertFlags('placeholder-code', 'a.py', '# logic remains the same');
+    assertFlags('placeholder-code', 'a.ts', '/* validation elided for clarity */');
+    assertClean('placeholder-code', 'a.js', '// The order is the same as before the sort');
+    assertClean('placeholder-code', 'a.js', '// logic unchanged after renaming this variable');
+    assertClean('placeholder-code', 'a.js', '// same as before');
+  });
+  test('leaves abbreviated sample code in documentation alone', () => {
+    assertClean('placeholder-code', 'a.rs', '/// Error handling omitted for brevity');
+    assertClean('placeholder-code', 'a.rs', '///- Payload omitted for brevity');
+    assertClean('placeholder-code', 'a.rs', '//! Payload omitted for brevity');
+    assertClean('placeholder-code', 'a.rs', '/*! Payload omitted for brevity */');
+    const inline = ['int x; /**', ' * code unchanged', ' */'];
+    assert.deepEqual(ruleIds('a.cpp', inline, new Set(['placeholder-code'])), []);
+    assertClean('placeholder-code', 'a.ts', '/** (code unchanged) */');
+    assertClean('placeholder-code', 'a.ts', 'const a = 1; /** imports omitted for brevity */');
+    assertFlags('placeholder-code', 'a.ts', 'const a = "///"; // imports omitted for brevity');
+    const lines = ['/**', ' * imports omitted for brevity', ' */', '/*', ' * code unchanged', ' */'];
+    const file = { path: 'a.ts', lines: lines.map((text, i) => ({ number: i + 1, text })) };
+    assert.deepEqual(checkFile(file, new Set(['placeholder-code'])).map((finding) => finding.line), [5]);
+    assertFlags('placeholder-code', 'a.rs', '/// your code here');
+  });
   test('leaves normal comments alone', () => {
     assertClean('placeholder-code', 'a.js', '// TODO: cache this');
     assertClean('placeholder-code', 'a.js', '// TODO: implement pagination');

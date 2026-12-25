@@ -106,6 +106,13 @@ const PLACEHOLDER_CODE = [
   /\bimplementation goes here\b/i,
 ];
 
+// Documentation examples often leave out details deliberately.
+const OMITTED_CODE = [
+  /\b(?:omitted|truncated|shortened|removed|elided)\s+for\s+(?:brevity|clarity)\b/i,
+  /^[([]?\s*(?:code|function|method|implementation|logic|imports)\s+(?:unchanged|remains the same|same as (?:above|before))\s*[)\]]?\.?$/i,
+  /^(?:\.{3}|…)\s*same as before\s*(?:\.{3}|…)$/i,
+];
+
 // Kotlin's TODO("...") call. A declaration (fun TODO, class TODO), an annotation (@TODO) and a
 // member access (helper.TODO()) are not calls to it.
 const KOTLIN_TODO_CALL = /(?<!\b(?:fun|class|object|interface|typealias)\s+)(?<![\w$.@])\bTODO\s*\(/;
@@ -844,6 +851,12 @@ function isRestatingComment(ctx) {
   return matched / words.length >= 0.75;
 }
 
+function isPlaceholderComment(ctx) {
+  if (ctx.comment === null) return false;
+  if (matchesAny(ctx.comment, PLACEHOLDER_CODE)) return true;
+  return !ctx.isDocComment && !ctx.isDocstring && matchesAny(ctx.comment, OMITTED_CODE);
+}
+
 function isPlaceholderStub(ctx) {
   // Test fakes often stub uncalled interface methods with NotImplementedException or TODO().
   // A line inside a multi-line string is text, not code.
@@ -948,8 +961,7 @@ export const RULES = [
     scope: 'line',
     message: 'Unfinished code pasted from a chat.',
     appliesTo: isCodeFile,
-    check: (ctx) => (ctx.comment !== null && matchesAny(ctx.comment, PLACEHOLDER_CODE))
-      || isPlaceholderStub(ctx),
+    check: (ctx) => isPlaceholderComment(ctx) || isPlaceholderStub(ctx),
   },
   {
     id: 'placeholder-test',
