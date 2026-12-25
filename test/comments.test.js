@@ -213,11 +213,36 @@ test('PowerShell here-strings end only at a matching terminator in column one', 
 });
 
 test('PowerShell lookalikes do not hide later comments', () => {
-  for (const line of ['# @"', '<# @" #>', '$s = "user@"', '$s = @"text"@', 'Write-Host `@"']) {
+  for (const line of ['# @"', '<# @" #>', '$s = "user@"', '$s = @"text"@', 'Write-Host `@"', 'mail me@"']) {
     const state = { quote: null, blockDepth: 0 };
     getComment(line, 'hash', 'ps1', state);
     assert.equal(getComment('# real comment', 'hash', 'ps1', state), 'real comment', line);
   }
+});
+
+test('a PowerShell string or comment that ends in @" opens no here-string', () => {
+  const samples = [
+    ['$m = "write to us', 'at @"'],
+    ["$m = 'first", "second @'"],
+    ['$m = "intro', '', '@"'],
+    ['$a = 1;# see @"'],
+    ["foo()# see @'"],
+    ['if ($a) {# like @"'],
+  ];
+  for (const sample of samples) {
+    const state = { quote: null, blockDepth: 0 };
+    for (const line of sample) getComment(line, 'hash', 'ps1', state);
+    assert.equal(getComment('# real comment', 'hash', 'ps1', state), 'real comment', sample.join(' / '));
+  }
+});
+
+test('a PowerShell here-string opens after a string that closed on a line above', () => {
+  const state = { quote: null, blockDepth: 0 };
+  const read = (line) => getComment(line, 'hash', 'ps1', state);
+  for (const line of ['$m = "first', 'second"', '$x = @"', "it's one", '"@ + @"']) read(line);
+  assert.equal(read('# your code here'), null);
+  read('"@');
+  assert.equal(read('# your code here'), 'your code here');
 });
 
 test('finds Julia line and nested #= =# block comments', () => {

@@ -680,18 +680,45 @@ function lastNonEmpty(items) {
   return '';
 }
 
+// The plain PowerShell string that is open after `code`, or null. `open` is the one that was open
+// before it. A plain string can run over several lines.
+function openPowerShellQuote(code, open) {
+  let quote = open ?? null;
+  for (let i = 0; i < code.length; i += 1) {
+    const char = code[i];
+    if (char === '`' && quote !== "'") {
+      i += 1;
+    } else if (quote) {
+      if (char === quote) quote = null;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === '#' && /[\s;(){}|]/.test(code[i - 1] || ' ')) {
+      return null;
+    }
+  }
+  return quote;
+}
+
+// A here-string read by mistake never closes and hides every comment below it. So `@"` opens nothing
+// inside a word, a comment such as `;# like @"`, or a string that began on a line above.
+function opensHereString(before, openQuote) {
+  return !/\w$/.test(before) && !/[;(){}|]#/.test(before) && openPowerShellQuote(before, openQuote) === null;
+}
+
 function scanHashLine(line, extension, state) {
   const block = getBlockCommentSyntax(extension);
   const isPowerShell = POWERSHELL_EXTENSIONS.has(extension);
   let quote = state?.quote ?? null;
   const text = line.trimStart();
   let i = 0;
+  let terminatorLength = 0;
   if (isPowerShell && quote?.endsWith('@')) {
     // A here-string terminator must start in column one. Code can follow it.
     if (!line.startsWith(quote)) {
       return { comment: null, comments: [], codeText: line, isCommentLine: false, sawBlock: false };
     }
-    i = quote.length;
+    terminatorLength = quote.length;
+    i = terminatorLength;
     quote = null;
   }
   let blockDepth = state?.blockDepth ?? 0;
@@ -741,7 +768,8 @@ function scanHashLine(line, extension, state) {
       continue;
     }
 
-    if (state && isPowerShell && char === '@' && /^@["'][ \t]*$/.test(text.slice(i))) {
+    if (state && isPowerShell && char === '@' && /^@["'][ \t]*$/.test(text.slice(i))
+        && opensHereString([...codeParts, text.slice(codeStart, i)].join(' ').slice(terminatorLength), state.openQuote)) {
       quote = text[i + 1] + '@';
       break;
     }
@@ -802,6 +830,9 @@ function scanHashLine(line, extension, state) {
   }
 
   const codeText = codeParts.join(' ').trim();
+  if (state && isPowerShell) {
+    state.openQuote = state.quote ? null : openPowerShellQuote(codeText.slice(terminatorLength), state.openQuote);
+  }
   const hasCode = codeText !== '';
   const comment = comments.length > 0 ? lastNonEmpty(comments) : (sawBlock && !hasCode ? '' : null);
   const isCommentLine = !hasCode && (comments.length > 0 || sawBlock);
