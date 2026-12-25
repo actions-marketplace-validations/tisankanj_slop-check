@@ -1120,3 +1120,25 @@ test('--staged reads the generated header from the staged copy, not from disk', 
   writeFileSync(join(dir, 'pet.ts'), '// @generated\nconst a = x as any;\n');
   assert.equal(runCheck({ cwd: dir, mode: 'staged' }).findings.length, 1);
 });
+
+test('a baseline matches trimmed lines by rule and file, once per recorded copy', (t) => {
+  const cwd = makeRepo(t);
+  const file = join(cwd, 'clean.js');
+  const line = '} catch (err) {}';
+  const scan = (flags) => runCheck({ cwd, mode: 'all', ...flags });
+  writeFileSync(file, line + '\n');
+  const baseline = 'known.json';
+  assert.equal(scan({ updateBaseline: baseline }).findings.length, 1);
+
+  writeFileSync(file, `const n = 1;\n  ${line}  \n${line}\n} catch (other) {}\n`);
+  writeFileSync(join(cwd, 'other.js'), line + '\n');
+  git(cwd, 'add', 'other.js');
+  const result = scan({ baseline });
+  assert.equal(result.baselined, 1);
+  assert.deepEqual(result.findings.map(({ file, line }) => [file, line]), [
+    ['clean.js', 3], ['clean.js', 4], ['other.js', 1],
+  ]);
+  scan({ updateBaseline: baseline });
+  assert.equal(scan({ baseline }).baselined, 4);
+  assert.equal(scan({ baseline }).score, 0);
+});

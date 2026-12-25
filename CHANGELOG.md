@@ -7,6 +7,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Added
 
+- `--all --update-baseline <file>` records the findings a codebase has now, and
+  `--all --baseline <file>` hides them, so a score limit fails only on new ones
+  ([#367](https://github.com/tisankanj/slop-check/pull/367), [@loaff123](https://github.com/loaff123)).
 - Files that `.gitattributes` marks `linguist-generated` or `linguist-vendored` are skipped
   ([#359](https://github.com/tisankanj/slop-check/pull/359), [@shiwng](https://github.com/shiwng)).
 - Action: `sarif-file` writes the results of the check as a SARIF report, and the `sarif-file` output has
@@ -15,6 +18,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- A string that runs over several lines is tracked when it opens right after a block comment, in every
+  language where such strings are read. A block comment before a string that stays open is read in
+  JavaScript, Go, Kotlin and Java too, and nested block comments end at the right marker in Kotlin and
+  Scala ([#366](https://github.com/tisankanj/slop-check/pull/366),
+  [@volkan-creator](https://github.com/volkan-creator)).
 - Rust: a `//` or `/*` inside a string that runs over several lines, or inside a raw string such as
   `r#"..."#`, is not read as a comment. This part of
   [#253](https://github.com/tisankanj/slop-check/issues/253) also works when an unchanged line opens

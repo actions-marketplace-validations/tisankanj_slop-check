@@ -1,6 +1,6 @@
 // Runs the enabled rules over one file's added lines.
 
-import { BLOCK_LINE_STAR, PHP_EXTENSIONS, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, scanSlashBlock, tracksMultilineStrings } from './comments.js';
+import { BLOCK_LINE_STAR, PHP_EXTENSIONS, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, scanSlashBlock, trackAfterBlock, tracksMultilineStrings } from './comments.js';
 import { getLanguage, getRuleExtension, isExampleFile, isFixtureFile, isTestFile } from './languages.js';
 import { RULES, withoutJsxTextLines } from './rules.js';
 
@@ -245,7 +245,7 @@ function readComments(lines, style, extension = '') {
   const block = style === 'hash' ? getBlockCommentSyntax(extension) : null;
   const tracksStrings = tracksMultilineStrings(extension);
   let stringState = null;
-  // How many block comments are open. Only Rust can have more than one.
+  // How many block comments are open. Rust, Kotlin and Scala can have more than one.
   let blockDepth = 0;
   let inHtmlBlock = false;
   let inPod = false;
@@ -318,7 +318,13 @@ function readComments(lines, style, extension = '') {
 
     if (blockDepth) {
       result.push({ comment: cleanBlockLine(line.text), isCommentLine: true, isDoc: false });
-      blockDepth = scanSlashBlock(trimmed, 0, extension, blockDepth).depth;
+      const { closeAt, depth } = scanSlashBlock(trimmed, 0, extension, blockDepth);
+      blockDepth = depth;
+      if (closeAt !== -1 && stringState) {
+        trackAfterBlock(trimmed, closeAt, extension, stringState);
+        blockDepth = stringState.inBlock || 0;
+        stringState.inBlock = false;
+      }
       continue;
     }
     if (inHtmlBlock) {
@@ -691,7 +697,7 @@ function readAddedLineData(file, info, needsCode) {
   return useSource ? file.lines.map(({ number }) => data[number - 1]) : data;
 }
 
-export function checkFile(file, allEnabled) {
+export function checkFile(file, allEnabled, baseline, path = file.path) {
   const language = getLanguage(file.path);
   if (!language) {
     return [];
@@ -768,6 +774,7 @@ export function checkFile(file, allEnabled) {
         continue;
       }
       if (contexts.some((ctx) => rule.check(ctx))) {
+        if (baseline?.hides(rule.id, path, line.text)) continue;
         findings.push({ rule: rule.id, weight: rule.weight, message: rule.messageFor?.(activeInfo) ?? rule.message, file: file.path, line: line.number });
       }
     }
