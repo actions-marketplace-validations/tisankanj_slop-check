@@ -106,6 +106,16 @@ test('config turns rules on and off and warns about unknown ones', (t) => {
   assert.match(config.warnings[0], /unknown rule "nope"/);
 });
 
+test('baseline accepts a non-empty relative path', (t) => {
+  const config = loadConfig(dirWithConfig(t, '{"baseline":"ci/known.json"}'));
+  assert.equal(config.baseline, 'ci/known.json');
+  assert.deepEqual(config.warnings, []);
+  for (const baseline of [true, null, 12, '  ', '/outside.json', '../outside.json']) {
+    const invalid = loadConfig(dirWithConfig(t, JSON.stringify({ baseline })));
+    assert.match(invalid.errors[0], /baseline/);
+  }
+});
+
 test('config reads ignore and maxScore', (t) => {
   const config = loadConfig(dirWithConfig(t, '{ "ignore": ["docs/**"], "maxScore": 30 }'));
   assert.deepEqual(config.ignore, ['docs/**']);

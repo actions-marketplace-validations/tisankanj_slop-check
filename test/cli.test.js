@@ -1063,6 +1063,24 @@ test('--no-untracked skips untracked files in branch mode while default includes
   assert.match(help.stdout, /--no-untracked/);
 });
 
+test('baseline config is relative to the root and only used for full checks', (t) => {
+  const dir = makeDirtyBranch(t);
+  const sub = join(dir, 'pkg');
+  mkdirSync(sub);
+  const config = join(dir, '.slopcheckrc.json');
+  writeFileSync(config, '{"baseline":"missing.json"}');
+  assert.equal(run(dir, ['--all', '--update-baseline', 'known.json']).code, 0);
+  assert.equal(run(sub, ['--all', '--baseline', '../known.json', '--max-score', '0']).code, 0);
+  assert.equal(run(dir, ['--all']).code, 2);
+  writeFileSync(config, '{"baseline":"known.json"}');
+  const full = run(sub, ['--all', '--json', '--max-score', '0']);
+  assert.equal(full.code, 0, full.stderr);
+  assert.equal(JSON.parse(full.stdout).baselined, 1);
+  const diff = run(dir, ['main', '--json']);
+  assert.equal(diff.code, 0, diff.stderr);
+  assert.equal(JSON.parse(diff.stdout).findings.length, 1);
+});
+
 test('--baseline filters before both gates and reports the hidden count', (t) => {
   const dir = makeDirtyBranch(t);
   const file = '.slop-baseline.json';

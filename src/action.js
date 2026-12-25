@@ -61,6 +61,7 @@ function readInputs(env) {
     comment: comment === 'on-findings' ? comment : parseBooleanInput(comment),
     annotations: parseBooleanInput(env.INPUT_ANNOTATIONS),
     workingDirectory: (env['INPUT_WORKING-DIRECTORY'] || '').trim(),
+    baseline: (env.INPUT_BASELINE || '').trim(),
     sarifFile: (env['INPUT_SARIF-FILE'] || '').trim(),
     paths: (env.INPUT_PATHS || '')
       .split(/[\n,]/)
@@ -412,6 +413,9 @@ export async function runAction({ env, fetchFn, cwd }) {
     if (inputs.scope === null) {
       throw new SlopCheckError('scope must be diff or all');
     }
+    if (inputs.baseline && inputs.scope !== 'all') {
+      throw new SlopCheckError('baseline requires scope: all');
+    }
     const workingDirectory = resolveWorkingDirectory(cwd, inputs.workingDirectory);
     const workdir = workingDirectory.dir;
     folder = workingDirectory.folder;
@@ -438,6 +442,7 @@ export async function runAction({ env, fetchFn, cwd }) {
       return { score: null, failed: true, exitCode: 2 };
     }
     requirePullRequestHead(env.GITHUB_EVENT_NAME, event, root);
+    if (inputs.baseline) config.baseline = inputs.baseline;
     result = inputs.scope === 'all'
       ? runCheck({ cwd: workdir, mode: 'all', config, paths: inputs.paths })
       : runCheck({
