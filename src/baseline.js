@@ -1,7 +1,31 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import { SlopCheckError } from './git.js';
+
+export function isBaselinePath(file) {
+  if (typeof file !== 'string' || !file.trim() || isAbsolute(file)) return false;
+  const path = normalize(file);
+  return path !== '..' && !path.startsWith(`..${sep}`);
+}
+
+// A checked-in config can name a symlink. Keep repository settings inside the
+// checkout without changing where an explicit CLI flag can point.
+export function openRepoBaseline(root, file) {
+  if (!isBaselinePath(file)) {
+    throw new SlopCheckError('baseline must be a relative path inside the repository');
+  }
+  let path;
+  try {
+    path = realpathSync(resolve(root, file));
+    if (!isBaselinePath(relative(realpathSync(root), path)) || !statSync(path).isFile()) {
+      throw new SlopCheckError('baseline must be a file inside the repository');
+    }
+  } catch (error) {
+    throw new SlopCheckError(`Cannot read baseline ${file}: ${error.message}`);
+  }
+  return openBaseline({ cwd: root, mode: 'all', baseline: path });
+}
 
 function readBaseline(path, updating) {
   let data;

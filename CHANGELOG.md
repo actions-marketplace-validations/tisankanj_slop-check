@@ -7,6 +7,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Added
 
+- A non-empty `FORCE_COLOR` enables colour in piped text reports.
+  `--no-color` and `NO_COLOR` still take precedence
+  ([#405](https://github.com/tisankanj/slop-check/pull/405), [@k48561276-a11y](https://github.com/k48561276-a11y)).
+- Full checks can read a `baseline` from `.slopcheckrc.json` or the GitHub Action
+  input. The job summary shows how many findings it hid
+  ([#371](https://github.com/tisankanj/slop-check/pull/371), [@loaff123](https://github.com/loaff123)).
 - `--all --update-baseline <file>` records the findings a codebase has now, and
   `--all --baseline <file>` hides them, so a score limit fails only on new ones
   ([#367](https://github.com/tisankanj/slop-check/pull/367), [@loaff123](https://github.com/loaff123)).
@@ -18,6 +24,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- PowerShell here-strings in `.ps1` and `.psm1` files no longer turn lines beginning with
+  `#` or `<#` into comment findings. This is the PowerShell part of
+  [#253](https://github.com/tisankanj/slop-check/issues/253)
+  ([#372](https://github.com/tisankanj/slop-check/pull/372), [@loaff123](https://github.com/loaff123)).
 - A string that runs over several lines is tracked when it opens right after a block comment, in every
   language where such strings are read. A block comment before a string that stays open is read in
   JavaScript, Go, Kotlin and Java too, and nested block comments end at the right marker in Kotlin and

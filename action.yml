@@ -5,6 +5,10 @@ branding:
   icon: filter
   color: green
 inputs:
+  baseline:
+    description: With scope all, hide findings recorded in this repository-relative file. Empty uses baseline from .slopcheckrc.json.
+    required: false
+    default: ''
   max-score:
     description: Fail the job when the slop score is above this number (0 to 100). An empty input uses maxScore from .slopcheckrc.json if set.
     required: false

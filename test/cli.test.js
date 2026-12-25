@@ -14,7 +14,8 @@ function run(cwd, args, env = {}, input = undefined) {
   const result = spawnSync(process.execPath, [BIN, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '', ...env },
+    // The test runner sets FORCE_COLOR in a terminal, and these tests compare plain text.
+    env: { ...process.env, NO_COLOR: '', FORCE_COLOR: undefined, ...env },
     input,
   });
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -131,6 +132,27 @@ test('--badge prints only the badge', (t) => {
     run(makeDirtyBranch(t), ['--badge']).stdout,
     '[![slop score](https://img.shields.io/badge/slop_score-25-yellow)](https://github.com/tisankanj/slop-check)\n',
   );
+});
+
+test('FORCE_COLOR enables colour in a pipe unless explicitly disabled', (t) => {
+  const dir = makeDirtyBranch(t);
+  const forced = { FORCE_COLOR: '1' };
+  const plain = run(dir, [], { FORCE_COLOR: '' }).stdout;
+  assert.ok(!plain.includes('\x1b['));
+  for (const value of ['1', '0', 'yes']) {
+    assert.ok(run(dir, [], { FORCE_COLOR: value }).stdout.includes('\x1b['), value);
+  }
+  assert.equal(run(dir, ['--no-color'], forced).stdout, plain);
+  assert.equal(run(dir, [], { ...forced, NO_COLOR: '1' }).stdout, plain);
+});
+
+test('FORCE_COLOR leaves non-text reports uncoloured', (t) => {
+  const dir = makeDirtyBranch(t);
+  for (const args of [['--json'], ['--badge'], ['--format', 'gitlab'], ['--format', 'sarif'], ['--format', 'markdown']]) {
+    const { code, stdout } = run(dir, args, { FORCE_COLOR: '1' });
+    assert.equal(code, 0);
+    assert.ok(!stdout.includes('\x1b['), args.join(' '));
+  }
 });
 
 test('NO_COLOR and --no-color turn colour off', (t) => {
@@ -1061,6 +1083,24 @@ test('--no-untracked skips untracked files in branch mode while default includes
 
   const help = run(dir, ['--help']);
   assert.match(help.stdout, /--no-untracked/);
+});
+
+test('baseline config is relative to the root and only used for full checks', (t) => {
+  const dir = makeDirtyBranch(t);
+  const sub = join(dir, 'pkg');
+  mkdirSync(sub);
+  const config = join(dir, '.slopcheckrc.json');
+  writeFileSync(config, '{"baseline":"missing.json"}');
+  assert.equal(run(dir, ['--all', '--update-baseline', 'known.json']).code, 0);
+  assert.equal(run(sub, ['--all', '--baseline', '../known.json', '--max-score', '0']).code, 0);
+  assert.equal(run(dir, ['--all']).code, 2);
+  writeFileSync(config, '{"baseline":"known.json"}');
+  const full = run(sub, ['--all', '--json', '--max-score', '0']);
+  assert.equal(full.code, 0, full.stderr);
+  assert.equal(JSON.parse(full.stdout).baselined, 1);
+  const diff = run(dir, ['main', '--json']);
+  assert.equal(diff.code, 0, diff.stderr);
+  assert.equal(JSON.parse(diff.stdout).findings.length, 1);
 });
 
 test('--baseline filters before both gates and reports the hidden count', (t) => {

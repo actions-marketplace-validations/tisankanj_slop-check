@@ -2,7 +2,7 @@
 
 import { readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
-import { openBaseline } from './baseline.js';
+import { openBaseline, openRepoBaseline } from './baseline.js';
 import { checkCommit, checkFile, ignoredRulesForFile, MAX_LINE_LENGTH } from './check.js';
 import { tracksMultilineStrings } from './comments.js';
 import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
@@ -102,13 +102,16 @@ export function makePathFilter(root, cwd, paths = []) {
 }
 
 export function runCheck(options) {
-  const baseline = openBaseline(options);
+  let baseline = openBaseline(options);
   if (options.mode === 'commit-msg') {
     return runCommitMessageCheck(options);
   }
   const isStdin = options.mode === 'stdin';
   const root = isStdin ? options.cwd : findRepoRoot(options.cwd);
   const config = options.config || loadConfig(root);
+  if (!baseline && options.mode === 'all' && config.baseline) {
+    baseline = openRepoBaseline(root, config.baseline);
+  }
   const enabled = enabledRules(config);
   // A stdin diff names files relative to the repository root. Resolve `--path` from the
   // working folder against that same root, so running from a package subfolder still
@@ -282,7 +285,7 @@ export function runCheck(options) {
     mode: options.mode,
     files: checkedFiles.length,
     skippedLarge: scanStats.skippedLarge,
-    ...(options.baseline !== undefined && { baselined: baseline.hidden }),
+    ...(baseline && options.updateBaseline === undefined && { baselined: baseline.hidden }),
     ignoredFiles,
     notebookWarnings,
     addedLines,
