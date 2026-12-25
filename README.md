@@ -318,6 +318,37 @@ Put `slop-check-ignore-next-line` on the line above to skip only the next line, 
 Add `slop-check-ignore-file` anywhere in a file to skip the whole file, or wrap a section in `slop-check-ignore-start` and `slop-check-ignore-end` to skip the lines between them. They all work in branch, `--staged` and `--all` mode, and the file and block markers read a rule list the same way: `slop-check-ignore-file empty-catch, debug-leftover` skips only those two rules in the file, and `slop-check-ignore-start empty-catch` skips only that rule down to the matching `slop-check-ignore-end`.
 A next-line, file or block marker must start a line or follow a comment opener (`//`, `/*`, `*`, `#`, `--`, `<!--`), so prose that only names it does nothing, and `slop-check-ignore-startup` is not a marker. A longer string that holds a comment opener and then the marker still counts. Blocks do not nest: a second `-start` inside a block does nothing, and the first `-end` closes the block. A `-start` with no `-end` skips the rest of the file. The markers are read from the whole file, so a marker on an unchanged line counts; with `--stdin` only the diff's added lines are seen. When a file is skipped and nothing else is left to check, the report says how many files the marker skipped.
 
+## Check only new findings in an existing codebase
+
+To start enforcing a score of zero without fixing every old finding first,
+record the current findings once, review the report and commit the baseline:
+
+```sh
+slop-check --all --update-baseline .slop-baseline.json
+git add .slop-baseline.json
+```
+
+Then run this in CI:
+
+```sh
+slop-check --all --baseline .slop-baseline.json --max-score 0
+```
+
+The baseline stores a fingerprint of each rule, file path and trimmed line.
+Moving a line or changing its indentation keeps the match. Adding a second
+copy still raises a finding. The text report shows how many findings were
+hidden, and `--json` includes that count in `baselined`. Both `--max-score`
+and `--fail-on` check the remaining findings.
+
+Both flags need `--all`, since a diff cannot tell an old copy of a line from a
+new one. Use the same `--path` and `--ignore` values for both runs. Running
+`--update-baseline` again replaces the recorded list with the current findings
+and prints the full report. A score limit still applies to that run, so it can
+exit `1` after the file is saved. After a merge conflict in the file, delete it
+and record it again.
+
+These are command line flags. The GitHub Action does not read a baseline yet.
+
 ## Git pre-commit hook
 
 Save this as `.git/hooks/pre-commit`:
@@ -496,6 +527,8 @@ slop-check [base]          check the current branch against base
   --staged                 check staged changes only
   --commit-msg <file>      check a commit message file (for a commit-msg hook)
   --all                    check every tracked file
+  --baseline <file>        with --all, hide findings recorded in a baseline
+  --update-baseline <file> with --all, save the current findings as a baseline
   --no-untracked           skip untracked files in branch mode
   --stdin                  read a unified diff from standard input
   --json                   print JSON instead of text
@@ -536,7 +569,8 @@ picks; `--fail-on high` catches that case, and leaves the low rules alone.
 
 Exit codes: `0` done, `1` score above `--max-score` or a finding at or above `--fail-on`, `2` usage, git error, or a broken `.slopcheckrc.json`.
 
-`--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, skippedLarge, addedLines, findings }`.
+`--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, skippedLarge, addedLines, findings }`,
+and `baselined`, the number of hidden findings, when `--baseline` is used.
 `maxScore` is the active score limit (`number` or `null`), `failOn` is the active severity
 level (`"high"`, `"medium"`, `"low"` or `null`), and `passed` is `true` when the score does
 not exceed `maxScore` and no finding is at or above `failOn`. Each finding has `rule`, `weight`, `message`, and either `file`

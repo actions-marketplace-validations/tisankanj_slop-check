@@ -2,6 +2,7 @@
 
 import { readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
+import { openBaseline } from './baseline.js';
 import { checkCommit, checkFile, ignoredRulesForFile, MAX_LINE_LENGTH } from './check.js';
 import { tracksMultilineStrings } from './comments.js';
 import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
@@ -101,6 +102,7 @@ export function makePathFilter(root, cwd, paths = []) {
 }
 
 export function runCheck(options) {
+  const baseline = openBaseline(options);
   if (options.mode === 'commit-msg') {
     return runCommitMessageCheck(options);
   }
@@ -239,7 +241,7 @@ export function runCheck(options) {
       const cellEnabled = ignored ? new Set([...fileEnabled].filter((id) => !ignored.has(id))) : fileEnabled;
       checkedFiles.push({ path: file.path, lines });
       for (const cell of notebook.files) {
-        for (const finding of checkFile(cell, cellEnabled)) {
+        for (const finding of checkFile(cell, cellEnabled, baseline, file.path)) {
           findings.push({ ...finding, file: file.path, cell: cell.cell });
         }
       }
@@ -258,7 +260,7 @@ export function runCheck(options) {
     const sourceLines = tracksMultilineStrings(getRuleExtension(file.path)) ? wholeFile : null;
     const fileEnabled = hasOverrides ? enabledRules(config, file.path) : enabled;
     checkedFiles.push(file);
-    findings.push(...checkFile({ ...file, sourceLines, markerLines: wholeFile }, fileEnabled));
+    findings.push(...checkFile({ ...file, sourceLines, markerLines: wholeFile }, fileEnabled, baseline));
   }
   // A commit outside the selected paths is not this package's business: its message is
   // scored only when it touched a selected file.
@@ -272,6 +274,7 @@ export function runCheck(options) {
   }
 
   const addedLines = countScannedLines(checkedFiles);
+  baseline?.save(checkedFiles.length);
   const score = scoreFindings(findings, addedLines);
   return {
     base: base ? base.name : null,
@@ -279,6 +282,7 @@ export function runCheck(options) {
     mode: options.mode,
     files: checkedFiles.length,
     skippedLarge: scanStats.skippedLarge,
+    ...(options.baseline !== undefined && { baselined: baseline.hidden }),
     ignoredFiles,
     notebookWarnings,
     addedLines,
