@@ -1123,6 +1123,15 @@ describe('chat-reply-markdown', () => {
     assert.equal(flagged.length, 1);
   });
 
+  test('reads fences in list items and quotes, and inline code as no fence', () => {
+    const flaggedLines = (lines) => checkFile({ path: 'README.md', lines: lines.map((text, i) => ({ number: i + 1, text })) },
+      new Set(['chat-reply-markdown'])).map((finding) => finding.line);
+    assert.deepEqual(flaggedLines(['- ```', '  Certainly! Done.', '  ```', 'Certainly! Done.']), [4]);
+    assert.deepEqual(flaggedLines(['1. ~~~', '   Certainly! Done.', '   ~~~', 'Certainly! Done.']), [4]);
+    assert.deepEqual(flaggedLines(['> ```', '> text', '> ```', 'Certainly! Done.']), [4]);
+    assert.deepEqual(flaggedLines(['```npm test```', 'Certainly! Done.']), [2]);
+  });
+
   test('a fence opened on an unchanged line still counts when the whole file is read', () => {
     const whole = ['```', 'I hope this helps!', '```'].map((text, index) => ({ number: index + 1, text }));
     const file = { path: 'README.md', lines: [{ number: 2, text: 'I hope this helps!' }], markerLines: whole };

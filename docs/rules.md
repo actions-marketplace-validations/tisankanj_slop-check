@@ -398,12 +398,17 @@ if (!user) return null;
 Medium. Off by default. Turn it on with `"chat-reply-markdown": "on"` in `.slopcheckrc.json`,
 because existing Markdown files would gain findings on upgrade.
 
-Catches a chat reply pasted into a Markdown file (`.md`, `.mdx`). Only a short list of
-openers counts: `Certainly!`, `Absolutely!`, `Sure! Here`, `Here's the updated README:`
-(also `revised`, `complete`, `improved`, `polished`, and `version`, `file`, `code`,
-`document`, `draft`), `I hope this helps`, `Let me know if you'd like me to`,
-and `As an AI language model`. The line must start with one of them. Lines inside a
-code fence are not flagged.
+Catches a chat reply pasted into a Markdown file (`.md`, `.mdx`). The line must start with
+one of these openers:
+
+- `Certainly!`, `Absolutely!` or `Sure! Here`
+- `Here is the`, `Here's the` or `Here's your`, then `updated`, `revised`, `complete`,
+  `improved` or `polished`, then `version`, `README`, `file`, `code`, `document` or `draft`
+- `I hope this helps`
+- `Let me know if you'd like me to` or `Let me know if you would like any`
+- `As an AI language model` or `As an AI model`
+
+Lines inside a code fence are not flagged.
 
 Why: a README is where whole chat replies get pasted, and the reader sees the assistant's
 words, not the project's.

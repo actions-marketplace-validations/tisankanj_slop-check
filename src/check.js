@@ -708,9 +708,10 @@ function readAddedLineData(file, info, needsCode) {
   return useSource ? file.lines.map(({ number }) => data[number - 1]) : data;
 }
 
-// A line that opens or closes a Markdown code fence. The closing fence uses the same mark and at
-// least as many of them, and stands alone on its line.
-const MARKDOWN_FENCE = /^\s*(`{3,}|~{3,})/;
+// A line that opens or closes a Markdown code fence, also in a quote or on the first line of a list
+// item. The closing fence uses the same mark and at least as many of them, with nothing after it.
+// "```js foo```" on one line is inline code, not a fence.
+const MARKDOWN_FENCE = /^(?:[\s>]|[-*+]\s|\d{1,9}[.)]\s)*(`{3,}|~{3,})(.*)$/;
 
 // The numbers of the lines inside a fenced code block, fences included. The whole file is needed:
 // a diff can add lines inside a fence whose opening line it does not hold.
@@ -720,14 +721,14 @@ function markdownFenceLines(lines) {
   for (const line of lines) {
     const match = MARKDOWN_FENCE.exec(line.text);
     if (open === null) {
-      if (match) {
+      if (match && !(match[1][0] === '`' && match[2].includes('`'))) {
         open = match[1];
         inside.add(line.number);
       }
       continue;
     }
     inside.add(line.number);
-    if (match && match[1][0] === open[0] && match[1].length >= open.length && line.text.trim() === match[1]) {
+    if (match && match[1][0] === open[0] && match[1].length >= open.length && match[2].trim() === '') {
       open = null;
     }
   }
