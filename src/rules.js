@@ -109,7 +109,7 @@ const PLACEHOLDER_CODE = [
 // Documentation examples often leave out details deliberately.
 const OMITTED_CODE = [
   /\b(?:omitted|truncated|shortened|removed|elided)\s+for\s+(?:brevity|clarity)\b/i,
-  /^[([]?\s*(?:code|function|method|implementation|logic|imports)\s+(?:unchanged|remains the same|same as (?:above|before))\s*[)\]]?\.?$/i,
+  /^(?:\.{3}|…)?\s*[([]?\s*(?:code|function|method|implementation|logic|imports)\s+(?:unchanged|remains the same|same as (?:above|before))\s*[)\]]?\s*(?:\.{1,3}|…)?$/i,
   /^(?:\.{3}|…)\s*same as before\s*(?:\.{3}|…)$/i,
 ];
 

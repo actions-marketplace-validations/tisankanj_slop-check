@@ -137,6 +137,8 @@ function findNextLineIgnored(lines) {
   return ignored;
 }
 
+const DOC_BLOCK_AFTER_CODE = /(?:^|[;{}),])\s*\/\*[*!]/;
+
 function cleanBlockLine(text) {
   return text.trim().replace(/^\/?\*+/, '').replace(/\*\/\s*$/, '').trim();
 }
@@ -352,7 +354,8 @@ function readComments(lines, style, extension = '') {
     const comment = style === 'text' ? null : getComment(text, style, extension, stringState, info);
     if (blockDepth) inDocBlock = info.isDocComment;
     // Some languages have no multiline string state to track a block that starts after code.
-    if (!stringState && info.opensDocBlock && !blockDepth) {
+    // The code before it has to end there, so a `/**` in the text of a multiline string does not count.
+    if (!stringState && info.opensDocBlock && !blockDepth && DOC_BLOCK_AFTER_CODE.test(trimmed)) {
       blockDepth = 1;
       inDocBlock = true;
     }

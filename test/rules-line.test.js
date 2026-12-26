@@ -45,6 +45,8 @@ describe('placeholder-code', () => {
     assertFlags('placeholder-code', 'a.js', '// Error handling omitted for brevity');
     assertFlags('placeholder-code', 'a.js', '// ... (imports omitted for brevity)');
     assertFlags('placeholder-code', 'a.js', '// (code unchanged)');
+    assertFlags('placeholder-code', 'a.js', '// ... code unchanged ...');
+    assertFlags('placeholder-code', 'a.js', '// ... (code unchanged)');
     assertFlags('placeholder-code', 'a.js', '// implementation same as above');
     assertFlags('placeholder-code', 'a.js', '// ... same as before ...');
     assertFlags('placeholder-code', 'a.py', '# logic remains the same');
@@ -60,6 +62,8 @@ describe('placeholder-code', () => {
     assertClean('placeholder-code', 'a.rs', '/*! Payload omitted for brevity */');
     const inline = ['int x; /**', ' * code unchanged', ' */'];
     assert.deepEqual(ruleIds('a.cpp', inline, new Set(['placeholder-code'])), []);
+    const text = ['var q = @"', '  src /** x', '";', '// code unchanged'];
+    assert.deepEqual(ruleIds('a.cs', text, new Set(['placeholder-code'])), ['placeholder-code']);
     assertClean('placeholder-code', 'a.ts', '/** (code unchanged) */');
     assertClean('placeholder-code', 'a.ts', 'const a = 1; /** imports omitted for brevity */');
     assertFlags('placeholder-code', 'a.ts', 'const a = "///"; // imports omitted for brevity');
