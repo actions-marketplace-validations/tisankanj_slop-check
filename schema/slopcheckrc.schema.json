@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.7.0/schema/slopcheckrc.schema.json",
+  "$id": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.8.0/schema/slopcheckrc.schema.json",
   "title": "slop-check configuration",
   "description": "Configuration file (.slopcheckrc.json) for @tisankan/slop-check.",
   "type": "object",

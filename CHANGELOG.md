@@ -5,11 +5,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
-### Changed
-
-- The GitHub Action now marks high findings as errors, medium as warnings and low as notices.
-  Each level has its own limit. The conditions for failing the step are unchanged
-  ([#409](https://github.com/tisankanj/slop-check/pull/409), [@loaff123](https://github.com/loaff123)).
+## [1.8.0] - 2026-12-26
 
 ### Added
 
@@ -43,8 +39,16 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   its path, so code scanning does not need a second run
   ([#360](https://github.com/tisankanj/slop-check/pull/360), [@shiwng](https://github.com/shiwng)).
 
+### Changed
+
+- The GitHub Action now marks high findings as errors, medium as warnings and low as notices.
+  Each level has its own limit. The conditions for failing the step are unchanged
+  ([#409](https://github.com/tisankanj/slop-check/pull/409), [@loaff123](https://github.com/loaff123)).
+
 ### Fixed
 
+- Swift: text inside a `"""` string is not read as code or as a comment
+  ([#407](https://github.com/tisankanj/slop-check/pull/407), [@shiwng](https://github.com/shiwng)).
 - PowerShell here-strings in `.ps1` and `.psm1` files no longer turn lines beginning with
   `#` or `<#` into comment findings. This is the PowerShell part of
   [#253](https://github.com/tisankanj/slop-check/issues/253)
@@ -747,7 +751,8 @@ for all three changes.
   configuration, and `slop-check-ignore` comments.
 - Published the dependency-free CLI as `@tisankan/slop-check` for Node.js 20 or later.
 
-[Unreleased]: https://github.com/tisankanj/slop-check/compare/v1.7.0...main
+[Unreleased]: https://github.com/tisankanj/slop-check/compare/v1.8.0...main
+[1.8.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.8.0
 [1.7.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.7.0
 [1.6.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.6.0
 [1.5.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.5.0
