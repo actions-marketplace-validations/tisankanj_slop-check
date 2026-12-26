@@ -938,12 +938,38 @@ export function getComment(text, style, extension = '', state = null) {
   return trimmed.slice(index + markerLen).replace(leading, '').trim();
 }
 
+export function consumeHeredocLine(text, extension, state) {
+  if (!state?.heredocs.length) {
+    return false;
+  }
+  const { word, indent } = state.heredocs[0];
+  let terminator = text;
+  if (indent && extension === 'rb') {
+    terminator = terminator.replace(/^[ \t]*/, '');
+  } else if (indent === '-') {
+    terminator = terminator.replace(/^\t*/, '');
+  }
+  if (terminator === word) {
+    state.heredocs.shift();
+  }
+  return true;
+}
+
 // Unlike comment text, code can resume on the same line after a block comment.
-export function readJavaScriptCode(lines, extension) {
+export function readTestCode(lines, extension) {
   let state;
   return lines.map(({ number, text }, index) => {
     if (number !== lines[index - 1]?.number + 1) {
-      state = { quote: null, interpolation: [], inBlock: false };
+      state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+    }
+    if (extension === 'rb') {
+      if (consumeHeredocLine(text, extension, state)) {
+        return '';
+      }
+      if (state.inBlock || /^=begin(?:\s|$)/.test(text)) {
+        state.inBlock = !/^=end(?:\s|$)/.test(text);
+        return '';
+      }
     }
     if (state.inBlock) {
       const end = text.indexOf('*/');
@@ -954,7 +980,7 @@ export function readJavaScriptCode(lines, extension) {
       state.inBlock = false;
     }
     const code = state.quote ? ['""'] : [];
-    findInlineMarker(text, '//', extension, state, code);
+    findInlineMarker(text, extension === 'rb' ? '#' : '//', extension, state, code);
     return code.join('');
   });
 }

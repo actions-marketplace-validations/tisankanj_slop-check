@@ -10,6 +10,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - A non-empty `FORCE_COLOR` enables colour in piped text reports.
   `--no-color` and `NO_COLOR` still take precedence
   ([#405](https://github.com/tisankanj/slop-check/pull/405), [@k48561276-a11y](https://github.com/k48561276-a11y)).
+- `focused-test` now catches focused RSpec examples and groups in Ruby and Ginkgo
+  calls in Go ([#400](https://github.com/tisankanj/slop-check/issues/400)).
 - Full checks can read a `baseline` from `.slopcheckrc.json` or the GitHub Action
   input. The job summary shows how many findings it hid
   ([#371](https://github.com/tisankanj/slop-check/pull/371), [@loaff123](https://github.com/loaff123)).

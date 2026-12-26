@@ -1,6 +1,6 @@
 // Runs the enabled rules over one file's added lines.
 
-import { BLOCK_LINE_STAR, PHP_EXTENSIONS, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, scanSlashBlock, trackAfterBlock, tracksMultilineStrings } from './comments.js';
+import { BLOCK_LINE_STAR, PHP_EXTENSIONS, consumeHeredocLine, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readTestCode, scanSlashBlock, trackAfterBlock, tracksMultilineStrings } from './comments.js';
 import { getLanguage, getRuleExtension, isExampleFile, isFixtureFile, isTestFile } from './languages.js';
 import { RULES, withoutJsxTextLines } from './rules.js';
 
@@ -265,17 +265,7 @@ function readComments(lines, style, extension = '') {
     previousNumber = line.number;
     const trimmed = line.text.trim();
 
-    if (stringState?.heredocs.length) {
-      const { word, indent } = stringState.heredocs[0];
-      let terminator = line.text;
-      if (indent && extension === 'rb') {
-        terminator = terminator.replace(/^[ \t]*/, '');
-      } else if (indent === '-') {
-        terminator = terminator.replace(/^\t*/, '');
-      }
-      if (terminator === word) {
-        stringState.heredocs.shift();
-      }
+    if (consumeHeredocLine(line.text, extension, stringState)) {
       result.push({ comment: null, isCommentLine: false, isDoc: false });
       continue;
     }
@@ -649,7 +639,7 @@ function readMarkupLineData(lines, needsCode) {
     const { style, extension, isMarkup } = sections[start];
     const partData = readComments(part, style, extension);
     const isScript = !isMarkup && style === 'slash';
-    const code = needsCode && isScript ? readJavaScriptCode(part, extension) : null;
+    const code = needsCode && isScript ? readTestCode(part, extension) : null;
     const jsxCode = code ? withoutJsxTextLines(code, extension) : null;
     partData.forEach((entry, index) => {
       if (!needsCode) {
@@ -687,7 +677,7 @@ function readAddedLineData(file, info, needsCode) {
   // Unchanged lines supply lexical context, but are not passed to the rules.
   const data = readComments(lines, info.style, info.extension);
   if (needsCode) {
-    const code = readJavaScriptCode(lines, info.extension);
+    const code = readTestCode(lines, info.extension);
     const jsxCode = withoutJsxTextLines(code, info.extension);
     for (let i = 0; i < lines.length; i += 1) {
       data[i].code = code[i];
