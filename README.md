@@ -189,7 +189,7 @@ invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 | Rule | Weight | Catches |
 | --- | --- | --- |
 | `empty-catch` | high | `catch (e) {}`, `except: pass`, `if err != nil {}` and empty Ruby, PowerShell or Swift catch-all handlers |
-| `focused-test` | high | Focused calls such as `it.only()`, `test.describe.only()`, `fit()` and `fdescribe()` in JavaScript and TypeScript test files |
+| `focused-test` | high | Focused JavaScript and TypeScript tests (`it.only()`, `fit()`), RSpec examples and groups (`:focus`, `fdescribe`), and Ginkgo calls (`FIt`, `FDescribe`) |
 | `placeholder-code` | high | `// ... existing code ...`, `// code unchanged`, `// TODO: implement`, Kotlin `TODO()` and C# `throw new NotImplementedException()` outside test files |
 | `placeholder-test` | medium | `expect(true).toBe(true)`, `it('...', () => {})`, `assert True`, `def test_x(): pass` |
 | `catch-rethrow` | medium | A catch block that only rethrows |

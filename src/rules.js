@@ -961,7 +961,28 @@ function isJasmineFocus(code, match) {
   return startsStatement && (after === '' || after.startsWith('""'));
 }
 
-function isFocusedTest({ code }) {
+const RSPEC_FOCUSED = /^\s*(?:RSpec\.)?f(?:it|describe|context|specify|example)(?=\s|\(|\{)(?!\s*=)/;
+const RSPEC_EXAMPLE = /^\s*(?:RSpec\.)?(?:it|describe|context|specify|example)(?=\s|\()(?!\s*=)/;
+const RSPEC_FOCUS_TAG = /(?:^|[,(])\s*(?::focus(?:\s*=>\s*true)?|focus:\s*true)\s*(?=[,)]|$)/;
+const GINKGO_FOCUSED = /(?:^|(?<!:)=|[,;{(])\s*(?:ginkgo\.)?F(?:It|Describe|Context|When|Specify|Entry|DescribeTable)\s*\(/;
+
+function isRSpecFocus(code) {
+  // Only the metadata before the block can focus the example.
+  const block = code.search(/\s+do\b|\{/);
+  if (RSPEC_FOCUSED.test(code)) {
+    return block !== -1;
+  }
+  const call = block === -1 ? code : code.slice(0, block);
+  return RSPEC_EXAMPLE.test(call) && RSPEC_FOCUS_TAG.test(call.replace(RSPEC_EXAMPLE, ''));
+}
+
+function isFocusedTest({ code, file }) {
+  if (file.extension === 'rb') {
+    return isRSpecFocus(code);
+  }
+  if (file.extension === 'go') {
+    return GINKGO_FOCUSED.test(code);
+  }
   for (const match of code.matchAll(FOCUSED_CALL)) {
     const before = code.slice(0, match.index).trimEnd();
     if (before.endsWith('.') || before.endsWith('#')) {
@@ -992,7 +1013,8 @@ export const RULES = [
     scope: 'line',
     needsCode: true,
     message: 'Remove the test focus so the other tests run too.',
-    appliesTo: (file) => isCodeFile(file) && file.isTest && !file.isFixture && JAVASCRIPT_EXTENSIONS.includes(file.extension),
+    appliesTo: (file) => isCodeFile(file) && file.isTest && !file.isFixture
+      && (JAVASCRIPT_EXTENSIONS.includes(file.extension) || file.extension === 'rb' || (file.extension === 'go' && file.path.endsWith('_test.go'))),
     check: isFocusedTest,
   },
   {

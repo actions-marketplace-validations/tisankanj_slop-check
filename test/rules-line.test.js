@@ -116,7 +116,51 @@ describe('placeholder-code', () => {
 });
 
 describe('focused-test', () => {
-  test('flags each focused call once and only in JavaScript and TypeScript tests', () => {
+  test('flags focused RSpec blocks and metadata', () => {
+    for (const line of [
+      "fit 'adds an item' do", '  fdescribe Cart do', "fcontext('empty') {", 'fspecify do', 'fexample { add }',
+      "it 'adds an item', :focus do", "it 'adds an item', focus: true do", 'describe(Cart, :focus) do',
+      'RSpec.describe Cart, :focus do', 'RSpec.describe Cart, type: :model, focus: true do', 'RSpec.fdescribe Cart do',
+      "it 'adds an item', :focus => true do",
+      'context :empty, focus: true, slow: true do', 'specify(:focus) { add }', 'example :focus do',
+    ]) {
+      assertFlags('focused-test', 'cart_spec.rb', line);
+    }
+  });
+
+  test('leaves RSpec configuration, strings and unrelated calls alone', () => {
+    for (const line of [
+      'config.filter_run_when_matching :focus', "it 'sets focus: true' do", "it 'adds', focus: false do", "it 'adds', :focus => false do", 'RSpec.describe Cart do',
+      'context = create(:lens, focus: true)', 'example = Camera.new(mode: 1, focus: true)', 'fit = points.map { |point| point.x }',
+      'it :focused do', "it 'adds' do # :focus", 'fit = 1', 'fit(data)', 'profit do', 'fit_model do',
+      "describe Cart do # focus: true", 'it { expect(button).to have_css("input:focus") }',
+    ]) {
+      assertClean('focused-test', 'spec/spec_helper.rb', line);
+    }
+    assert.deepEqual(ruleIds('cart_spec.rb', ['=begin', 'fit do', '=end', 'fit do']), ['focused-test']);
+    assertClean('focused-test', 'cart.rb', 'fdescribe Cart do');
+    assertClean('focused-test', 'spec/fixtures/cart.rb', 'fdescribe Cart do');
+    assert.deepEqual(ruleIds('cart_spec.rb', ['text = <<~DOC', '  fdescribe Cart do', 'DOC']), []);
+  });
+
+  test('flags Ginkgo focus calls only in Go test files', () => {
+    for (const name of ['FIt', 'FDescribe', 'FContext', 'FWhen', 'FSpecify', 'FEntry', 'FDescribeTable']) {
+      assertFlags('focused-test', 'cart_test.go', name + '("adds an item", func() {');
+    }
+    assertFlags('focused-test', 'cart_test.go', 'var _ = FDescribe("Cart", func() {');
+    assertFlags('focused-test', 'cart_test.go', 'ginkgo.FIt("adds", add)');
+    assertClean('focused-test', 'test/cart.go', 'FIt("adds", add)');
+    assertClean('focused-test', 'testdata/cart_test.go', 'FIt("adds", add)');
+  });
+
+  test('skips Go identifiers, declarations, strings and comments', () => {
+    for (const line of ['ctx := FContext(t)', 'Fitness()', 'myFIt()', 'func FIt() {}', '// FIt(', 's := "FIt("', '/* FIt( */']) {
+      assertClean('focused-test', 'cart_test.go', line);
+    }
+    assert.deepEqual(ruleIds('cart_test.go', ['s := `', 'FIt(', '`', '/*', 'FIt(', '*/ FIt("adds", add)']), ['focused-test']);
+  });
+
+  test('flags each focused JavaScript and TypeScript call once in test files', () => {
     for (const callee of ['describe.only', 'it.only', 'test.only', 'context.only', 'suite.only',
       'test.describe.only', 'fit', 'fdescribe']) {
       const line = `${callee}('cart', checkCart);`;

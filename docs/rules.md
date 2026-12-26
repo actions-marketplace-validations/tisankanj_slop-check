@@ -101,7 +101,19 @@ High. On by default.
 
 Catches `describe.only()`, `it.only()`, `test.only()`, `context.only()`,
 `suite.only()`, `test.describe.only()`, `fit()` and `fdescribe()` in JavaScript
-and TypeScript test files. Skipped and to-do tests aren't flagged. Sample files in a
+and TypeScript test files.
+
+In Ruby test files, the rule catches RSpec blocks starting with `fit`, `fdescribe`,
+`fcontext`, `fspecify` or `fexample`. It also catches `:focus` and `focus: true`
+on `it`, `describe`, `context`, `specify` and `example`, with or without `RSpec.`
+in front, as in `RSpec.describe Cart, :focus do`. RSpec's
+`config.filter_run_when_matching :focus` is fine.
+
+In `_test.go` files, it catches Ginkgo's `FIt`, `FDescribe`, `FContext`, `FWhen`,
+`FSpecify`, `FEntry` and `FDescribeTable`. Ginkgo already fails a focused run,
+so this gives you a chance to catch it before running the suite.
+
+Skipped and to-do tests aren't flagged. Sample files in a
 `fixtures`, `__fixtures__` or `testdata` folder are skipped, because no test runner runs them.
 
 Why: focusing a test or suite can make CI pass without running the other tests.

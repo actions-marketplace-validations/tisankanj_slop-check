@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getComment, readJavaScriptCode } from '../src/comments.js';
+import { getComment, readTestCode } from '../src/comments.js';
 
 test('finds a slash comment at the start of a line', () => {
   assert.equal(getComment('// hi', 'slash'), 'hi');
@@ -390,7 +390,7 @@ test('a JSX child tag name may start with _, $, or a Unicode letter', () => {
 });
 
 test('a JSX expression opener is kept in the code stream', () => {
-  const code = readJavaScriptCode([{ number: 1, text: "render(<p>{fdescribe('suite', fn)}</p>);" }], 'jsx');
+  const code = readTestCode([{ number: 1, text: "render(<p>{fdescribe('suite', fn)}</p>);" }], 'jsx');
   assert.match(code[0], /\{fdescribe\("", fn\)/);
 });
 
