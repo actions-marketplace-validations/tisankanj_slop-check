@@ -139,7 +139,7 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 | `working-directory` | empty | Folder inside the workspace that holds the repository to check, for a repository checked out with `actions/checkout` `path:`. It does not narrow the check to part of a repository: the whole repository that holds the folder is checked. A path outside the workspace fails the job. |
 | `sarif-file` | empty | Write the results as a SARIF report to this path, for [code scanning](#github-code-scanning-sarif). The path is relative to the workspace, not to `working-directory`, and its folder must exist. A path outside the workspace fails the job. Needs v1.8.0 or later. |
 | `comment` | `true` | Post one PR comment and update it on every push. Use `on-findings` to skip creating a comment on clean PRs while updating earlier reports, or `false` to disable comments. Takes `true`, `false` or `on-findings`, in any case; any other value fails the job. |
-| `annotations` | `true` | Show up to 10 file findings as inline annotations on the diff. When more qualify, the log shows the count. Takes `true` or `false`, in any case; any other value fails the job. |
+| `annotations` | `true` | Show up to 8 high findings as errors, 10 medium as warnings and 10 low as notices on the diff. The log reports any truncation. Only `max-score` and `fail-on` can fail the step for findings. Takes `true` or `false`, in any case; any other value fails the job. |
 | `github-token` | `github.token` | Token used for the comment. |
 
 Outputs: `score`, `findings` (the number of findings), `label` (for example
@@ -188,9 +188,9 @@ invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 
 | Rule | Weight | Catches |
 | --- | --- | --- |
-| `empty-catch` | high | `catch (e) {}`, `except: pass`, `if err != nil {}` and empty Ruby `rescue` |
+| `empty-catch` | high | `catch (e) {}`, `except: pass`, `if err != nil {}` and empty Ruby, PowerShell or Swift catch-all handlers |
 | `focused-test` | high | Focused calls such as `it.only()`, `test.describe.only()`, `fit()` and `fdescribe()` in JavaScript and TypeScript test files |
-| `placeholder-code` | high | `// ... existing code ...`, `// TODO: implement`, Kotlin `TODO()` and C# `throw new NotImplementedException()` outside test files |
+| `placeholder-code` | high | `// ... existing code ...`, `// code unchanged`, `// TODO: implement`, Kotlin `TODO()` and C# `throw new NotImplementedException()` outside test files |
 | `placeholder-test` | medium | `expect(true).toBe(true)`, `it('...', () => {})`, `assert True`, `def test_x(): pass` |
 | `catch-rethrow` | medium | A catch block that only rethrows |
 | `debug-leftover` | medium | `debugger`, `console.log('user:', user)`, `breakpoint()`, `dbg!`, `binding.pry`, `var_dump()`, `print(f"{x=}")` |
@@ -232,8 +232,8 @@ only when the diff adds its opening tag too.
 A few rules need to understand the code itself. `empty-catch` knows
 `catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C#, C++, Dart and PHP,
 empty handlers on discarded promise chains in JavaScript and TypeScript,
-Python `except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape`
-covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
+Python `except`, Go `if err != nil {}`, Ruby `rescue`, and broad PowerShell and
+Swift `catch` blocks. `type-escape` covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
 `binding.pry`, `binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and
 Python `print(f"{x=}")` and `print("here")`. It also flags plain print calls
 with debug-only messages in Java, Go, C#, Kotlin, Ruby, Rust and PHP.
