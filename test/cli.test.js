@@ -34,10 +34,10 @@ test('--help lists every flag', () => {
   }
 });
 
-test('--list-rules lists all 17 rules with weight and status', () => {
+test('--list-rules lists all 18 rules with weight and status', () => {
   const { stdout } = run(tmpdir(), ['--list-rules']);
   const rows = stdout.trim().split('\n');
-  assert.equal(rows.length, 17);
+  assert.equal(rows.length, 18);
   assert.match(stdout, /empty-catch\s+high\s+on/);
   assert.match(stdout, /lint-escape\s+low\s+on/);
   assert.match(stdout, /focused-test\s+high\s+on/);

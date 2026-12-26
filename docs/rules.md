@@ -23,6 +23,13 @@ on a discarded promise chain in JavaScript or TypeScript, a broad Python `except
 `if err != nil` block, or a broad Ruby `rescue` (`rescue`, `rescue => e`,
 `rescue StandardError => e`, `rescue Exception`) followed directly by `end`.
 
+PowerShell and Swift use a bare `catch` for every error, so an empty one is
+flagged. Swift's `catch let error {}` also discards every error. A typed
+catch or a comment inside the block is left alone. In JavaScript, omitting
+the binding in `catch {}` is treated as a deliberate choice. For example,
+`catch [System.IO.IOException] {}` in PowerShell and
+`catch CocoaError.fileNoSuchFile {}` in Swift are both left alone.
+
 Why: the error disappears. When it fails in production there is no trace of it.
 
 ```js
@@ -94,7 +101,19 @@ High. On by default.
 
 Catches `describe.only()`, `it.only()`, `test.only()`, `context.only()`,
 `suite.only()`, `test.describe.only()`, `fit()` and `fdescribe()` in JavaScript
-and TypeScript test files. Skipped and to-do tests aren't flagged. Sample files in a
+and TypeScript test files.
+
+In Ruby test files, the rule catches RSpec blocks starting with `fit`, `fdescribe`,
+`fcontext`, `fspecify` or `fexample`. It also catches `:focus` and `focus: true`
+on `it`, `describe`, `context`, `specify` and `example`, with or without `RSpec.`
+in front, as in `RSpec.describe Cart, :focus do`. RSpec's
+`config.filter_run_when_matching :focus` is fine.
+
+In `_test.go` files, it catches Ginkgo's `FIt`, `FDescribe`, `FContext`, `FWhen`,
+`FSpecify`, `FEntry` and `FDescribeTable`. Ginkgo already fails a focused run,
+so this gives you a chance to catch it before running the suite.
+
+Skipped and to-do tests aren't flagged. Sample files in a
 `fixtures`, `__fixtures__` or `testdata` folder are skipped, because no test runner runs them.
 
 Why: focusing a test or suite can make CI pass without running the other tests.
@@ -117,6 +136,11 @@ Catches comments such as `// ... existing code ...`, `// ... rest of the code`,
 `// your code here` and `# implementation goes here`. Also catches Kotlin `TODO()`
 stubs (in `.kt` and `.kts` files) and C# `throw new NotImplementedException()`
 stubs (in `.cs` files) outside test files.
+
+Also flags notes like `// error handling omitted for brevity`, `// imports elided
+for clarity`, `// (code unchanged)`, `// implementation same as above` and
+`// ... same as before ...`. These phrases are fine in documentation examples.
+A sentence like `// The order is the same as before the sort` stays quiet.
 
 Why: these come from pasting a chat answer that only showed part of the file, or
 leaving an IDE-generated stub that compiles and fails at run time.
@@ -293,14 +317,20 @@ The scan stops at the explanation, so mentioning `# noqa` in it adds no warning.
 
 ## lint-escape
 
-Low. On by default. JavaScript, TypeScript, Python, Go, Java, Kotlin and C#
-files only. Skips test files.
+Low. On by default. JavaScript, TypeScript, Python, Go, Java, Kotlin, C#,
+Ruby, Rust and Swift files only. Skips test files.
 
 Catches lint suppressions that name no rule: bare `// eslint-disable-next-line`,
 `// eslint-disable-line` and `/* eslint-disable */` in JavaScript and TypeScript,
 bare `# noqa` and `# pylint: disable=all` in Python, bare `//nolint` in Go,
 `@SuppressWarnings("all")` in Java and Kotlin, and bare `#pragma warning disable`
 in C#.
+
+Also flags `# rubocop:disable all` in Ruby, `// swiftlint:disable all` in Swift,
+and `# mypy: ignore-errors` in Python. In Rust, both inner and outer attributes
+count, for example `#![allow(warnings)]` and `#[allow(clippy::all)]`.
+Naming a specific rule, such as `# rubocop:disable Metrics/MethodLength` or
+`#[allow(clippy::too_many_arguments)]`, is fine.
 
 Why: silencing every lint rule at once hides unrelated bugs alongside the warning
 you meant to skip.
@@ -374,6 +404,39 @@ if (!user) return null;
 `I've`, `I have` and `I'll` count only when an edit verb follows, as in
 `I've added` or `I'll update`. So `I have to ...`, `I have no idea ...` and
 `I'll keep ...` are not flagged.
+
+## chat-reply-markdown
+
+Medium. On by default. With `--stdin` the rule stays quiet, because a code fence that opens above
+the diff cannot be seen.
+
+Catches a chat reply pasted into a Markdown file (`.md`, `.mdx`). The line must start with
+one of these openers:
+
+- `Certainly!`, `Absolutely!` or `Sure! Here`
+- `Here is the`, `Here's the` or `Here's your`, then `updated`, `revised`, `complete`,
+  `improved` or `polished`, then `version`, `README`, `file`, `code`, `document` or `draft`
+- `I hope this helps`
+- `Let me know if you'd like me to` or `Let me know if you would like any`
+- `As an AI language model` or `As an AI model`
+
+Lines inside a code fence are not flagged.
+
+Why: a README is where whole chat replies get pasted, and the reader sees the assistant's
+words, not the project's.
+
+```md
+<!-- Bad -->
+Certainly! Here is the updated README:
+
+<!-- Good -->
+## Installation
+
+Run `npm install`, then `npm test`.
+```
+
+`Let me ...` and `I've added ...` are not flagged in Markdown: they are normal in a blog post.
+`Of course, this is optional.` is not flagged either.
 
 ## disclaimer-comment
 

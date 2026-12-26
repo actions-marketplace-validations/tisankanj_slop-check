@@ -263,7 +263,9 @@ export function runCheck(options) {
     const sourceLines = tracksMultilineStrings(getRuleExtension(file.path)) ? wholeFile : null;
     const fileEnabled = hasOverrides ? enabledRules(config, file.path) : enabled;
     checkedFiles.push(file);
-    findings.push(...checkFile({ ...file, sourceLines, markerLines: wholeFile }, fileEnabled, baseline));
+    // Without the whole file (--stdin) a fence opened above the diff is unseen, so Markdown fences are unknown.
+    const fenceKnown = wholeFile !== null || options.mode === 'all';
+    findings.push(...checkFile({ ...file, sourceLines, markerLines: wholeFile, fenceKnown }, fileEnabled, baseline));
   }
   // A commit outside the selected paths is not this package's business: its message is
   // scored only when it touched a selected file.

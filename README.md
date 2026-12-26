@@ -139,7 +139,7 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 | `working-directory` | empty | Folder inside the workspace that holds the repository to check, for a repository checked out with `actions/checkout` `path:`. It does not narrow the check to part of a repository: the whole repository that holds the folder is checked. A path outside the workspace fails the job. |
 | `sarif-file` | empty | Write the results as a SARIF report to this path, for [code scanning](#github-code-scanning-sarif). The path is relative to the workspace, not to `working-directory`, and its folder must exist. A path outside the workspace fails the job. Needs v1.8.0 or later. |
 | `comment` | `true` | Post one PR comment and update it on every push. Use `on-findings` to skip creating a comment on clean PRs while updating earlier reports, or `false` to disable comments. Takes `true`, `false` or `on-findings`, in any case; any other value fails the job. |
-| `annotations` | `true` | Show up to 10 file findings as inline annotations on the diff. When more qualify, the log shows the count. Takes `true` or `false`, in any case; any other value fails the job. |
+| `annotations` | `true` | Show up to 8 high findings as errors, 10 medium as warnings and 10 low as notices on the diff. The log reports any truncation. Only `max-score` and `fail-on` can fail the step for findings. Takes `true` or `false`, in any case; any other value fails the job. |
 | `github-token` | `github.token` | Token used for the comment. |
 
 Outputs: `score`, `findings` (the number of findings), `label` (for example
@@ -188,16 +188,17 @@ invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 
 | Rule | Weight | Catches |
 | --- | --- | --- |
-| `empty-catch` | high | `catch (e) {}`, `except: pass`, `if err != nil {}` and empty Ruby `rescue` |
-| `focused-test` | high | Focused calls such as `it.only()`, `test.describe.only()`, `fit()` and `fdescribe()` in JavaScript and TypeScript test files |
-| `placeholder-code` | high | `// ... existing code ...`, `// TODO: implement`, Kotlin `TODO()` and C# `throw new NotImplementedException()` outside test files |
+| `empty-catch` | high | `catch (e) {}`, `except: pass`, `if err != nil {}` and empty Ruby, PowerShell or Swift catch-all handlers |
+| `focused-test` | high | Focused JavaScript and TypeScript tests (`it.only()`, `fit()`), RSpec examples and groups (`:focus`, `fdescribe`), and Ginkgo calls (`FIt`, `FDescribe`) |
+| `placeholder-code` | high | `// ... existing code ...`, `// code unchanged`, `// TODO: implement`, Kotlin `TODO()` and C# `throw new NotImplementedException()` outside test files |
 | `placeholder-test` | medium | `expect(true).toBe(true)`, `it('...', () => {})`, `assert True`, `def test_x(): pass` |
 | `catch-rethrow` | medium | A catch block that only rethrows |
 | `debug-leftover` | medium | `debugger`, `console.log('user:', user)`, `breakpoint()`, `dbg!`, `binding.pry`, `var_dump()`, `print(f"{x=}")` |
 | `type-escape` | medium | `as any`, `: any`, `@ts-ignore`, bare `# type: ignore` |
-| `lint-escape` | low | Bare `eslint-disable`, `# noqa`, `# pylint: disable=all`, `//nolint`, `@SuppressWarnings("all")`, `#pragma warning disable` |
+| `lint-escape` | low | Bare `eslint-disable`, `# noqa`, `# pylint: disable=all`, `//nolint`, `@SuppressWarnings("all")`, `#pragma warning disable`, `# rubocop:disable all`, `// swiftlint:disable all`, `# mypy: ignore-errors`, `#![allow(warnings)]`, `#[allow(clippy::all)]` |
 | `change-history-comment` | medium | `// Updated to use ...`, `// Added error handling` |
 | `narration-comment` | medium | `// Let me ...`, `// I've added ...`, `// As requested` |
+| `chat-reply-markdown` | medium | `Certainly! Here is the updated README:`, `I hope this helps!` in a Markdown line, outside code fences |
 | `disclaimer-comment` | medium | `// In a real application you would ...` |
 | `placeholder-value` | medium | `'your-api-key-here'`, `YOUR_API_KEY`, `REPLACE_ME`, and Markdown template blanks |
 | `restating-comment` | low | `// get user by id` above `getUserById(id)` |
@@ -219,7 +220,7 @@ slop-check checks these languages and file types:
 | `<!-- -->`, plus `<script>` and `<style>` blocks | HTML, Vue, Svelte |
 | `#` | Python, Ruby, Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform, R, Perl, Elixir, Julia, Dockerfile, Containerfile, Makefile (.mk) |
 | `--` | SQL, Lua, Haskell |
-| Text | Markdown, MDX and plain text (buzzwords, plus template placeholders in Markdown) |
+| Text | Markdown, MDX and plain text (buzzwords, plus template placeholders and chat replies (`chat-reply-markdown`) in Markdown) |
 | Code cells | Jupyter notebooks (`.ipynb`, CLI `--all` and `--staged`) |
 
 In HTML, Vue and Svelte files, a `<script>` block is read as JavaScript (TypeScript with
@@ -232,8 +233,8 @@ only when the diff adds its opening tag too.
 A few rules need to understand the code itself. `empty-catch` knows
 `catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C#, C++, Dart and PHP,
 empty handlers on discarded promise chains in JavaScript and TypeScript,
-Python `except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape`
-covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
+Python `except`, Go `if err != nil {}`, Ruby `rescue`, and broad PowerShell and
+Swift `catch` blocks. `type-escape` covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
 `binding.pry`, `binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and
 Python `print(f"{x=}")` and `print("here")`. It also flags plain print calls
 with debug-only messages in Java, Go, C#, Kotlin, Ruby, Rust and PHP.
@@ -276,7 +277,7 @@ Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.7.0/schema/slopcheckrc.schema.json",
+  "$schema": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.8.0/schema/slopcheckrc.schema.json",
   "rules": { "em-dash": "on", "restating-comment": "off" },
   "ignore": ["docs/legacy/**", "**/*.generated.ts"],
   "overrides": [
@@ -397,7 +398,7 @@ To use slop-check with the [pre-commit](https://pre-commit.com) framework, add t
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.7.0
+    rev: v1.8.0
     hooks:
       - id: slop-check
         args: [--max-score, '30']
@@ -425,7 +426,7 @@ findings without a score limit, set `verbose: true` on the hook:
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.7.0
+    rev: v1.8.0
     hooks:
       - id: slop-check
         verbose: true
@@ -779,8 +780,9 @@ Thank you to everyone who has made slop-check better:
 [Krish Shah](https://github.com/Krshs90),
 [lklk](https://github.com/cxi09l),
 [Volkan Tuncay](https://github.com/volkan-creator),
-[Siyan Zhao](https://github.com/loaff123) and
-[Aiden](https://github.com/k48561276-a11y).
+[Siyan Zhao](https://github.com/loaff123),
+[Aiden](https://github.com/k48561276-a11y) and
+[stefanraito](https://github.com/stefanraito).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.

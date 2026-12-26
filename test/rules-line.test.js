@@ -41,6 +41,37 @@ describe('placeholder-code', () => {
     assertFlags('placeholder-code', 'a.js', '// [... existing code ...]');
     assertFlags('placeholder-code', 'a.js', '// (previous code)');
   });
+  test('flags omissions and short references to missing code (#404)', () => {
+    assertFlags('placeholder-code', 'a.js', '// Error handling omitted for brevity');
+    assertFlags('placeholder-code', 'a.js', '// ... (imports omitted for brevity)');
+    assertFlags('placeholder-code', 'a.js', '// (code unchanged)');
+    assertFlags('placeholder-code', 'a.js', '// ... code unchanged ...');
+    assertFlags('placeholder-code', 'a.js', '// ... (code unchanged)');
+    assertFlags('placeholder-code', 'a.js', '// implementation same as above');
+    assertFlags('placeholder-code', 'a.js', '// ... same as before ...');
+    assertFlags('placeholder-code', 'a.py', '# logic remains the same');
+    assertFlags('placeholder-code', 'a.ts', '/* validation elided for clarity */');
+    assertClean('placeholder-code', 'a.js', '// The order is the same as before the sort');
+    assertClean('placeholder-code', 'a.js', '// logic unchanged after renaming this variable');
+    assertClean('placeholder-code', 'a.js', '// same as before');
+  });
+  test('leaves abbreviated sample code in documentation alone', () => {
+    assertClean('placeholder-code', 'a.rs', '/// Error handling omitted for brevity');
+    assertClean('placeholder-code', 'a.rs', '///- Payload omitted for brevity');
+    assertClean('placeholder-code', 'a.rs', '//! Payload omitted for brevity');
+    assertClean('placeholder-code', 'a.rs', '/*! Payload omitted for brevity */');
+    const inline = ['int x; /**', ' * code unchanged', ' */'];
+    assert.deepEqual(ruleIds('a.cpp', inline, new Set(['placeholder-code'])), []);
+    const text = ['var q = @"', '  src /** x', '";', '// code unchanged'];
+    assert.deepEqual(ruleIds('a.cs', text, new Set(['placeholder-code'])), ['placeholder-code']);
+    assertClean('placeholder-code', 'a.ts', '/** (code unchanged) */');
+    assertClean('placeholder-code', 'a.ts', 'const a = 1; /** imports omitted for brevity */');
+    assertFlags('placeholder-code', 'a.ts', 'const a = "///"; // imports omitted for brevity');
+    const lines = ['/**', ' * imports omitted for brevity', ' */', '/*', ' * code unchanged', ' */'];
+    const file = { path: 'a.ts', lines: lines.map((text, i) => ({ number: i + 1, text })) };
+    assert.deepEqual(checkFile(file, new Set(['placeholder-code'])).map((finding) => finding.line), [5]);
+    assertFlags('placeholder-code', 'a.rs', '/// your code here');
+  });
   test('leaves normal comments alone', () => {
     assertClean('placeholder-code', 'a.js', '// TODO: cache this');
     assertClean('placeholder-code', 'a.js', '// TODO: implement pagination');
@@ -85,7 +116,51 @@ describe('placeholder-code', () => {
 });
 
 describe('focused-test', () => {
-  test('flags each focused call once and only in JavaScript and TypeScript tests', () => {
+  test('flags focused RSpec blocks and metadata', () => {
+    for (const line of [
+      "fit 'adds an item' do", '  fdescribe Cart do', "fcontext('empty') {", 'fspecify do', 'fexample { add }',
+      "it 'adds an item', :focus do", "it 'adds an item', focus: true do", 'describe(Cart, :focus) do',
+      'RSpec.describe Cart, :focus do', 'RSpec.describe Cart, type: :model, focus: true do', 'RSpec.fdescribe Cart do',
+      "it 'adds an item', :focus => true do",
+      'context :empty, focus: true, slow: true do', 'specify(:focus) { add }', 'example :focus do',
+    ]) {
+      assertFlags('focused-test', 'cart_spec.rb', line);
+    }
+  });
+
+  test('leaves RSpec configuration, strings and unrelated calls alone', () => {
+    for (const line of [
+      'config.filter_run_when_matching :focus', "it 'sets focus: true' do", "it 'adds', focus: false do", "it 'adds', :focus => false do", 'RSpec.describe Cart do',
+      'context = create(:lens, focus: true)', 'example = Camera.new(mode: 1, focus: true)', 'fit = points.map { |point| point.x }',
+      'it :focused do', "it 'adds' do # :focus", 'fit = 1', 'fit(data)', 'profit do', 'fit_model do',
+      "describe Cart do # focus: true", 'it { expect(button).to have_css("input:focus") }',
+    ]) {
+      assertClean('focused-test', 'spec/spec_helper.rb', line);
+    }
+    assert.deepEqual(ruleIds('cart_spec.rb', ['=begin', 'fit do', '=end', 'fit do']), ['focused-test']);
+    assertClean('focused-test', 'cart.rb', 'fdescribe Cart do');
+    assertClean('focused-test', 'spec/fixtures/cart.rb', 'fdescribe Cart do');
+    assert.deepEqual(ruleIds('cart_spec.rb', ['text = <<~DOC', '  fdescribe Cart do', 'DOC']), []);
+  });
+
+  test('flags Ginkgo focus calls only in Go test files', () => {
+    for (const name of ['FIt', 'FDescribe', 'FContext', 'FWhen', 'FSpecify', 'FEntry', 'FDescribeTable']) {
+      assertFlags('focused-test', 'cart_test.go', name + '("adds an item", func() {');
+    }
+    assertFlags('focused-test', 'cart_test.go', 'var _ = FDescribe("Cart", func() {');
+    assertFlags('focused-test', 'cart_test.go', 'ginkgo.FIt("adds", add)');
+    assertClean('focused-test', 'test/cart.go', 'FIt("adds", add)');
+    assertClean('focused-test', 'testdata/cart_test.go', 'FIt("adds", add)');
+  });
+
+  test('skips Go identifiers, declarations, strings and comments', () => {
+    for (const line of ['ctx := FContext(t)', 'Fitness()', 'myFIt()', 'func FIt() {}', '// FIt(', 's := "FIt("', '/* FIt( */']) {
+      assertClean('focused-test', 'cart_test.go', line);
+    }
+    assert.deepEqual(ruleIds('cart_test.go', ['s := `', 'FIt(', '`', '/*', 'FIt(', '*/ FIt("adds", add)']), ['focused-test']);
+  });
+
+  test('flags each focused JavaScript and TypeScript call once in test files', () => {
     for (const callee of ['describe.only', 'it.only', 'test.only', 'context.only', 'suite.only',
       'test.describe.only', 'fit', 'fdescribe']) {
       const line = `${callee}('cart', checkCart);`;
@@ -428,6 +503,46 @@ test('checks each Python suppression on a line once per rule (#257)', () => {
 });
 
 describe('lint-escape', () => {
+  test('flags blanket RuboCop, SwiftLint, mypy and Rust suppressions (#402)', () => {
+    for (const [path, text] of [
+      ['a.rb', '# rubocop:disable all'],
+      ['a.swift', '// swiftlint:disable all'],
+      ['a.py', '# mypy: ignore-errors'],
+      ['a.rs', '#![allow(warnings)]'],
+      ['a.rs', '#[allow(warnings)]'],
+      ['a.rs', '#![allow(clippy::all)]'],
+      ['a.rs', '  #[allow(clippy::all)] fn run() {}'],
+      ['a.rs', '#![allow(unused, clippy::all)]'],
+      ['a.rs', '#![allow(clippy::all, warnings)]'],
+      ['a.rb', '# rubocop: disable all'],
+      ['a.rb', 'load # rubocop:disable all -- legacy file'],
+      ['a.swift', '// swiftlint:disable:next all'],
+      ['a.py', '# mypy: ignore-errors=True'],
+    ]) {
+      assert.deepEqual(ruleIds(path, [text]), ['lint-escape'], text);
+    }
+  });
+
+  test('ignores named rules, examples and test files', () => {
+    assertClean('lint-escape', 'a.rb', '# rubocop:disable Metrics/MethodLength');
+    assertClean('lint-escape', 'a.swift', '// swiftlint:disable line_length');
+    assertClean('lint-escape', 'a.py', '# mypy: disable-error-code="attr-defined"');
+    assertClean('lint-escape', 'a.py', '# mypy: ignore-errors=False');
+    assertClean('lint-escape', 'a.py', '## mypy: ignore-errors');
+    assertClean('lint-escape', 'a.rb', '## rubocop:disable all');
+    assertClean('lint-escape', 'a.swift', '/// swiftlint:disable all');
+    assert.deepEqual(ruleIds('a.py', ['"""', '# mypy: ignore-errors', '"""']), []);
+    assertClean('lint-escape', 'a.rs', '#[allow(clippy::too_many_arguments)]');
+    assertClean('lint-escape', 'a.rs', '#[allow(dead_code, clippy::all_lints)]');
+    assertClean('lint-escape', 'a.rs', '#[allow(clippy::all, reason = "generated")]');
+    assertClean('lint-escape', 'a.rs', '// #![allow(warnings)]');
+    assertClean('lint-escape', 'a.rs', 'let example = "#[allow(warnings)]";');
+    assertClean('lint-escape', 'test/a.rs', '#![allow(warnings)]');
+    assertClean('lint-escape', 'a.py', '# rubocop:disable all');
+    assertClean('lint-escape', 'a.js', '// swiftlint:disable all');
+    assert.deepEqual(ruleIds('a.rs', ['let text = r#"', '#![allow(warnings)]', '"#;']), []);
+  });
+
   test('flags bare lint suppressions (#189)', () => {
     assertFlags('lint-escape', 'a.js', '// eslint-disable-next-line');
     assertFlags('lint-escape', 'a.ts', '// eslint-disable-line');
@@ -1027,4 +1142,71 @@ describe('placeholder-test', () => {
     assertClean('placeholder-test', 'src/cart.js', '  expect(true).toBe(true);');
     assertClean('placeholder-test', 'test/cart.test.js', "expect(value).toBeTruthy();");
   });
+});
+
+describe('chat-reply-markdown', () => {
+  test('is on by default', () => {
+    assert.deepEqual(ruleIds('README.md', ['I hope this helps!'], DEFAULT_RULES), ['chat-reply-markdown']);
+  });
+
+  test('flags chat replies pasted into Markdown', () => {
+    assertFlags('chat-reply-markdown', 'README.md', 'Certainly! Here is the updated README:');
+    assertFlags('chat-reply-markdown', 'README.md', "Here's the updated version of the file:");
+    assertFlags('chat-reply-markdown', 'README.md', 'I hope this helps!');
+    assertFlags('chat-reply-markdown', 'README.md', 'Let me know if you\'d like me to add more examples.');
+    assertFlags('chat-reply-markdown', 'README.md', 'As an AI language model, I cannot run this code.');
+  });
+
+  test('does not flag ordinary Markdown prose', () => {
+    assertClean('chat-reply-markdown', 'README.md', 'Of course, this is optional.');
+    assertClean('chat-reply-markdown', 'README.md', "Let me check the install steps.");
+    assertClean('chat-reply-markdown', 'README.md', "I've added a cache to the build step.");
+    assertClean('chat-reply-markdown', 'README.md', '> I hope this helps, the cache is cleared.');
+    assertClean('chat-reply-markdown', 'README.md', 'Here is the complete list of options.');
+  });
+
+  test('does not flag chat replies inside a code fence', () => {
+    const lines = ['```', 'I hope this helps!', '```', 'I hope this helps!'];
+    const flagged = ruleIds('README.md', lines).filter((id) => id === 'chat-reply-markdown');
+    assert.equal(flagged.length, 1);
+  });
+
+  test('reads fences in list items and quotes, and inline code as no fence', () => {
+    const flaggedLines = (lines) => checkFile({ path: 'README.md', lines: lines.map((text, i) => ({ number: i + 1, text })) },
+      new Set(['chat-reply-markdown'])).map((finding) => finding.line);
+    assert.deepEqual(flaggedLines(['- ```', '  Certainly! Done.', '  ```', 'Certainly! Done.']), [4]);
+    assert.deepEqual(flaggedLines(['1. ~~~', '   Certainly! Done.', '   ~~~', 'Certainly! Done.']), [4]);
+    assert.deepEqual(flaggedLines(['> ```', '> text', '> ```', 'Certainly! Done.']), [4]);
+    assert.deepEqual(flaggedLines(['```npm test```', 'Certainly! Done.']), [2]);
+  });
+
+  test('a fence opened on an unchanged line still counts when the whole file is read', () => {
+    const whole = ['```', 'I hope this helps!', '```'].map((text, index) => ({ number: index + 1, text }));
+    const file = { path: 'README.md', lines: [{ number: 2, text: 'I hope this helps!' }], markerLines: whole };
+    assert.ok(!checkFile(file, ALL_RULES).some((finding) => finding.rule === 'chat-reply-markdown'));
+  });
+
+  test('stays silent when the fence state is unknown (--stdin)', () => {
+    const file = { path: 'README.md', lines: [{ number: 1, text: 'I hope this helps!' }], fenceKnown: false };
+    assert.ok(!checkFile(file, ALL_RULES).some((finding) => finding.rule === 'chat-reply-markdown'));
+  });
+
+  test('does not flag chat replies in code files', () => {
+    assertClean('chat-reply-markdown', 'a.js', '// I hope this helps!');
+  });
+});
+
+test('flags only empty catch-all handlers in PowerShell and Swift', () => {
+  for (const file of ['a.ps1', 'a.psm1']) {
+    assertFlags('empty-catch', file, 'try { Get-Item $path } CATCH {}');
+    assertClean('empty-catch', file, 'try { Get-Item $path } catch [System.IO.IOException] {}');
+    assertClean('empty-catch', file, 'try { Get-Item $path } catch { <# expected #> }');
+    assertClean('empty-catch', file, 'Write-Host "catch {}"');
+  }
+  assertFlags('empty-catch', 'a.swift', 'do { try save() } catch { }');
+  assertFlags('empty-catch', 'a.swift', 'do { try save() } catch let error {}');
+  assertClean('empty-catch', 'a.swift', 'do { try save() } catch CocoaError.fileNoSuchFile {}');
+  assertClean('empty-catch', 'a.swift', 'do { try save() } catch let error as CocoaError {}');
+  assertClean('empty-catch', 'a.swift', 'do { try save() } catch { /* already reported */ }');
+  assertClean('empty-catch', 'a.swift', 'print("catch {}")');
 });

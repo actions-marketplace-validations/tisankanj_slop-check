@@ -607,34 +607,35 @@ for (const scenario of ['found', 'missing', 'rate limited', 'foreign host', 'cyc
   });
 }
 
-test('prints inline warning annotations for file findings by default', async (t) => {
+test('prints a high finding as an error without failing the step by default', async (t) => {
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
-  const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
-  assert.match(output, /^::warning file=b\.js,line=3,title=empty-catch::.+$/m);
+  const { output, result } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.equal(result.failed, false);
+  assert.match(output, /^::error file=b\.js,line=3,title=empty-catch::.+$/m);
 });
 
 test('annotations: false suppresses inline annotations', async (t) => {
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false', INPUT_ANNOTATIONS: 'false' } });
   const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
-  assert.doesNotMatch(output, /^::warning file=/m);
+  assert.doesNotMatch(output, /^::(?:error|warning|notice) file=/m);
 });
 
 test("annotations: 'False' suppresses inline annotations", async (t) => {
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false', INPUT_ANNOTATIONS: 'False' } });
   const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
-  assert.doesNotMatch(output, /^::warning file=/m);
+  assert.doesNotMatch(output, /^::(?:error|warning|notice) file=/m);
 });
 
 test('skips commit-message findings when printing annotations', async (t) => {
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
   commitFile(repo, 'clean2.js', 'const ok = 2;\n', 'feat: supercharge everything');
   const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
-  const annotations = output.match(/^::warning file=.*$/gm) || [];
+  const annotations = output.match(/^::(?:error|warning|notice) file=.*$/gm) || [];
   assert.equal(annotations.length, 1);
-  assert.match(annotations[0], /^::warning file=b\.js,line=3,title=empty-catch::/);
+  assert.match(annotations[0], /^::error file=b\.js,line=3,title=empty-catch::/);
 });
 
-test('caps annotations at 10 and prints highest-weight findings first', async (t) => {
+test('prints annotations in descending weight order across levels', async (t) => {
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
   const lines = [
     '// get alpha',
@@ -657,22 +658,37 @@ test('caps annotations at 10 and prints highest-weight findings first', async (t
   ].join('\n') + '\n';
   commitFile(repo, 'many.js', lines);
   const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
-  const annotations = output.match(/^::warning file=.*$/gm) || [];
-  assert.equal(annotations.length, 10);
+  const annotations = output.match(/^::(?:error|warning|notice) file=.*$/gm) || [];
+  assert.equal(annotations.length, 13);
   // First two must be the high-weight findings (empty-catch in b.js, placeholder-code in many.js).
   assert.match(annotations[0], /file=b\.js,line=3,title=empty-catch::/);
-  assert.match(annotations[1], /file=many\.js,line=17,title=placeholder-code::/);
+  assert.match(annotations[1], /^::error file=many\.js,line=17,title=placeholder-code::/);
   // Next six must be medium-weight debug-leftover findings.
   for (let i = 2; i < 8; i += 1) {
-    assert.match(annotations[i], /file=many\.js,line=\d+,title=debug-leftover::/);
+    assert.match(annotations[i], /^::warning file=many\.js,line=\d+,title=debug-leftover::/);
   }
-  // Remaining two slots go to low-weight restating-comment findings.
-  assert.match(annotations[8], /file=many\.js,line=1,title=restating-comment::/);
-  assert.match(annotations[9], /file=many\.js,line=3,title=restating-comment::/);
+  // The five notices have their own limit.
+  assert.match(annotations[8], /^::notice file=many\.js,line=1,title=restating-comment::/);
+  assert.match(annotations[9], /^::notice file=many\.js,line=3,title=restating-comment::/);
+});
+
+test('caps errors and notices separately and leaves room for both failure reasons', async (t) => {
+  const { repo, env } = setup(t, { inputs: { 'INPUT_FAIL-ON': 'high', 'INPUT_MAX-SCORE': '0', INPUT_COMMENT: 'false' } });
+  // The fixture already has one empty catch.
+  const high = 'try { work(); } catch (e) {}\n'.repeat(11);
+  const low = '// get alpha\nfunction getAlpha() {}\n'.repeat(12);
+  commitFile(repo, 'many.js', high + low);
+  const { output, result } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.equal(result.failed, true);
+  assert.equal(output.match(/^::error file=/gm).length, 8);
+  assert.equal(output.match(/^::notice file=/gm).length, 10);
+  assert.match(output, /Annotated 18 of 24 file findings/);
+  assert.match(output, /^::error::Slop score .* is above max-score 0/m);
+  assert.match(output, /^::error::A high finding is at or above fail-on high/m);
 });
 
 test('reports the annotation limit only when file findings exceed it', async (t) => {
-  for (const fileFindings of [10, 11]) {
+  for (const fileFindings of [11, 12]) {
     const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
     // The fixture already has one file finding. The commit message adds a non-file finding.
     commitFile(repo, 'more.js', 'debugger;\n'.repeat(fileFindings - 1), 'feat: supercharge everything');
@@ -680,8 +696,8 @@ test('reports the annotation limit only when file findings exceed it', async (t)
     assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), new RegExp(`^findings=${fileFindings + 1}$`, 'm'));
     assert.equal((output.match(/^::warning file=/gm) || []).length, 10);
     const notices = output.split('\n').filter((line) => line.startsWith('slop-check: Annotated '));
-    assert.deepEqual(notices, fileFindings === 10 ? [] : [
-      'slop-check: Annotated 10 of 11 file findings. See the job summary for the rest.',
+    assert.deepEqual(notices, fileFindings === 11 ? [] : [
+      'slop-check: Annotated 11 of 12 file findings. See the job summary for the rest.',
     ]);
   }
 });
@@ -709,7 +725,7 @@ test('formatAnnotations escapes workflow command characters and skips non-file f
   const split = annotations[0].lastIndexOf(' ');
   assert.equal(
     annotations[0].slice(0, split),
-    '::warning file=%3A%3Aerror%3A%3Aa%2Cb%25c%0D%0A.js,line=4,title=rule%3Aa%2Cb%25c::100%25 bad%0D%0Anext line: ok, fine',
+    '::error file=%3A%3Aerror%3A%3Aa%2Cb%25c%0D%0A.js,line=4,title=rule%3Aa%2Cb%25c::100%25 bad%0D%0Anext line: ok, fine',
   );
   assert.equal(
     annotations[0].slice(split + 1),
@@ -751,14 +767,14 @@ test('accepts trimmed case-insensitive true, false, and empty defaults for comme
   const { output, result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
   assert.deepEqual(result, { score: 25, failed: false });
   assert.equal(calls.length, 0);
-  assert.match(output, /^::warning file=b\.js,line=3,title=empty-catch::/m);
+  assert.match(output, /^::error file=b\.js,line=3,title=empty-catch::/m);
 
   const emptyCase = setup(t, { inputs: { INPUT_COMMENT: '', INPUT_ANNOTATIONS: '' } });
   const emptyFetch = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
   const emptyRun = await captureStdout(() => runAction({ env: emptyCase.env, fetchFn: emptyFetch.fetchFn, cwd: emptyCase.repo }));
   assert.deepEqual(emptyRun.result, { score: 25, failed: false });
   assert.equal(emptyFetch.calls.length, 2);
-  assert.match(emptyRun.output, /^::warning file=b\.js,line=3,title=empty-catch::/m);
+  assert.match(emptyRun.output, /^::error file=b\.js,line=3,title=empty-catch::/m);
 });
 
 test('working-directory checks a repo checked out into a subfolder', async (t) => {
@@ -874,7 +890,7 @@ test('push that merges a non-main default branch still reports the feature branc
   }));
   const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
   assert.deepEqual(result, { score: 25, failed: false });
-  assert.match(output, /^::warning file=b\.js,line=3,title=empty-catch::/m);
+  assert.match(output, /^::error file=b\.js,line=3,title=empty-catch::/m);
   assert.doesNotMatch(output, /teammate\.js/);
   assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /changes since develop/);
 });
@@ -894,7 +910,7 @@ test('push to the default branch still uses before (#90)', async (t) => {
   }));
   const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
   assert.deepEqual(result, { score: 25, failed: false });
-  assert.match(output, /^::warning file=main-change\.js,line=3,title=empty-catch::/m);
+  assert.match(output, /^::error file=main-change\.js,line=3,title=empty-catch::/m);
   assert.ok(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8').includes(before.slice(0, 7)));
 });
 
@@ -1074,7 +1090,7 @@ test('inline annotations end with the rule docs link at the running version', as
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
   const { output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
   const expectedUrl = `https://github.com/tisankanj/slop-check/blob/v${version}/docs/rules.md#empty-catch`;
-  const line = output.split('\n').find((item) => item.startsWith('::warning file=b.js,line=3,title=empty-catch::'));
+  const line = output.split('\n').find((item) => item.startsWith('::error file=b.js,line=3,title=empty-catch::'));
   assert.ok(line, output);
   assert.ok(line.endsWith(` ${expectedUrl}`), line);
 });

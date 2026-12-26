@@ -1,8 +1,8 @@
 // Runs the enabled rules over one file's added lines.
 
-import { BLOCK_LINE_STAR, PHP_EXTENSIONS, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, scanSlashBlock, trackAfterBlock, tracksMultilineStrings } from './comments.js';
+import { BLOCK_LINE_STAR, PHP_EXTENSIONS, consumeHeredocLine, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readTestCode, scanSlashBlock, trackAfterBlock, tracksMultilineStrings } from './comments.js';
 import { getLanguage, getRuleExtension, isExampleFile, isFixtureFile, isTestFile } from './languages.js';
-import { RULES, withoutJsxTextLines } from './rules.js';
+import { RULES, isMarkdownFile, withoutJsxTextLines } from './rules.js';
 
 // Very long lines are almost always minified or generated code.
 export const MAX_LINE_LENGTH = 1000;
@@ -137,9 +137,7 @@ function findNextLineIgnored(lines) {
   return ignored;
 }
 
-function commentOf(text, style, extension, state) {
-  return style === 'text' ? null : getComment(text, style, extension, state);
-}
+const DOC_BLOCK_AFTER_CODE = /(?:^|[;{}),])\s*\/\*[*!]/;
 
 function cleanBlockLine(text) {
   return text.trim().replace(/^\/?\*+/, '').replace(/\*\/\s*$/, '').trim();
@@ -247,6 +245,7 @@ function readComments(lines, style, extension = '') {
   let stringState = null;
   // How many block comments are open. Rust, Kotlin and Scala can have more than one.
   let blockDepth = 0;
+  let inDocBlock = false;
   let inHtmlBlock = false;
   let inPod = false;
   let inEnd = false;
@@ -256,6 +255,7 @@ function readComments(lines, style, extension = '') {
     const contiguous = previousNumber !== null && line.number === previousNumber + 1;
     if (!contiguous) {
       blockDepth = 0;
+      inDocBlock = false;
       inHtmlBlock = false;
       inPod = false;
       stringState = tracksStrings ? { quote: null, interpolation: [], inBlock: false, heredocs: [], blockDepth: 0 } : null;
@@ -265,17 +265,7 @@ function readComments(lines, style, extension = '') {
     previousNumber = line.number;
     const trimmed = line.text.trim();
 
-    if (stringState?.heredocs.length) {
-      const { word, indent } = stringState.heredocs[0];
-      let terminator = line.text;
-      if (indent && extension === 'rb') {
-        terminator = terminator.replace(/^[ \t]*/, '');
-      } else if (indent === '-') {
-        terminator = terminator.replace(/^\t*/, '');
-      }
-      if (terminator === word) {
-        stringState.heredocs.shift();
-      }
+    if (consumeHeredocLine(line.text, extension, stringState)) {
       result.push({ comment: null, isCommentLine: false, isDoc: false });
       continue;
     }
@@ -312,17 +302,18 @@ function readComments(lines, style, extension = '') {
     }
 
     if (block) {
-      result.push(readHashBlockLine(line.text, extension, stringState));
+      result.push({ ...readHashBlockLine(line.text, extension, stringState), startsInString: inString });
       continue;
     }
 
     if (blockDepth) {
-      result.push({ comment: cleanBlockLine(line.text), isCommentLine: true, isDoc: false });
+      result.push({ comment: cleanBlockLine(line.text), isCommentLine: true, isDoc: false, isDocComment: inDocBlock });
       const { closeAt, depth } = scanSlashBlock(trimmed, 0, extension, blockDepth);
       blockDepth = depth;
       if (closeAt !== -1 && stringState) {
         trackAfterBlock(trimmed, closeAt, extension, stringState);
         blockDepth = stringState.inBlock || 0;
+        inDocBlock = stringState.inDocBlock;
         stringState.inBlock = false;
       }
       continue;
@@ -348,9 +339,19 @@ function readComments(lines, style, extension = '') {
     // With no code line above, it may sit inside a block the change did not touch.
     const starStyle = style === 'slash' || style === 'css';
     const starIsCode = starStyle && afterCode && trimmed.startsWith('*') && !trimmed.startsWith('*/');
-    const comment = commentOf(starIsCode ? line.text.replace(LEADING_STAR, '$1 ') : line.text, style, extension, stringState);
+    const info = {};
+    const text = starIsCode ? line.text.replace(LEADING_STAR, '$1 ') : line.text;
+    const comment = style === 'text' ? null : getComment(text, style, extension, stringState, info);
+    if (blockDepth) inDocBlock = info.isDocComment;
+    // Some languages have no multiline string state to track a block that starts after code.
+    // The code before it has to end there, so a `/**` in the text of a multiline string does not count.
+    if (!stringState && info.opensDocBlock && !blockDepth && DOC_BLOCK_AFTER_CODE.test(trimmed)) {
+      blockDepth = 1;
+      inDocBlock = true;
+    }
     if (stringState?.inBlock) {
       blockDepth = stringState.inBlock;
+      inDocBlock = stringState.inDocBlock;
       stringState.inBlock = false;
     }
     const markers = {
@@ -364,7 +365,7 @@ function readComments(lines, style, extension = '') {
     const startsWithMarker = !inString && (markers.some((marker) => trimmed.startsWith(marker))
       || (PHP_EXTENSIONS.has(extension) && /^#(?!\[)/.test(trimmed))
       || (starStyle && !starIsCode && BLOCK_LINE_STAR.test(trimmed)));
-    result.push({ comment, isCommentLine: comment !== null && startsWithMarker, isDoc: false, startsInString: inString });
+    result.push({ comment, isCommentLine: comment !== null && startsWithMarker, isDoc: false, isDocComment: info.isDocComment, startsInString: inString });
   }
   return result;
 }
@@ -649,7 +650,7 @@ function readMarkupLineData(lines, needsCode) {
     const { style, extension, isMarkup } = sections[start];
     const partData = readComments(part, style, extension);
     const isScript = !isMarkup && style === 'slash';
-    const code = needsCode && isScript ? readJavaScriptCode(part, extension) : null;
+    const code = needsCode && isScript ? readTestCode(part, extension) : null;
     const jsxCode = code ? withoutJsxTextLines(code, extension) : null;
     partData.forEach((entry, index) => {
       if (!needsCode) {
@@ -687,7 +688,7 @@ function readAddedLineData(file, info, needsCode) {
   // Unchanged lines supply lexical context, but are not passed to the rules.
   const data = readComments(lines, info.style, info.extension);
   if (needsCode) {
-    const code = readJavaScriptCode(lines, info.extension);
+    const code = readTestCode(lines, info.extension);
     const jsxCode = withoutJsxTextLines(code, info.extension);
     for (let i = 0; i < lines.length; i += 1) {
       data[i].code = code[i];
@@ -695,6 +696,33 @@ function readAddedLineData(file, info, needsCode) {
     }
   }
   return useSource ? file.lines.map(({ number }) => data[number - 1]) : data;
+}
+
+// A line that opens or closes a Markdown code fence, also in a quote or on the first line of a list
+// item. The closing fence uses the same mark and at least as many of them, with nothing after it.
+// "```js foo```" on one line is inline code, not a fence.
+const MARKDOWN_FENCE = /^(?:[\s>]|[-*+]\s|\d{1,9}[.)]\s)*(`{3,}|~{3,})(.*)$/;
+
+// The numbers of the lines inside a fenced code block, fences included. The whole file is needed:
+// a diff can add lines inside a fence whose opening line it does not hold.
+function markdownFenceLines(lines) {
+  const inside = new Set();
+  let open = null;
+  for (const line of lines) {
+    const match = MARKDOWN_FENCE.exec(line.text);
+    if (open === null) {
+      if (match && !(match[1][0] === '`' && match[2].includes('`'))) {
+        open = match[1];
+        inside.add(line.number);
+      }
+      continue;
+    }
+    inside.add(line.number);
+    if (match && match[1][0] === open[0] && match[1].length >= open.length && match[2].trim() === '') {
+      open = null;
+    }
+  }
+  return inside;
 }
 
 export function checkFile(file, allEnabled, baseline, path = file.path) {
@@ -730,6 +758,7 @@ export function checkFile(file, allEnabled, baseline, path = file.path) {
   const testInfo = { ...info, isTest: true };
   const testRules = rules.filter((rule) => rule.appliesTo(testInfo));
   const testLines = info.extension === 'rs' && !info.isTest ? findRustTestLines(file.lines, comments) : new Set();
+  const fenced = isMarkdownFile(info) ? markdownFenceLines(markerLines) : null;
   const findings = [];
 
   for (let i = 0; i < file.lines.length; i += 1) {
@@ -764,7 +793,7 @@ export function checkFile(file, allEnabled, baseline, path = file.path) {
     // Python `def test_...:`) needs it; unlike `next` it carries no comment data.
     const above = previous && previous.number === line.number - 1 ? { number: previous.number, text: previous.text } : null;
     const text = comments[i].isMarkup && !comments[i].isCommentLine ? keepHtmlComments(line.text) : line.text;
-    const baseCtx = { text, ...comments[i], previousIsComment, previous: above, next, lookahead: readLookahead(file.lines, comments, i), file: activeInfo, debugWrappers: debugWrappers ? debugWrappers[i] : null };
+    const baseCtx = { text, ...comments[i], previousIsComment, previous: above, next, lookahead: readLookahead(file.lines, comments, i), file: activeInfo, debugWrappers: debugWrappers ? debugWrappers[i] : null, inFence: Boolean(fenced && fenced.has(line.number)), fenceKnown: file.fenceKnown };
     const lineComments = comments[i].comments;
     const contexts = lineComments && lineComments.length > 1
       ? lineComments.map((comment) => ({ ...baseCtx, comment }))

@@ -12,8 +12,9 @@ import { runCheck } from './run.js';
 const MARKER = '<!-- slop-check -->';
 const REPO_URL = 'https://github.com/tisankanj/slop-check';
 const ZERO_SHA = '0'.repeat(40);
-// GitHub shows at most 10 warning annotations per step.
-const MAX_ANNOTATIONS = 10;
+// GitHub shows 10 annotations per level per step. Reserve two errors for max-score and fail-on.
+const ANNOTATION_LIMITS = { high: 8, medium: 10, low: 10 };
+const ANNOTATION_COMMANDS = { high: 'error', medium: 'warning', low: 'notice' };
 const API_TIMEOUT_MS = 10000;
 
 function parseBooleanInput(raw) {
@@ -37,12 +38,16 @@ function parseScopeInput(raw) {
   return normalized === 'all' ? 'all' : null;
 }
 
+function severity(finding) {
+  return finding.weight >= 5 ? 'high' : finding.weight >= 3 ? 'medium' : 'low';
+}
+
 // The worst finding in the run, or null when nothing was flagged.
 function worstSeverity(findings) {
   let worst = null;
   const ranks = { low: 1, medium: 2, high: 3 };
   for (const finding of findings) {
-    const level = finding.weight >= 5 ? 'high' : finding.weight >= 3 ? 'medium' : 'low';
+    const level = severity(finding);
     if (worst === null || ranks[level] > ranks[worst]) {
       worst = level;
     }
@@ -217,12 +222,17 @@ function ruleDocUrl(rule) {
 export function formatAnnotations(findings) {
   const fileFindings = findings.filter((finding) => finding.file && Number.isInteger(finding.line));
   fileFindings.sort(byWeightThenLocation);
-  const lines = fileFindings.slice(0, MAX_ANNOTATIONS).map((finding) => {
+  const lines = [];
+  const remaining = { ...ANNOTATION_LIMITS };
+  for (const finding of fileFindings) {
+    const level = severity(finding);
+    if (remaining[level] === 0) continue;
+    remaining[level] -= 1;
     const file = escapeProperty(finding.file);
     const title = escapeProperty(finding.rule);
     const message = escapeMessage(`${finding.message} ${ruleDocUrl(finding.rule)}`);
-    return `::warning file=${file},line=${finding.line},title=${title}::${message}`;
-  });
+    lines.push(`::${ANNOTATION_COMMANDS[level]} file=${file},line=${finding.line},title=${title}::${message}`);
+  }
   if (lines.length < fileFindings.length) {
     lines.push(`slop-check: Annotated ${lines.length} of ${fileFindings.length} file findings. See the job summary for the rest.`);
   }

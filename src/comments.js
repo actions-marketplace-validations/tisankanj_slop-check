@@ -64,7 +64,7 @@ export function scanSlashBlock(text, start, extension, depth = 1) {
 }
 
 export function tracksMultilineStrings(extension) {
-  return extension === 'py' || extension === 'jl' || extension === 'java' || extension === 'rs' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
+  return extension === 'py' || extension === 'jl' || extension === 'java' || extension === 'swift' || extension === 'rs' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
     || POWERSHELL_EXTENSIONS.has(extension) || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension);
 }
 
@@ -84,7 +84,13 @@ const REGEX_PREFIX_KEYWORDS = new Set([
   'of',
 ]);
 
-function cleanBlockComment(text) {
+function isDocBlock(text, start = 0) {
+  return text.startsWith('/**', start) || text.startsWith('/*!', start);
+}
+
+function cleanBlockComment(text, info) {
+  info.isDocComment = isDocBlock(text);
+  info.opensDocBlock = info.isDocComment && !text.includes('*/', 2);
   return text.replace(/^\/\*+/, '').replace(/^\*+/, '').replace(/\*\/\s*$/, '').trim();
 }
 
@@ -592,9 +598,9 @@ function findInlineMarker(text, marker, extension, state, code) {
         continue;
       }
       const triple = char.repeat(3);
-      const javaTextBlock = extension === 'java' && char === '"' && /^[ \t\f]*$/.test(text.slice(i + 3));
+      const multilineText = (extension === 'java' || extension === 'swift') && char === '"' && /^[ \t\f]*$/.test(text.slice(i + 3));
       const tripleQuoted = extension === 'py' ? char !== '`'
-        : javaTextBlock || (RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension) && char === '"');
+        : multilineText || (RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension) && char === '"');
       if (state && tripleQuoted && text.startsWith(triple, i)) {
         quote = triple;
         i += 2;
@@ -635,6 +641,7 @@ function findInlineMarker(text, marker, extension, state, code) {
       const { closeAt, depth } = scanSlashBlock(text, i + 2, extension);
       if (closeAt === -1) {
         state.inBlock = depth;
+        state.inDocBlock = isDocBlock(text, i);
         break;
       }
       i = closeAt + 1;
@@ -853,14 +860,14 @@ export function readHashBlockLine(text, extension, state) {
 }
 
 // A `/* ... */` comment that follows code on the same line, such as `load();/* note */`.
-function trailingBlockComment(text, extension, state) {
+function trailingBlockComment(text, extension, state, info) {
   const start = findInlineMarker(text, '/*', extension, state);
   if (start === -1) {
     return null;
   }
   const end = text.indexOf('*/', start + 2);
   const slice = end === -1 ? text.slice(start) : text.slice(start, end + 2);
-  return cleanBlockComment(slice);
+  return cleanBlockComment(slice, info);
 }
 
 // Code can go on after a block comment closes, and a string or a new block comment that opens
@@ -872,7 +879,7 @@ export function trackAfterBlock(text, closeAt, extension, state) {
   findInlineMarker(rest, '//', extension, state);
 }
 
-export function getComment(text, style, extension = '', state = null) {
+export function getComment(text, style, extension = '', state = null, info = {}) {
   // Make passes a tab-prefixed recipe line to the shell instead of parsing it as Make syntax.
   if (style === 'hash' && extension === 'mk' && text.startsWith('\t')) {
     return null;
@@ -892,7 +899,7 @@ export function getComment(text, style, extension = '', state = null) {
   if ((style === 'slash' || style === 'css') && !state?.quote) {
     const endTrimmed = trimmed.trimEnd();
     if (endTrimmed.startsWith('{/*') && endTrimmed.endsWith('*/}')) {
-      return cleanBlockComment(endTrimmed.slice(1, -1).trim());
+      return cleanBlockComment(endTrimmed.slice(1, -1).trim(), info);
     }
     if (trimmed.startsWith('/*') || BLOCK_LINE_STAR.test(trimmed)) {
       if (state && style === 'slash' && trimmed.startsWith('/*')) {
@@ -901,14 +908,14 @@ export function getComment(text, style, extension = '', state = null) {
           trackAfterBlock(trimmed, closeAt, extension, state);
         }
       }
-      return cleanBlockComment(trimmed);
+      return cleanBlockComment(trimmed, info);
     }
     if (style === 'css') {
       const blockStart = trimmed.indexOf('/*');
       if (blockStart !== -1 && (/\s/.test(trimmed[blockStart - 1]) || CODE_END.test(trimmed[blockStart - 1]))) {
         const blockEnd = trimmed.indexOf('*/', blockStart + 2);
         const slice = blockEnd === -1 ? trimmed.slice(blockStart) : trimmed.slice(blockStart, blockEnd + 2);
-        return cleanBlockComment(slice);
+        return cleanBlockComment(slice, info);
       }
       return null;
     }
@@ -930,7 +937,10 @@ export function getComment(text, style, extension = '', state = null) {
   const blockState = hasBlock && state ? structuredClone(state) : null;
   const index = findInlineMarker(trimmed, marker, extension, state);
   if (index === -1) {
-    return hasBlock ? trailingBlockComment(trimmed, extension, blockState) : null;
+    return hasBlock ? trailingBlockComment(trimmed, extension, blockState, info) : null;
+  }
+  if (style === 'slash') {
+    info.isDocComment = trimmed.startsWith('///', index) || trimmed.startsWith('//!', index);
   }
   // Zig `//!` is a doc comment, so its `!` is dropped. Other languages keep their reading.
   const leading = style === 'slash' && extension === 'zig' ? /^[/!#-]+/ : /^[/#-]+/;
@@ -938,12 +948,38 @@ export function getComment(text, style, extension = '', state = null) {
   return trimmed.slice(index + markerLen).replace(leading, '').trim();
 }
 
+export function consumeHeredocLine(text, extension, state) {
+  if (!state?.heredocs.length) {
+    return false;
+  }
+  const { word, indent } = state.heredocs[0];
+  let terminator = text;
+  if (indent && extension === 'rb') {
+    terminator = terminator.replace(/^[ \t]*/, '');
+  } else if (indent === '-') {
+    terminator = terminator.replace(/^\t*/, '');
+  }
+  if (terminator === word) {
+    state.heredocs.shift();
+  }
+  return true;
+}
+
 // Unlike comment text, code can resume on the same line after a block comment.
-export function readJavaScriptCode(lines, extension) {
+export function readTestCode(lines, extension) {
   let state;
   return lines.map(({ number, text }, index) => {
     if (number !== lines[index - 1]?.number + 1) {
-      state = { quote: null, interpolation: [], inBlock: false };
+      state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
+    }
+    if (extension === 'rb') {
+      if (consumeHeredocLine(text, extension, state)) {
+        return '';
+      }
+      if (state.inBlock || /^=begin(?:\s|$)/.test(text)) {
+        state.inBlock = !/^=end(?:\s|$)/.test(text);
+        return '';
+      }
     }
     if (state.inBlock) {
       const end = text.indexOf('*/');
@@ -954,7 +990,7 @@ export function readJavaScriptCode(lines, extension) {
       state.inBlock = false;
     }
     const code = state.quote ? ['""'] : [];
-    findInlineMarker(text, '//', extension, state, code);
+    findInlineMarker(text, extension === 'rb' ? '#' : '//', extension, state, code);
     return code.join('');
   });
 }

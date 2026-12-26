@@ -5,11 +5,25 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-26
+
 ### Added
 
+- `chat-reply-markdown` flags chat replies pasted into Markdown, such as `Certainly! Here is the
+  updated README:` or `I hope this helps!`, outside code fences. It is on by default; turn it off
+  with `"chat-reply-markdown": "off"`. It is skipped with `--stdin`, where fences cannot be read
+  ([#411](https://github.com/tisankanj/slop-check/pull/411), [@jay23606](https://github.com/jay23606)).
+- `placeholder-code` now flags more notes about omitted or unchanged code outside
+  documentation examples
+  ([#408](https://github.com/tisankanj/slop-check/pull/408), [@stefanraito](https://github.com/stefanraito)).
+- `empty-catch` flags empty catch-all handlers in PowerShell scripts and modules, and in Swift
+  ([#407](https://github.com/tisankanj/slop-check/pull/407), [@shiwng](https://github.com/shiwng)).
 - A non-empty `FORCE_COLOR` enables colour in piped text reports.
   `--no-color` and `NO_COLOR` still take precedence
   ([#405](https://github.com/tisankanj/slop-check/pull/405), [@k48561276-a11y](https://github.com/k48561276-a11y)).
+- `focused-test` now catches focused RSpec examples and groups in Ruby and Ginkgo
+  calls in Go
+  ([#412](https://github.com/tisankanj/slop-check/pull/412), [@loaff123](https://github.com/loaff123)).
 - Full checks can read a `baseline` from `.slopcheckrc.json` or the GitHub Action
   input. The job summary shows how many findings it hid
   ([#371](https://github.com/tisankanj/slop-check/pull/371), [@loaff123](https://github.com/loaff123)).
@@ -18,12 +32,23 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   ([#367](https://github.com/tisankanj/slop-check/pull/367), [@loaff123](https://github.com/loaff123)).
 - Files that `.gitattributes` marks `linguist-generated` or `linguist-vendored` are skipped
   ([#359](https://github.com/tisankanj/slop-check/pull/359), [@shiwng](https://github.com/shiwng)).
+- `lint-escape` now flags blanket suppressions for RuboCop, SwiftLint, mypy,
+  Rust warnings and Clippy
+  ([#410](https://github.com/tisankanj/slop-check/pull/410), [@loaff123](https://github.com/loaff123)).
 - Action: `sarif-file` writes the results of the check as a SARIF report, and the `sarif-file` output has
   its path, so code scanning does not need a second run
   ([#360](https://github.com/tisankanj/slop-check/pull/360), [@shiwng](https://github.com/shiwng)).
 
+### Changed
+
+- The GitHub Action now marks high findings as errors, medium as warnings and low as notices.
+  Each level has its own limit. The conditions for failing the step are unchanged
+  ([#409](https://github.com/tisankanj/slop-check/pull/409), [@loaff123](https://github.com/loaff123)).
+
 ### Fixed
 
+- Swift: text inside a `"""` string is not read as code or as a comment
+  ([#407](https://github.com/tisankanj/slop-check/pull/407), [@shiwng](https://github.com/shiwng)).
 - PowerShell here-strings in `.ps1` and `.psm1` files no longer turn lines beginning with
   `#` or `<#` into comment findings. This is the PowerShell part of
   [#253](https://github.com/tisankanj/slop-check/issues/253)
@@ -726,7 +751,8 @@ for all three changes.
   configuration, and `slop-check-ignore` comments.
 - Published the dependency-free CLI as `@tisankan/slop-check` for Node.js 20 or later.
 
-[Unreleased]: https://github.com/tisankanj/slop-check/compare/v1.7.0...main
+[Unreleased]: https://github.com/tisankanj/slop-check/compare/v1.8.0...main
+[1.8.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.8.0
 [1.7.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.7.0
 [1.6.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.6.0
 [1.5.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.5.0
