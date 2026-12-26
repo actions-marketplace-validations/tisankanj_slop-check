@@ -30,7 +30,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - Files that `.gitattributes` marks `linguist-generated` or `linguist-vendored` are skipped
   ([#359](https://github.com/tisankanj/slop-check/pull/359), [@shiwng](https://github.com/shiwng)).
 - `lint-escape` now flags blanket suppressions for RuboCop, SwiftLint, mypy,
-  Rust warnings and Clippy ([#402](https://github.com/tisankanj/slop-check/issues/402)).
+  Rust warnings and Clippy
+  ([#410](https://github.com/tisankanj/slop-check/pull/410), [@loaff123](https://github.com/loaff123)).
 - Action: `sarif-file` writes the results of the check as a SARIF report, and the `sarif-file` output has
   its path, so code scanning does not need a second run
   ([#360](https://github.com/tisankanj/slop-check/pull/360), [@shiwng](https://github.com/shiwng)).

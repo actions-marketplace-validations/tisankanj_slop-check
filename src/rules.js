@@ -180,10 +180,11 @@ const LINT_ESCAPE_EXTENSIONS = [
 ];
 const ESLINT_BARE_DISABLE = /^eslint-disable(?:-(?:next-)?line)?(?:\s+--.*)?$/;
 const PYTHON_BARE_LINT_DISABLE = /^(?:noqa(?:\s*:)?\s*$|pylint:\s*disable\s*=\s*all(?:\s|$|,))/i;
-const MYPY_IGNORE_ERRORS = /^\s*#\s*mypy:\s*ignore-errors\s*$/;
-const RUBOCOP_DISABLE_ALL = /^rubocop:disable\s+all$/;
-const SWIFTLINT_DISABLE_ALL = /^swiftlint:disable\s+all$/;
-const RUST_ALLOW_ALL = /^\s*#!?\s*\[\s*allow\s*\(\s*(?:warnings|clippy::all)\s*,?\s*\)\s*\]/;
+const MYPY_IGNORE_ERRORS = /^\s*#\s*mypy:\s*ignore-errors(?:\s*=\s*true)?\s*$/i;
+const RUBOCOP_DISABLE_ALL = /^rubocop\s*:\s*disable\s+all(?:\s+--.*)?$/;
+const SWIFTLINT_DISABLE_ALL = /^swiftlint:disable(?::(?:next|this|previous))?\s+all$/;
+// The blanket lint may sit anywhere in the list. A list with a `reason = "..."` does not match.
+const RUST_ALLOW_ALL = /^\s*#!?\s*\[\s*allow\s*\((?=(?:[^)]*,)?\s*(?:warnings|clippy::all)\s*[,)])[\w:\s,]*\)\s*\]/;
 const PYTHON_DIRECTIVES = [
   /^type:\s*ignore(?:\s*\[[\w,\s-]+\])?$/,
   /^noqa(?:\s*:\s*(?:[a-z]+\d+(?:[,\s]+[a-z]+\d+)*)?)?$/i,

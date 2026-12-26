@@ -468,6 +468,12 @@ describe('lint-escape', () => {
       ['a.rs', '#[allow(warnings)]'],
       ['a.rs', '#![allow(clippy::all)]'],
       ['a.rs', '  #[allow(clippy::all)] fn run() {}'],
+      ['a.rs', '#![allow(unused, clippy::all)]'],
+      ['a.rs', '#![allow(clippy::all, warnings)]'],
+      ['a.rb', '# rubocop: disable all'],
+      ['a.rb', 'load # rubocop:disable all -- legacy file'],
+      ['a.swift', '// swiftlint:disable:next all'],
+      ['a.py', '# mypy: ignore-errors=True'],
     ]) {
       assert.deepEqual(ruleIds(path, [text]), ['lint-escape'], text);
     }
@@ -483,6 +489,8 @@ describe('lint-escape', () => {
     assertClean('lint-escape', 'a.swift', '/// swiftlint:disable all');
     assert.deepEqual(ruleIds('a.py', ['"""', '# mypy: ignore-errors', '"""']), []);
     assertClean('lint-escape', 'a.rs', '#[allow(clippy::too_many_arguments)]');
+    assertClean('lint-escape', 'a.rs', '#[allow(dead_code, clippy::all_lints)]');
+    assertClean('lint-escape', 'a.rs', '#[allow(clippy::all, reason = "generated")]');
     assertClean('lint-escape', 'a.rs', '// #![allow(warnings)]');
     assertClean('lint-escape', 'a.rs', 'let example = "#[allow(warnings)]";');
     assertClean('lint-escape', 'test/a.rs', '#![allow(warnings)]');
