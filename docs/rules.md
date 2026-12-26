@@ -407,8 +407,8 @@ if (!user) return null;
 
 ## chat-reply-markdown
 
-Medium. Off by default. Turn it on with `"chat-reply-markdown": "on"` in `.slopcheckrc.json`,
-because existing Markdown files would gain findings on upgrade.
+Medium. On by default. With `--stdin` the rule stays quiet, because a code fence that opens above
+the diff cannot be seen.
 
 Catches a chat reply pasted into a Markdown file (`.md`, `.mdx`). The line must start with
 one of these openers:

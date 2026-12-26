@@ -1145,6 +1145,10 @@ describe('placeholder-test', () => {
 });
 
 describe('chat-reply-markdown', () => {
+  test('is on by default', () => {
+    assert.deepEqual(ruleIds('README.md', ['I hope this helps!'], DEFAULT_RULES), ['chat-reply-markdown']);
+  });
+
   test('flags chat replies pasted into Markdown', () => {
     assertFlags('chat-reply-markdown', 'README.md', 'Certainly! Here is the updated README:');
     assertFlags('chat-reply-markdown', 'README.md', "Here's the updated version of the file:");

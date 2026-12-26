@@ -1156,8 +1156,7 @@ export const RULES = [
   {
     id: 'chat-reply-markdown',
     weight: MEDIUM,
-    // Off by default: existing Markdown files would gain findings on upgrade.
-    defaultOn: false,
+    defaultOn: true,
     scope: 'line',
     message: 'A chat reply was pasted into the docs.',
     appliesTo: (file) => isMarkdownFile(file) && !file.isTest && !file.isExample,
