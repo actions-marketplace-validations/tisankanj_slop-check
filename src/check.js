@@ -2,7 +2,7 @@
 
 import { BLOCK_LINE_STAR, PHP_EXTENSIONS, findHtmlCommentEnd, getBlockCommentSyntax, getComment, readHashBlockLine, readJavaScriptCode, scanSlashBlock, trackAfterBlock, tracksMultilineStrings } from './comments.js';
 import { getLanguage, getRuleExtension, isExampleFile, isFixtureFile, isTestFile } from './languages.js';
-import { RULES, withoutJsxTextLines } from './rules.js';
+import { RULES, isMarkdownFile, withoutJsxTextLines } from './rules.js';
 
 // Very long lines are almost always minified or generated code.
 export const MAX_LINE_LENGTH = 1000;
@@ -697,6 +697,32 @@ function readAddedLineData(file, info, needsCode) {
   return useSource ? file.lines.map(({ number }) => data[number - 1]) : data;
 }
 
+// A line that opens or closes a Markdown code fence. The closing fence uses the same mark and at
+// least as many of them, and stands alone on its line.
+const MARKDOWN_FENCE = /^\s*(`{3,}|~{3,})/;
+
+// The numbers of the lines inside a fenced code block, fences included. The whole file is needed:
+// a diff can add lines inside a fence whose opening line it does not hold.
+function markdownFenceLines(lines) {
+  const inside = new Set();
+  let open = null;
+  for (const line of lines) {
+    const match = MARKDOWN_FENCE.exec(line.text);
+    if (open === null) {
+      if (match) {
+        open = match[1];
+        inside.add(line.number);
+      }
+      continue;
+    }
+    inside.add(line.number);
+    if (match && match[1][0] === open[0] && match[1].length >= open.length && line.text.trim() === match[1]) {
+      open = null;
+    }
+  }
+  return inside;
+}
+
 export function checkFile(file, allEnabled, baseline, path = file.path) {
   const language = getLanguage(file.path);
   if (!language) {
@@ -730,6 +756,7 @@ export function checkFile(file, allEnabled, baseline, path = file.path) {
   const testInfo = { ...info, isTest: true };
   const testRules = rules.filter((rule) => rule.appliesTo(testInfo));
   const testLines = info.extension === 'rs' && !info.isTest ? findRustTestLines(file.lines, comments) : new Set();
+  const fenced = isMarkdownFile(info) ? markdownFenceLines(markerLines) : null;
   const findings = [];
 
   for (let i = 0; i < file.lines.length; i += 1) {
@@ -764,7 +791,7 @@ export function checkFile(file, allEnabled, baseline, path = file.path) {
     // Python `def test_...:`) needs it; unlike `next` it carries no comment data.
     const above = previous && previous.number === line.number - 1 ? { number: previous.number, text: previous.text } : null;
     const text = comments[i].isMarkup && !comments[i].isCommentLine ? keepHtmlComments(line.text) : line.text;
-    const baseCtx = { text, ...comments[i], previousIsComment, previous: above, next, lookahead: readLookahead(file.lines, comments, i), file: activeInfo, debugWrappers: debugWrappers ? debugWrappers[i] : null };
+    const baseCtx = { text, ...comments[i], previousIsComment, previous: above, next, lookahead: readLookahead(file.lines, comments, i), file: activeInfo, debugWrappers: debugWrappers ? debugWrappers[i] : null, inFence: Boolean(fenced && fenced.has(line.number)), fenceKnown: file.fenceKnown };
     const lineComments = comments[i].comments;
     const contexts = lineComments && lineComments.length > 1
       ? lineComments.map((comment) => ({ ...baseCtx, comment }))
