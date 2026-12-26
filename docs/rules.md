@@ -105,7 +105,8 @@ and TypeScript test files.
 
 In Ruby test files, the rule catches RSpec blocks starting with `fit`, `fdescribe`,
 `fcontext`, `fspecify` or `fexample`. It also catches `:focus` and `focus: true`
-on `it`, `describe`, `context`, `specify` and `example`. RSpec's
+on `it`, `describe`, `context`, `specify` and `example`, with or without `RSpec.`
+in front, as in `RSpec.describe Cart, :focus do`. RSpec's
 `config.filter_run_when_matching :focus` is fine.
 
 In `_test.go` files, it catches Ginkgo's `FIt`, `FDescribe`, `FContext`, `FWhen`,

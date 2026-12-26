@@ -961,10 +961,10 @@ function isJasmineFocus(code, match) {
   return startsStatement && (after === '' || after.startsWith('""'));
 }
 
-const RSPEC_FOCUSED = /^\s*f(?:it|describe|context|specify|example)(?=\s|\(|\{)/;
-const RSPEC_EXAMPLE = /^\s*(?:it|describe|context|specify|example)(?=\s|\()/;
-const RSPEC_FOCUS_TAG = /(?:^|[,(])\s*(?::focus|focus:\s*true)\s*(?=[,)]|$)/;
-const GINKGO_FOCUSED = /(?:^|[=,;{(])\s*(?:ginkgo\.)?F(?:It|Describe|Context|When|Specify|Entry|DescribeTable)\s*\(/;
+const RSPEC_FOCUSED = /^\s*(?:RSpec\.)?f(?:it|describe|context|specify|example)(?=\s|\(|\{)(?!\s*=)/;
+const RSPEC_EXAMPLE = /^\s*(?:RSpec\.)?(?:it|describe|context|specify|example)(?=\s|\()(?!\s*=)/;
+const RSPEC_FOCUS_TAG = /(?:^|[,(])\s*(?::focus(?:\s*=>\s*true)?|focus:\s*true)\s*(?=[,)]|$)/;
+const GINKGO_FOCUSED = /(?:^|(?<!:)=|[,;{(])\s*(?:ginkgo\.)?F(?:It|Describe|Context|When|Specify|Entry|DescribeTable)\s*\(/;
 
 function isRSpecFocus(code) {
   // Only the metadata before the block can focus the example.

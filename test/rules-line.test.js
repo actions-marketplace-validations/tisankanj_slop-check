@@ -120,6 +120,8 @@ describe('focused-test', () => {
     for (const line of [
       "fit 'adds an item' do", '  fdescribe Cart do', "fcontext('empty') {", 'fspecify do', 'fexample { add }',
       "it 'adds an item', :focus do", "it 'adds an item', focus: true do", 'describe(Cart, :focus) do',
+      'RSpec.describe Cart, :focus do', 'RSpec.describe Cart, type: :model, focus: true do', 'RSpec.fdescribe Cart do',
+      "it 'adds an item', :focus => true do",
       'context :empty, focus: true, slow: true do', 'specify(:focus) { add }', 'example :focus do',
     ]) {
       assertFlags('focused-test', 'cart_spec.rb', line);
@@ -128,7 +130,8 @@ describe('focused-test', () => {
 
   test('leaves RSpec configuration, strings and unrelated calls alone', () => {
     for (const line of [
-      'config.filter_run_when_matching :focus', "it 'sets focus: true' do", "it 'adds', focus: false do",
+      'config.filter_run_when_matching :focus', "it 'sets focus: true' do", "it 'adds', focus: false do", "it 'adds', :focus => false do", 'RSpec.describe Cart do',
+      'context = create(:lens, focus: true)', 'example = Camera.new(mode: 1, focus: true)', 'fit = points.map { |point| point.x }',
       'it :focused do', "it 'adds' do # :focus", 'fit = 1', 'fit(data)', 'profit do', 'fit_model do',
       "describe Cart do # focus: true", 'it { expect(button).to have_css("input:focus") }',
     ]) {
@@ -151,7 +154,7 @@ describe('focused-test', () => {
   });
 
   test('skips Go identifiers, declarations, strings and comments', () => {
-    for (const line of ['Fitness()', 'myFIt()', 'func FIt() {}', '// FIt(', 's := "FIt("', '/* FIt( */']) {
+    for (const line of ['ctx := FContext(t)', 'Fitness()', 'myFIt()', 'func FIt() {}', '// FIt(', 's := "FIt("', '/* FIt( */']) {
       assertClean('focused-test', 'cart_test.go', line);
     }
     assert.deepEqual(ruleIds('cart_test.go', ['s := `', 'FIt(', '`', '/*', 'FIt(', '*/ FIt("adds", add)']), ['focused-test']);
