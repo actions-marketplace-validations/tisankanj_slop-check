@@ -137,9 +137,7 @@ function findNextLineIgnored(lines) {
   return ignored;
 }
 
-function commentOf(text, style, extension, state) {
-  return style === 'text' ? null : getComment(text, style, extension, state);
-}
+const DOC_BLOCK_AFTER_CODE = /(?:^|[;{}),])\s*\/\*[*!]/;
 
 function cleanBlockLine(text) {
   return text.trim().replace(/^\/?\*+/, '').replace(/\*\/\s*$/, '').trim();
@@ -247,6 +245,7 @@ function readComments(lines, style, extension = '') {
   let stringState = null;
   // How many block comments are open. Rust, Kotlin and Scala can have more than one.
   let blockDepth = 0;
+  let inDocBlock = false;
   let inHtmlBlock = false;
   let inPod = false;
   let inEnd = false;
@@ -256,6 +255,7 @@ function readComments(lines, style, extension = '') {
     const contiguous = previousNumber !== null && line.number === previousNumber + 1;
     if (!contiguous) {
       blockDepth = 0;
+      inDocBlock = false;
       inHtmlBlock = false;
       inPod = false;
       stringState = tracksStrings ? { quote: null, interpolation: [], inBlock: false, heredocs: [], blockDepth: 0 } : null;
@@ -317,12 +317,13 @@ function readComments(lines, style, extension = '') {
     }
 
     if (blockDepth) {
-      result.push({ comment: cleanBlockLine(line.text), isCommentLine: true, isDoc: false });
+      result.push({ comment: cleanBlockLine(line.text), isCommentLine: true, isDoc: false, isDocComment: inDocBlock });
       const { closeAt, depth } = scanSlashBlock(trimmed, 0, extension, blockDepth);
       blockDepth = depth;
       if (closeAt !== -1 && stringState) {
         trackAfterBlock(trimmed, closeAt, extension, stringState);
         blockDepth = stringState.inBlock || 0;
+        inDocBlock = stringState.inDocBlock;
         stringState.inBlock = false;
       }
       continue;
@@ -348,9 +349,19 @@ function readComments(lines, style, extension = '') {
     // With no code line above, it may sit inside a block the change did not touch.
     const starStyle = style === 'slash' || style === 'css';
     const starIsCode = starStyle && afterCode && trimmed.startsWith('*') && !trimmed.startsWith('*/');
-    const comment = commentOf(starIsCode ? line.text.replace(LEADING_STAR, '$1 ') : line.text, style, extension, stringState);
+    const info = {};
+    const text = starIsCode ? line.text.replace(LEADING_STAR, '$1 ') : line.text;
+    const comment = style === 'text' ? null : getComment(text, style, extension, stringState, info);
+    if (blockDepth) inDocBlock = info.isDocComment;
+    // Some languages have no multiline string state to track a block that starts after code.
+    // The code before it has to end there, so a `/**` in the text of a multiline string does not count.
+    if (!stringState && info.opensDocBlock && !blockDepth && DOC_BLOCK_AFTER_CODE.test(trimmed)) {
+      blockDepth = 1;
+      inDocBlock = true;
+    }
     if (stringState?.inBlock) {
       blockDepth = stringState.inBlock;
+      inDocBlock = stringState.inDocBlock;
       stringState.inBlock = false;
     }
     const markers = {
@@ -364,7 +375,7 @@ function readComments(lines, style, extension = '') {
     const startsWithMarker = !inString && (markers.some((marker) => trimmed.startsWith(marker))
       || (PHP_EXTENSIONS.has(extension) && /^#(?!\[)/.test(trimmed))
       || (starStyle && !starIsCode && BLOCK_LINE_STAR.test(trimmed)));
-    result.push({ comment, isCommentLine: comment !== null && startsWithMarker, isDoc: false, startsInString: inString });
+    result.push({ comment, isCommentLine: comment !== null && startsWithMarker, isDoc: false, isDocComment: info.isDocComment, startsInString: inString });
   }
   return result;
 }

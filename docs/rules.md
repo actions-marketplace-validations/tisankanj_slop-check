@@ -125,6 +125,11 @@ Catches comments such as `// ... existing code ...`, `// ... rest of the code`,
 stubs (in `.kt` and `.kts` files) and C# `throw new NotImplementedException()`
 stubs (in `.cs` files) outside test files.
 
+Also flags notes like `// error handling omitted for brevity`, `// imports elided
+for clarity`, `// (code unchanged)`, `// implementation same as above` and
+`// ... same as before ...`. These phrases are fine in documentation examples.
+A sentence like `// The order is the same as before the sort` stays quiet.
+
 Why: these come from pasting a chat answer that only showed part of the file, or
 leaving an IDE-generated stub that compiles and fails at run time.
 
