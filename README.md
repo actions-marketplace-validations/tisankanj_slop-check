@@ -195,7 +195,7 @@ invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 | `catch-rethrow` | medium | A catch block that only rethrows |
 | `debug-leftover` | medium | `debugger`, `console.log('user:', user)`, `breakpoint()`, `dbg!`, `binding.pry`, `var_dump()`, `print(f"{x=}")` |
 | `type-escape` | medium | `as any`, `: any`, `@ts-ignore`, bare `# type: ignore` |
-| `lint-escape` | low | Bare `eslint-disable`, `# noqa`, `# pylint: disable=all`, `//nolint`, `@SuppressWarnings("all")`, `#pragma warning disable` |
+| `lint-escape` | low | Bare `eslint-disable`, `# noqa`, `# pylint: disable=all`, `//nolint`, `@SuppressWarnings("all")`, `#pragma warning disable`, `# rubocop:disable all`, `// swiftlint:disable all`, `# mypy: ignore-errors`, `#![allow(warnings)]`, `#[allow(clippy::all)]` |
 | `change-history-comment` | medium | `// Updated to use ...`, `// Added error handling` |
 | `narration-comment` | medium | `// Let me ...`, `// I've added ...`, `// As requested` |
 | `disclaimer-comment` | medium | `// In a real application you would ...` |

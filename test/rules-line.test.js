@@ -459,6 +459,46 @@ test('checks each Python suppression on a line once per rule (#257)', () => {
 });
 
 describe('lint-escape', () => {
+  test('flags blanket RuboCop, SwiftLint, mypy and Rust suppressions (#402)', () => {
+    for (const [path, text] of [
+      ['a.rb', '# rubocop:disable all'],
+      ['a.swift', '// swiftlint:disable all'],
+      ['a.py', '# mypy: ignore-errors'],
+      ['a.rs', '#![allow(warnings)]'],
+      ['a.rs', '#[allow(warnings)]'],
+      ['a.rs', '#![allow(clippy::all)]'],
+      ['a.rs', '  #[allow(clippy::all)] fn run() {}'],
+      ['a.rs', '#![allow(unused, clippy::all)]'],
+      ['a.rs', '#![allow(clippy::all, warnings)]'],
+      ['a.rb', '# rubocop: disable all'],
+      ['a.rb', 'load # rubocop:disable all -- legacy file'],
+      ['a.swift', '// swiftlint:disable:next all'],
+      ['a.py', '# mypy: ignore-errors=True'],
+    ]) {
+      assert.deepEqual(ruleIds(path, [text]), ['lint-escape'], text);
+    }
+  });
+
+  test('ignores named rules, examples and test files', () => {
+    assertClean('lint-escape', 'a.rb', '# rubocop:disable Metrics/MethodLength');
+    assertClean('lint-escape', 'a.swift', '// swiftlint:disable line_length');
+    assertClean('lint-escape', 'a.py', '# mypy: disable-error-code="attr-defined"');
+    assertClean('lint-escape', 'a.py', '# mypy: ignore-errors=False');
+    assertClean('lint-escape', 'a.py', '## mypy: ignore-errors');
+    assertClean('lint-escape', 'a.rb', '## rubocop:disable all');
+    assertClean('lint-escape', 'a.swift', '/// swiftlint:disable all');
+    assert.deepEqual(ruleIds('a.py', ['"""', '# mypy: ignore-errors', '"""']), []);
+    assertClean('lint-escape', 'a.rs', '#[allow(clippy::too_many_arguments)]');
+    assertClean('lint-escape', 'a.rs', '#[allow(dead_code, clippy::all_lints)]');
+    assertClean('lint-escape', 'a.rs', '#[allow(clippy::all, reason = "generated")]');
+    assertClean('lint-escape', 'a.rs', '// #![allow(warnings)]');
+    assertClean('lint-escape', 'a.rs', 'let example = "#[allow(warnings)]";');
+    assertClean('lint-escape', 'test/a.rs', '#![allow(warnings)]');
+    assertClean('lint-escape', 'a.py', '# rubocop:disable all');
+    assertClean('lint-escape', 'a.js', '// swiftlint:disable all');
+    assert.deepEqual(ruleIds('a.rs', ['let text = r#"', '#![allow(warnings)]', '"#;']), []);
+  });
+
   test('flags bare lint suppressions (#189)', () => {
     assertFlags('lint-escape', 'a.js', '// eslint-disable-next-line');
     assertFlags('lint-escape', 'a.ts', '// eslint-disable-line');
