@@ -64,7 +64,7 @@ export function scanSlashBlock(text, start, extension, depth = 1) {
 }
 
 export function tracksMultilineStrings(extension) {
-  return extension === 'py' || extension === 'jl' || extension === 'java' || extension === 'rs' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
+  return extension === 'py' || extension === 'jl' || extension === 'java' || extension === 'swift' || extension === 'rs' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
     || POWERSHELL_EXTENSIONS.has(extension) || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension);
 }
 
@@ -598,9 +598,9 @@ function findInlineMarker(text, marker, extension, state, code) {
         continue;
       }
       const triple = char.repeat(3);
-      const javaTextBlock = extension === 'java' && char === '"' && /^[ \t\f]*$/.test(text.slice(i + 3));
+      const multilineText = (extension === 'java' || extension === 'swift') && char === '"' && /^[ \t\f]*$/.test(text.slice(i + 3));
       const tripleQuoted = extension === 'py' ? char !== '`'
-        : javaTextBlock || (RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension) && char === '"');
+        : multilineText || (RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension) && char === '"');
       if (state && tripleQuoted && text.startsWith(triple, i)) {
         quote = triple;
         i += 2;

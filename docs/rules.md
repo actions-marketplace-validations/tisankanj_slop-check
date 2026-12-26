@@ -23,6 +23,13 @@ on a discarded promise chain in JavaScript or TypeScript, a broad Python `except
 `if err != nil` block, or a broad Ruby `rescue` (`rescue`, `rescue => e`,
 `rescue StandardError => e`, `rescue Exception`) followed directly by `end`.
 
+PowerShell and Swift use a bare `catch` for every error, so an empty one is
+flagged. Swift's `catch let error {}` also discards every error. A typed
+catch or a comment inside the block is left alone. In JavaScript, omitting
+the binding in `catch {}` is treated as a deliberate choice. For example,
+`catch [System.IO.IOException] {}` in PowerShell and
+`catch CocoaError.fileNoSuchFile {}` in Swift are both left alone.
+
 Why: the error disappears. When it fails in production there is no trace of it.
 
 ```js
