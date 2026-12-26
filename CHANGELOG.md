@@ -12,6 +12,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Added
 
+- `placeholder-code` now flags more notes about omitted or unchanged code outside
+  documentation examples
+  ([#408](https://github.com/tisankanj/slop-check/pull/408), [@stefanraito](https://github.com/stefanraito)).
+- `empty-catch` flags empty catch-all handlers in PowerShell scripts and modules, and in Swift
+  ([#407](https://github.com/tisankanj/slop-check/pull/407), [@shiwng](https://github.com/shiwng)).
 - A non-empty `FORCE_COLOR` enables colour in piped text reports.
   `--no-color` and `NO_COLOR` still take precedence
   ([#405](https://github.com/tisankanj/slop-check/pull/405), [@k48561276-a11y](https://github.com/k48561276-a11y)).

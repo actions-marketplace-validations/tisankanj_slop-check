@@ -106,6 +106,13 @@ const PLACEHOLDER_CODE = [
   /\bimplementation goes here\b/i,
 ];
 
+// Documentation examples often leave out details deliberately.
+const OMITTED_CODE = [
+  /\b(?:omitted|truncated|shortened|removed|elided)\s+for\s+(?:brevity|clarity)\b/i,
+  /^(?:\.{3}|…)?\s*[([]?\s*(?:code|function|method|implementation|logic|imports)\s+(?:unchanged|remains the same|same as (?:above|before))\s*[)\]]?\s*(?:\.{1,3}|…)?$/i,
+  /^(?:\.{3}|…)\s*same as before\s*(?:\.{3}|…)$/i,
+];
+
 // Kotlin's TODO("...") call. A declaration (fun TODO, class TODO), an annotation (@TODO) and a
 // member access (helper.TODO()) are not calls to it.
 const KOTLIN_TODO_CALL = /(?<!\b(?:fun|class|object|interface|typealias)\s+)(?<![\w$.@])\bTODO\s*\(/;
@@ -318,10 +325,11 @@ const BUZZWORDS = [
   /\bnavigat(?:e|ing) the complexities\b/i,
 ];
 
-// `catch {}` without a name and `except ImportError: pass` are deliberate choices
-// in human code, so only a named catch or a broad Python except counts.
+// In JavaScript, a catch without a binding can discard the error on purpose.
 const EMPTY_CATCH_SAME_LINE = /(?<!\.\s*)\bcatch\s*\(([^)]*)\)\s*\{\s*\}/;
 const CATCH_OPENS_BLOCK = /(?<!\.\s*)\bcatch\s*\(([^)]*)\)\s*\{\s*$/;
+const POWERSHELL_BROAD_CATCH = /(?:^|\})\s*catch\s*(?=\{|$)/i;
+const SWIFT_BROAD_CATCH = /(?:^|\})\s*catch(?:\s+let\s+[A-Za-z_]\w*)?\s*(?=\{|$)/;
 const CATCH_NO_BRACE = /(?<!\.\s*)\bcatch\s*\(([^)]*)\)\s*$/;
 const PROMISE_CATCH_OPENS = String.raw`(?:\)\s*\??|^\s*)\.\s*catch\s*\(\s*(?:async\s*)?(?:(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>|function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^()]*\))\s*\{`;
 const EMPTY_PROMISE_CATCH = new RegExp(String.raw`${PROMISE_CATCH_OPENS}\s*\}\s*,?\s*\)`);
@@ -690,12 +698,26 @@ function isDeliberateCatchName(params, ext) {
   return name === 'ignore' || name === 'ignored' || name.startsWith('_');
 }
 
+function emptyBroadCatch(ctx, code, pattern) {
+  const header = pattern.exec(code);
+  if (!header || ctx.startsInString || ctx.comment != null) return false;
+  // Keep comments in the body: even an otherwise empty handler can explain itself.
+  const body = [code.slice(header.index + header[0].length), ...ctx.lookahead.map((line) => line.text)];
+  return /^\s*\{\s*\}/.test(body.join('\n'));
+}
+
 function isEmptyCatch(ctx) {
   if (ctx.isCommentLine) {
     return false;
   }
   const code = withoutStrings(ctx.text);
   const nextLine = ctx.next ? ctx.next.text.trim() : '';
+  if (ctx.file.extension === 'ps1' || ctx.file.extension === 'psm1') {
+    return emptyBroadCatch(ctx, code, POWERSHELL_BROAD_CATCH);
+  }
+  if (ctx.file.extension === 'swift') {
+    return emptyBroadCatch(ctx, code, SWIFT_BROAD_CATCH);
+  }
   if (ctx.file.extension === 'py') {
     return PYTHON_EXCEPT_PASS.test(code) || (PYTHON_BROAD_EXCEPT_OPENS.test(code) && nextLine === 'pass');
   }
@@ -844,6 +866,12 @@ function isRestatingComment(ctx) {
   return matched / words.length >= 0.75;
 }
 
+function isPlaceholderComment(ctx) {
+  if (ctx.comment === null) return false;
+  if (matchesAny(ctx.comment, PLACEHOLDER_CODE)) return true;
+  return !ctx.isDocComment && !ctx.isDocstring && matchesAny(ctx.comment, OMITTED_CODE);
+}
+
 function isPlaceholderStub(ctx) {
   // Test fakes often stub uncalled interface methods with NotImplementedException or TODO().
   // A line inside a multi-line string is text, not code.
@@ -948,8 +976,7 @@ export const RULES = [
     scope: 'line',
     message: 'Unfinished code pasted from a chat.',
     appliesTo: isCodeFile,
-    check: (ctx) => (ctx.comment !== null && matchesAny(ctx.comment, PLACEHOLDER_CODE))
-      || isPlaceholderStub(ctx),
+    check: (ctx) => isPlaceholderComment(ctx) || isPlaceholderStub(ctx),
   },
   {
     id: 'placeholder-test',

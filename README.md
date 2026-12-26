@@ -188,9 +188,9 @@ invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 
 | Rule | Weight | Catches |
 | --- | --- | --- |
-| `empty-catch` | high | `catch (e) {}`, `except: pass`, `if err != nil {}` and empty Ruby `rescue` |
+| `empty-catch` | high | `catch (e) {}`, `except: pass`, `if err != nil {}` and empty Ruby, PowerShell or Swift catch-all handlers |
 | `focused-test` | high | Focused calls such as `it.only()`, `test.describe.only()`, `fit()` and `fdescribe()` in JavaScript and TypeScript test files |
-| `placeholder-code` | high | `// ... existing code ...`, `// TODO: implement`, Kotlin `TODO()` and C# `throw new NotImplementedException()` outside test files |
+| `placeholder-code` | high | `// ... existing code ...`, `// code unchanged`, `// TODO: implement`, Kotlin `TODO()` and C# `throw new NotImplementedException()` outside test files |
 | `placeholder-test` | medium | `expect(true).toBe(true)`, `it('...', () => {})`, `assert True`, `def test_x(): pass` |
 | `catch-rethrow` | medium | A catch block that only rethrows |
 | `debug-leftover` | medium | `debugger`, `console.log('user:', user)`, `breakpoint()`, `dbg!`, `binding.pry`, `var_dump()`, `print(f"{x=}")` |
@@ -232,8 +232,8 @@ only when the diff adds its opening tag too.
 A few rules need to understand the code itself. `empty-catch` knows
 `catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C#, C++, Dart and PHP,
 empty handlers on discarded promise chains in JavaScript and TypeScript,
-Python `except`, Go `if err != nil {}` and Ruby `rescue`. `type-escape`
-covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
+Python `except`, Go `if err != nil {}`, Ruby `rescue`, and broad PowerShell and
+Swift `catch` blocks. `type-escape` covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
 `binding.pry`, `binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and
 Python `print(f"{x=}")` and `print("here")`. It also flags plain print calls
 with debug-only messages in Java, Go, C#, Kotlin, Ruby, Rust and PHP.
