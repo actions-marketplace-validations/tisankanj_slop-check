@@ -780,8 +780,9 @@ Thank you to everyone who has made slop-check better:
 [Krish Shah](https://github.com/Krshs90),
 [lklk](https://github.com/cxi09l),
 [Volkan Tuncay](https://github.com/volkan-creator),
-[Siyan Zhao](https://github.com/loaff123) and
-[Aiden](https://github.com/k48561276-a11y).
+[Siyan Zhao](https://github.com/loaff123),
+[Aiden](https://github.com/k48561276-a11y) and
+[stefanraito](https://github.com/stefanraito).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.
