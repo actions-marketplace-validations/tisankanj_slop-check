@@ -232,8 +232,8 @@ only when the diff adds its opening tag too.
 A few rules need to understand the code itself. `empty-catch` knows
 `catch (e) {}` in JavaScript, TypeScript, Java, Kotlin, C#, C++, Dart and PHP,
 empty handlers on discarded promise chains in JavaScript and TypeScript,
-Python `except`, Go `if err != nil {}`, Ruby `rescue`, and broad PowerShell and Swift `catch` blocks. `type-escape`
-covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
+Python `except`, Go `if err != nil {}`, Ruby `rescue`, and broad PowerShell and
+Swift `catch` blocks. `type-escape` covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
 `binding.pry`, `binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and
 Python `print(f"{x=}")` and `print("here")`. It also flags plain print calls
 with debug-only messages in Java, Go, C#, Kotlin, Ruby, Rust and PHP.
