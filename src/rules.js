@@ -168,9 +168,15 @@ const PHP_DEBUG_CALL = /(?<!\bfunction\s+)(?<![\w$>:])\b(var_dump|dd|dump)\s*\(/
 
 const TYPESCRIPT_ESCAPES = [/\bas any\b/, /:\s*any\b(?![\w$])/];
 
-const LINT_ESCAPE_EXTENSIONS = [...JAVASCRIPT_EXTENSIONS, 'py', 'go', 'java', 'kt', 'kts', 'cs'];
+const LINT_ESCAPE_EXTENSIONS = [
+  ...JAVASCRIPT_EXTENSIONS, 'py', 'go', 'java', 'kt', 'kts', 'cs', 'rb', 'swift', 'rs',
+];
 const ESLINT_BARE_DISABLE = /^eslint-disable(?:-(?:next-)?line)?(?:\s+--.*)?$/;
 const PYTHON_BARE_LINT_DISABLE = /^(?:noqa(?:\s*:)?\s*$|pylint:\s*disable\s*=\s*all(?:\s|$|,))/i;
+const MYPY_IGNORE_ERRORS = /^\s*#\s*mypy:\s*ignore-errors\s*$/;
+const RUBOCOP_DISABLE_ALL = /^rubocop:disable\s+all$/;
+const SWIFTLINT_DISABLE_ALL = /^swiftlint:disable\s+all$/;
+const RUST_ALLOW_ALL = /^\s*#!?\s*\[\s*allow\s*\(\s*(?:warnings|clippy::all)\s*,?\s*\)\s*\]/;
 const PYTHON_DIRECTIVES = [
   /^type:\s*ignore(?:\s*\[[\w,\s-]+\])?$/,
   /^noqa(?:\s*:\s*(?:[a-z]+\d+(?:[,\s]+[a-z]+\d+)*)?)?$/i,
@@ -881,7 +887,19 @@ function isLintEscape(ctx) {
     return ctx.comment !== null && ESLINT_BARE_DISABLE.test(ctx.comment);
   }
   if (ext === 'py') {
-    return hasPythonSuppression(ctx, PYTHON_BARE_LINT_DISABLE);
+    return hasPythonSuppression(ctx, PYTHON_BARE_LINT_DISABLE)
+      || (ctx.isCommentLine && !ctx.isDocstring && MYPY_IGNORE_ERRORS.test(ctx.text));
+  }
+  if (ext === 'rb') {
+    return ctx.comment !== null && !ctx.text.trimStart().startsWith('##')
+      && RUBOCOP_DISABLE_ALL.test(ctx.comment);
+  }
+  if (ext === 'swift') {
+    return ctx.comment !== null && !ctx.text.trimStart().startsWith('///')
+      && SWIFTLINT_DISABLE_ALL.test(ctx.comment);
+  }
+  if (ext === 'rs') {
+    return !ctx.isCommentLine && !ctx.startsInString && RUST_ALLOW_ALL.test(ctx.text);
   }
   if (ext === 'go') {
     return ctx.comment !== null && GO_BARE_NOLINT.test(ctx.comment);

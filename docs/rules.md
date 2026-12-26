@@ -293,14 +293,20 @@ The scan stops at the explanation, so mentioning `# noqa` in it adds no warning.
 
 ## lint-escape
 
-Low. On by default. JavaScript, TypeScript, Python, Go, Java, Kotlin and C#
-files only. Skips test files.
+Low. On by default. JavaScript, TypeScript, Python, Go, Java, Kotlin, C#,
+Ruby, Rust and Swift files only. Skips test files.
 
 Catches lint suppressions that name no rule: bare `// eslint-disable-next-line`,
 `// eslint-disable-line` and `/* eslint-disable */` in JavaScript and TypeScript,
 bare `# noqa` and `# pylint: disable=all` in Python, bare `//nolint` in Go,
 `@SuppressWarnings("all")` in Java and Kotlin, and bare `#pragma warning disable`
 in C#.
+
+Also flags `# rubocop:disable all` in Ruby, `// swiftlint:disable all` in Swift,
+and `# mypy: ignore-errors` in Python. In Rust, both inner and outer attributes
+count, for example `#![allow(warnings)]` and `#[allow(clippy::all)]`.
+Naming a specific rule, such as `# rubocop:disable Metrics/MethodLength` or
+`#[allow(clippy::too_many_arguments)]`, is fine.
 
 Why: silencing every lint rule at once hides unrelated bugs alongside the warning
 you meant to skip.
