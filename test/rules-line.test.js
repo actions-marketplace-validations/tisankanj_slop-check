@@ -41,6 +41,37 @@ describe('placeholder-code', () => {
     assertFlags('placeholder-code', 'a.js', '// [... existing code ...]');
     assertFlags('placeholder-code', 'a.js', '// (previous code)');
   });
+  test('flags omissions and short references to missing code (#404)', () => {
+    assertFlags('placeholder-code', 'a.js', '// Error handling omitted for brevity');
+    assertFlags('placeholder-code', 'a.js', '// ... (imports omitted for brevity)');
+    assertFlags('placeholder-code', 'a.js', '// (code unchanged)');
+    assertFlags('placeholder-code', 'a.js', '// ... code unchanged ...');
+    assertFlags('placeholder-code', 'a.js', '// ... (code unchanged)');
+    assertFlags('placeholder-code', 'a.js', '// implementation same as above');
+    assertFlags('placeholder-code', 'a.js', '// ... same as before ...');
+    assertFlags('placeholder-code', 'a.py', '# logic remains the same');
+    assertFlags('placeholder-code', 'a.ts', '/* validation elided for clarity */');
+    assertClean('placeholder-code', 'a.js', '// The order is the same as before the sort');
+    assertClean('placeholder-code', 'a.js', '// logic unchanged after renaming this variable');
+    assertClean('placeholder-code', 'a.js', '// same as before');
+  });
+  test('leaves abbreviated sample code in documentation alone', () => {
+    assertClean('placeholder-code', 'a.rs', '/// Error handling omitted for brevity');
+    assertClean('placeholder-code', 'a.rs', '///- Payload omitted for brevity');
+    assertClean('placeholder-code', 'a.rs', '//! Payload omitted for brevity');
+    assertClean('placeholder-code', 'a.rs', '/*! Payload omitted for brevity */');
+    const inline = ['int x; /**', ' * code unchanged', ' */'];
+    assert.deepEqual(ruleIds('a.cpp', inline, new Set(['placeholder-code'])), []);
+    const text = ['var q = @"', '  src /** x', '";', '// code unchanged'];
+    assert.deepEqual(ruleIds('a.cs', text, new Set(['placeholder-code'])), ['placeholder-code']);
+    assertClean('placeholder-code', 'a.ts', '/** (code unchanged) */');
+    assertClean('placeholder-code', 'a.ts', 'const a = 1; /** imports omitted for brevity */');
+    assertFlags('placeholder-code', 'a.ts', 'const a = "///"; // imports omitted for brevity');
+    const lines = ['/**', ' * imports omitted for brevity', ' */', '/*', ' * code unchanged', ' */'];
+    const file = { path: 'a.ts', lines: lines.map((text, i) => ({ number: i + 1, text })) };
+    assert.deepEqual(checkFile(file, new Set(['placeholder-code'])).map((finding) => finding.line), [5]);
+    assertFlags('placeholder-code', 'a.rs', '/// your code here');
+  });
   test('leaves normal comments alone', () => {
     assertClean('placeholder-code', 'a.js', '// TODO: cache this');
     assertClean('placeholder-code', 'a.js', '// TODO: implement pagination');
@@ -428,6 +459,46 @@ test('checks each Python suppression on a line once per rule (#257)', () => {
 });
 
 describe('lint-escape', () => {
+  test('flags blanket RuboCop, SwiftLint, mypy and Rust suppressions (#402)', () => {
+    for (const [path, text] of [
+      ['a.rb', '# rubocop:disable all'],
+      ['a.swift', '// swiftlint:disable all'],
+      ['a.py', '# mypy: ignore-errors'],
+      ['a.rs', '#![allow(warnings)]'],
+      ['a.rs', '#[allow(warnings)]'],
+      ['a.rs', '#![allow(clippy::all)]'],
+      ['a.rs', '  #[allow(clippy::all)] fn run() {}'],
+      ['a.rs', '#![allow(unused, clippy::all)]'],
+      ['a.rs', '#![allow(clippy::all, warnings)]'],
+      ['a.rb', '# rubocop: disable all'],
+      ['a.rb', 'load # rubocop:disable all -- legacy file'],
+      ['a.swift', '// swiftlint:disable:next all'],
+      ['a.py', '# mypy: ignore-errors=True'],
+    ]) {
+      assert.deepEqual(ruleIds(path, [text]), ['lint-escape'], text);
+    }
+  });
+
+  test('ignores named rules, examples and test files', () => {
+    assertClean('lint-escape', 'a.rb', '# rubocop:disable Metrics/MethodLength');
+    assertClean('lint-escape', 'a.swift', '// swiftlint:disable line_length');
+    assertClean('lint-escape', 'a.py', '# mypy: disable-error-code="attr-defined"');
+    assertClean('lint-escape', 'a.py', '# mypy: ignore-errors=False');
+    assertClean('lint-escape', 'a.py', '## mypy: ignore-errors');
+    assertClean('lint-escape', 'a.rb', '## rubocop:disable all');
+    assertClean('lint-escape', 'a.swift', '/// swiftlint:disable all');
+    assert.deepEqual(ruleIds('a.py', ['"""', '# mypy: ignore-errors', '"""']), []);
+    assertClean('lint-escape', 'a.rs', '#[allow(clippy::too_many_arguments)]');
+    assertClean('lint-escape', 'a.rs', '#[allow(dead_code, clippy::all_lints)]');
+    assertClean('lint-escape', 'a.rs', '#[allow(clippy::all, reason = "generated")]');
+    assertClean('lint-escape', 'a.rs', '// #![allow(warnings)]');
+    assertClean('lint-escape', 'a.rs', 'let example = "#[allow(warnings)]";');
+    assertClean('lint-escape', 'test/a.rs', '#![allow(warnings)]');
+    assertClean('lint-escape', 'a.py', '# rubocop:disable all');
+    assertClean('lint-escape', 'a.js', '// swiftlint:disable all');
+    assert.deepEqual(ruleIds('a.rs', ['let text = r#"', '#![allow(warnings)]', '"#;']), []);
+  });
+
   test('flags bare lint suppressions (#189)', () => {
     assertFlags('lint-escape', 'a.js', '// eslint-disable-next-line');
     assertFlags('lint-escape', 'a.ts', '// eslint-disable-line');
@@ -1066,4 +1137,19 @@ describe('chat-reply-markdown', () => {
   test('does not flag chat replies in code files', () => {
     assertClean('chat-reply-markdown', 'a.js', '// I hope this helps!');
   });
+});
+
+test('flags only empty catch-all handlers in PowerShell and Swift', () => {
+  for (const file of ['a.ps1', 'a.psm1']) {
+    assertFlags('empty-catch', file, 'try { Get-Item $path } CATCH {}');
+    assertClean('empty-catch', file, 'try { Get-Item $path } catch [System.IO.IOException] {}');
+    assertClean('empty-catch', file, 'try { Get-Item $path } catch { <# expected #> }');
+    assertClean('empty-catch', file, 'Write-Host "catch {}"');
+  }
+  assertFlags('empty-catch', 'a.swift', 'do { try save() } catch { }');
+  assertFlags('empty-catch', 'a.swift', 'do { try save() } catch let error {}');
+  assertClean('empty-catch', 'a.swift', 'do { try save() } catch CocoaError.fileNoSuchFile {}');
+  assertClean('empty-catch', 'a.swift', 'do { try save() } catch let error as CocoaError {}');
+  assertClean('empty-catch', 'a.swift', 'do { try save() } catch { /* already reported */ }');
+  assertClean('empty-catch', 'a.swift', 'print("catch {}")');
 });

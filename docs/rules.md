@@ -23,6 +23,13 @@ on a discarded promise chain in JavaScript or TypeScript, a broad Python `except
 `if err != nil` block, or a broad Ruby `rescue` (`rescue`, `rescue => e`,
 `rescue StandardError => e`, `rescue Exception`) followed directly by `end`.
 
+PowerShell and Swift use a bare `catch` for every error, so an empty one is
+flagged. Swift's `catch let error {}` also discards every error. A typed
+catch or a comment inside the block is left alone. In JavaScript, omitting
+the binding in `catch {}` is treated as a deliberate choice. For example,
+`catch [System.IO.IOException] {}` in PowerShell and
+`catch CocoaError.fileNoSuchFile {}` in Swift are both left alone.
+
 Why: the error disappears. When it fails in production there is no trace of it.
 
 ```js
@@ -117,6 +124,11 @@ Catches comments such as `// ... existing code ...`, `// ... rest of the code`,
 `// your code here` and `# implementation goes here`. Also catches Kotlin `TODO()`
 stubs (in `.kt` and `.kts` files) and C# `throw new NotImplementedException()`
 stubs (in `.cs` files) outside test files.
+
+Also flags notes like `// error handling omitted for brevity`, `// imports elided
+for clarity`, `// (code unchanged)`, `// implementation same as above` and
+`// ... same as before ...`. These phrases are fine in documentation examples.
+A sentence like `// The order is the same as before the sort` stays quiet.
 
 Why: these come from pasting a chat answer that only showed part of the file, or
 leaving an IDE-generated stub that compiles and fails at run time.
@@ -293,14 +305,20 @@ The scan stops at the explanation, so mentioning `# noqa` in it adds no warning.
 
 ## lint-escape
 
-Low. On by default. JavaScript, TypeScript, Python, Go, Java, Kotlin and C#
-files only. Skips test files.
+Low. On by default. JavaScript, TypeScript, Python, Go, Java, Kotlin, C#,
+Ruby, Rust and Swift files only. Skips test files.
 
 Catches lint suppressions that name no rule: bare `// eslint-disable-next-line`,
 `// eslint-disable-line` and `/* eslint-disable */` in JavaScript and TypeScript,
 bare `# noqa` and `# pylint: disable=all` in Python, bare `//nolint` in Go,
 `@SuppressWarnings("all")` in Java and Kotlin, and bare `#pragma warning disable`
 in C#.
+
+Also flags `# rubocop:disable all` in Ruby, `// swiftlint:disable all` in Swift,
+and `# mypy: ignore-errors` in Python. In Rust, both inner and outer attributes
+count, for example `#![allow(warnings)]` and `#[allow(clippy::all)]`.
+Naming a specific rule, such as `# rubocop:disable Metrics/MethodLength` or
+`#[allow(clippy::too_many_arguments)]`, is fine.
 
 Why: silencing every lint rule at once hides unrelated bugs alongside the warning
 you meant to skip.
