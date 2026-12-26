@@ -5,6 +5,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Changed
+
+- The GitHub Action now marks high findings as errors, medium as warnings and low as notices.
+  Each level has its own limit. The conditions for failing the step are unchanged
+  ([#409](https://github.com/tisankanj/slop-check/pull/409), [@loaff123](https://github.com/loaff123)).
+
 ### Added
 
 - `placeholder-code` now flags more notes about omitted or unchanged code outside
