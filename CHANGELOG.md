@@ -13,6 +13,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Added
 
+- `chat-reply-markdown` flags chat replies pasted into Markdown, such as `Certainly! Here is the
+  updated README:` or `I hope this helps!`, outside code fences. It is off by default; enable it
+  with `"chat-reply-markdown": "on"`. It is skipped with `--stdin`, where fences cannot be read
+  ([#411](https://github.com/tisankanj/slop-check/pull/411), [@jay23606](https://github.com/jay23606)).
 - `placeholder-code` now flags more notes about omitted or unchanged code outside
   documentation examples
   ([#408](https://github.com/tisankanj/slop-check/pull/408), [@stefanraito](https://github.com/stefanraito)).

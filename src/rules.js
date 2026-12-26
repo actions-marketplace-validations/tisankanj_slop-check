@@ -216,6 +216,13 @@ const NARRATION = new RegExp(
   'i',
 );
 
+// Markdown has no comments, so a pasted chat reply is read as the whole line. The list is
+// narrow on purpose: "Let me" or "I've added" are normal in a blog post.
+const CHAT_REPLY_MARKDOWN = new RegExp(
+  String.raw`^(?:certainly!|absolutely!|sure! here\b|here(?:[’']s the|\s+is the|[’']s your) (?:updated|revised|complete|improved|polished) (?:version|readme|file|code|document|draft)\b|i hope this helps\b|let me know if you(?:[’']d| would) like (?:me to|any)\b|as an ai (?:language )?model\b)`,
+  'i',
+);
+
 const DISCLAIMERS = [
   /\bin a real(?:[- ]world)? (?:app|application|project|scenario|system|implementation)\b/i,
   /\bfor (?:demo|demonstration|illustration|illustrative|example) purposes\b/i,
@@ -260,7 +267,7 @@ const MARKDOWN_PLACEHOLDER_VALUES = [
 const REPLACE_BEFORE = /\b(?:replac(?:e|ing)|substitut(?:e|ing)|instead of)\b/i;
 const REPLACE_AFTER = /\b(?:should|must|to|can|needs?\s+to)\s+be\s+(?:replaced|substituted|changed)\b/i;
 
-function isMarkdownFile(file) {
+export function isMarkdownFile(file) {
   return MARKDOWN_EXTENSIONS.includes(file.extension);
 }
 
@@ -1123,6 +1130,18 @@ export const RULES = [
     message: 'The AI is talking to you, not to the next reader.',
     appliesTo: isCodeFile,
     check: (ctx) => ctx.comment !== null && NARRATION.test(ctx.comment),
+  },
+  {
+    id: 'chat-reply-markdown',
+    weight: MEDIUM,
+    // Off by default: existing Markdown files would gain findings on upgrade.
+    defaultOn: false,
+    scope: 'line',
+    message: 'A chat reply was pasted into the docs.',
+    appliesTo: (file) => isMarkdownFile(file) && !file.isTest && !file.isExample,
+    // check.js marks lines inside a code fence; a sample there is not the assistant talking.
+    // With --stdin the fences above a diff are unknown, so the rule stays silent there.
+    check: (ctx) => ctx.fenceKnown !== false && !ctx.inFence && CHAT_REPLY_MARKDOWN.test(ctx.text.trimStart()),
   },
   {
     id: 'disclaimer-comment',

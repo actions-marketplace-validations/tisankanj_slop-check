@@ -1100,6 +1100,54 @@ describe('placeholder-test', () => {
   });
 });
 
+describe('chat-reply-markdown', () => {
+  test('flags chat replies pasted into Markdown', () => {
+    assertFlags('chat-reply-markdown', 'README.md', 'Certainly! Here is the updated README:');
+    assertFlags('chat-reply-markdown', 'README.md', "Here's the updated version of the file:");
+    assertFlags('chat-reply-markdown', 'README.md', 'I hope this helps!');
+    assertFlags('chat-reply-markdown', 'README.md', 'Let me know if you\'d like me to add more examples.');
+    assertFlags('chat-reply-markdown', 'README.md', 'As an AI language model, I cannot run this code.');
+  });
+
+  test('does not flag ordinary Markdown prose', () => {
+    assertClean('chat-reply-markdown', 'README.md', 'Of course, this is optional.');
+    assertClean('chat-reply-markdown', 'README.md', "Let me check the install steps.");
+    assertClean('chat-reply-markdown', 'README.md', "I've added a cache to the build step.");
+    assertClean('chat-reply-markdown', 'README.md', '> I hope this helps, the cache is cleared.');
+    assertClean('chat-reply-markdown', 'README.md', 'Here is the complete list of options.');
+  });
+
+  test('does not flag chat replies inside a code fence', () => {
+    const lines = ['```', 'I hope this helps!', '```', 'I hope this helps!'];
+    const flagged = ruleIds('README.md', lines).filter((id) => id === 'chat-reply-markdown');
+    assert.equal(flagged.length, 1);
+  });
+
+  test('reads fences in list items and quotes, and inline code as no fence', () => {
+    const flaggedLines = (lines) => checkFile({ path: 'README.md', lines: lines.map((text, i) => ({ number: i + 1, text })) },
+      new Set(['chat-reply-markdown'])).map((finding) => finding.line);
+    assert.deepEqual(flaggedLines(['- ```', '  Certainly! Done.', '  ```', 'Certainly! Done.']), [4]);
+    assert.deepEqual(flaggedLines(['1. ~~~', '   Certainly! Done.', '   ~~~', 'Certainly! Done.']), [4]);
+    assert.deepEqual(flaggedLines(['> ```', '> text', '> ```', 'Certainly! Done.']), [4]);
+    assert.deepEqual(flaggedLines(['```npm test```', 'Certainly! Done.']), [2]);
+  });
+
+  test('a fence opened on an unchanged line still counts when the whole file is read', () => {
+    const whole = ['```', 'I hope this helps!', '```'].map((text, index) => ({ number: index + 1, text }));
+    const file = { path: 'README.md', lines: [{ number: 2, text: 'I hope this helps!' }], markerLines: whole };
+    assert.ok(!checkFile(file, ALL_RULES).some((finding) => finding.rule === 'chat-reply-markdown'));
+  });
+
+  test('stays silent when the fence state is unknown (--stdin)', () => {
+    const file = { path: 'README.md', lines: [{ number: 1, text: 'I hope this helps!' }], fenceKnown: false };
+    assert.ok(!checkFile(file, ALL_RULES).some((finding) => finding.rule === 'chat-reply-markdown'));
+  });
+
+  test('does not flag chat replies in code files', () => {
+    assertClean('chat-reply-markdown', 'a.js', '// I hope this helps!');
+  });
+});
+
 test('flags only empty catch-all handlers in PowerShell and Swift', () => {
   for (const file of ['a.ps1', 'a.psm1']) {
     assertFlags('empty-catch', file, 'try { Get-Item $path } CATCH {}');

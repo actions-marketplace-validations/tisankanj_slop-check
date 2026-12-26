@@ -393,6 +393,39 @@ if (!user) return null;
 `I've added` or `I'll update`. So `I have to ...`, `I have no idea ...` and
 `I'll keep ...` are not flagged.
 
+## chat-reply-markdown
+
+Medium. Off by default. Turn it on with `"chat-reply-markdown": "on"` in `.slopcheckrc.json`,
+because existing Markdown files would gain findings on upgrade.
+
+Catches a chat reply pasted into a Markdown file (`.md`, `.mdx`). The line must start with
+one of these openers:
+
+- `Certainly!`, `Absolutely!` or `Sure! Here`
+- `Here is the`, `Here's the` or `Here's your`, then `updated`, `revised`, `complete`,
+  `improved` or `polished`, then `version`, `README`, `file`, `code`, `document` or `draft`
+- `I hope this helps`
+- `Let me know if you'd like me to` or `Let me know if you would like any`
+- `As an AI language model` or `As an AI model`
+
+Lines inside a code fence are not flagged.
+
+Why: a README is where whole chat replies get pasted, and the reader sees the assistant's
+words, not the project's.
+
+```md
+<!-- Bad -->
+Certainly! Here is the updated README:
+
+<!-- Good -->
+## Installation
+
+Run `npm install`, then `npm test`.
+```
+
+`Let me ...` and `I've added ...` are not flagged in Markdown: they are normal in a blog post.
+`Of course, this is optional.` is not flagged either.
+
 ## disclaimer-comment
 
 Medium. On by default.

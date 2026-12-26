@@ -198,6 +198,7 @@ invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 | `lint-escape` | low | Bare `eslint-disable`, `# noqa`, `# pylint: disable=all`, `//nolint`, `@SuppressWarnings("all")`, `#pragma warning disable`, `# rubocop:disable all`, `// swiftlint:disable all`, `# mypy: ignore-errors`, `#![allow(warnings)]`, `#[allow(clippy::all)]` |
 | `change-history-comment` | medium | `// Updated to use ...`, `// Added error handling` |
 | `narration-comment` | medium | `// Let me ...`, `// I've added ...`, `// As requested` |
+| `chat-reply-markdown` | medium | Off by default. `Certainly! Here is the updated README:`, `I hope this helps!` in a Markdown line, outside code fences |
 | `disclaimer-comment` | medium | `// In a real application you would ...` |
 | `placeholder-value` | medium | `'your-api-key-here'`, `YOUR_API_KEY`, `REPLACE_ME`, and Markdown template blanks |
 | `restating-comment` | low | `// get user by id` above `getUserById(id)` |
@@ -219,7 +220,7 @@ slop-check checks these languages and file types:
 | `<!-- -->`, plus `<script>` and `<style>` blocks | HTML, Vue, Svelte |
 | `#` | Python, Ruby, Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform, R, Perl, Elixir, Julia, Dockerfile, Containerfile, Makefile (.mk) |
 | `--` | SQL, Lua, Haskell |
-| Text | Markdown, MDX and plain text (buzzwords, plus template placeholders in Markdown) |
+| Text | Markdown, MDX and plain text (buzzwords, plus template placeholders and chat replies, via the opt-in `chat-reply-markdown` rule, in Markdown) |
 | Code cells | Jupyter notebooks (`.ipynb`, CLI `--all` and `--staged`) |
 
 In HTML, Vue and Svelte files, a `<script>` block is read as JavaScript (TypeScript with
