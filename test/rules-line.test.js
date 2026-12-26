@@ -1028,3 +1028,18 @@ describe('placeholder-test', () => {
     assertClean('placeholder-test', 'test/cart.test.js', "expect(value).toBeTruthy();");
   });
 });
+
+test('flags only empty catch-all handlers in PowerShell and Swift', () => {
+  for (const file of ['a.ps1', 'a.psm1']) {
+    assertFlags('empty-catch', file, 'try { Get-Item $path } CATCH {}');
+    assertClean('empty-catch', file, 'try { Get-Item $path } catch [System.IO.IOException] {}');
+    assertClean('empty-catch', file, 'try { Get-Item $path } catch { <# expected #> }');
+    assertClean('empty-catch', file, 'Write-Host "catch {}"');
+  }
+  assertFlags('empty-catch', 'a.swift', 'do { try save() } catch { }');
+  assertFlags('empty-catch', 'a.swift', 'do { try save() } catch let error {}');
+  assertClean('empty-catch', 'a.swift', 'do { try save() } catch CocoaError.fileNoSuchFile {}');
+  assertClean('empty-catch', 'a.swift', 'do { try save() } catch let error as CocoaError {}');
+  assertClean('empty-catch', 'a.swift', 'do { try save() } catch { /* already reported */ }');
+  assertClean('empty-catch', 'a.swift', 'print("catch {}")');
+});

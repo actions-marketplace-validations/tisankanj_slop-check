@@ -312,7 +312,7 @@ function readComments(lines, style, extension = '') {
     }
 
     if (block) {
-      result.push(readHashBlockLine(line.text, extension, stringState));
+      result.push({ ...readHashBlockLine(line.text, extension, stringState), startsInString: inString });
       continue;
     }
 

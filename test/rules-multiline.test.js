@@ -1083,3 +1083,29 @@ describe('block comments before multiline strings (#365)', () => {
     assert.deepEqual(placeholderLines('a.js', '/* note */ load(); // your code here'), [1]);
   });
 });
+
+test('checks the body of broad PowerShell and Swift catches', () => {
+  for (const [file, header, comment] of [
+    ['a.ps1', '} catch', '# missing files are expected'],
+    ['a.psm1', '} catch', '# missing files are expected'],
+    ['a.swift', '} catch let error', '// already reported'],
+  ]) {
+    assert.ok(ruleIds(file, lines(header + ' {', '}')).includes('empty-catch'));
+    assert.ok(ruleIds(file, lines(header, '{', '', '}')).includes('empty-catch'));
+    assert.ok(!ruleIds(file, lines(header + ' {', comment, '}')).includes('empty-catch'));
+    assert.ok(!ruleIds(file, lines(header + ' {', '  log(error)', '}')).includes('empty-catch'));
+    assert.ok(!ruleIds(file, [[4, header + ' {'], [7, '}']]).includes('empty-catch'));
+  }
+});
+
+test('ignores catch examples inside PowerShell and Swift multiline strings', () => {
+  const fixtures = [
+    ['a.ps1', "Set-Content -Path fixture -Value @'", "'@"],
+    ['a.swift', 'let fixture = """', '"""'],
+  ];
+  for (const [file, open, close] of fixtures) {
+    const fileLines = lines(open, 'catch {}', close, 'catch {}');
+    const added = fileLines.map(([number, text]) => ({ number, text }));
+    assert.deepEqual(checkFile({ path: file, lines: added }, new Set(['empty-catch'])).map((f) => f.line), [4]);
+  }
+});
