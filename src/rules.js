@@ -311,6 +311,67 @@ function isPlaceholderValue(text) {
   return false;
 }
 
+// A secret read from the environment with a literal fallback. The app then starts without the
+// variable and signs with a word that is in the repository. TOKEN_TTL does not end in a secret word.
+const SECRET_NAME = '[A-Z0-9_]*(?:SECRET|PASSWORD|TOKEN|API_KEY|PRIVATE_KEY|SECRET_KEY)';
+const QUOTED_SECRET_NAME = `\\s*['"]${SECRET_NAME}['"]\\s*`;
+// A string that starts with an interpolation, such as `${config.secret}`, is not written in the code.
+const NON_EMPTY_STRING = '(?:\'[^\']|"(?!#\\{)[^"]|`(?!\\$\\{)[^`])';
+const SECRET_FALLBACKS = [
+  // JavaScript: process.env.NAME || 'x', process.env['NAME'] ?? 'x'
+  new RegExp(`\\bprocess\\.env(?:\\??\\.${SECRET_NAME}|(?:\\?\\.)?\\[${QUOTED_SECRET_NAME}\\])!?\\s*(?:\\|\\||\\?\\?)=?\\s*${NON_EMPTY_STRING}`, 'g'),
+  // Python: os.getenv('NAME', 'x'), os.environ.get('NAME') or 'x'
+  new RegExp(`\\b(?:environ\\.get|getenv)\\(${QUOTED_SECRET_NAME}(?:,\\s*(?:default\\s*=\\s*)?|\\)\\s*or\\s+)${NON_EMPTY_STRING}`, 'g'),
+  // Ruby: ENV.fetch('NAME', 'x'), ENV.fetch('NAME') { 'x' }, ENV['NAME'] || 'x'
+  new RegExp(`\\bENV\\.fetch\\(?${QUOTED_SECRET_NAME}(?:,\\s*|\\)\\s*\\{\\s*)${NON_EMPTY_STRING}`, 'g'),
+  new RegExp(`\\bENV\\[${QUOTED_SECRET_NAME}\\]\\s*\\|\\|=?\\s*${NON_EMPTY_STRING}`, 'g'),
+];
+const SECRET_FALLBACK_EXTENSIONS = ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'py', 'rb'];
+
+// False when `index` is in a comment or in the text of a string, so a message that only names the
+// code does not count. Code inside `${...}` or `#{...}` does.
+function isInCode(text, index, commentMarker, startsInString) {
+  // The quotes and interpolations open at the current character, the innermost last.
+  const open = startsInString ? ['`'] : [];
+  for (let i = 0; i < index; i += 1) {
+    const inner = open.at(-1);
+    if (inner && inner !== '}') {
+      if (text[i] === '\\') {
+        i += 1;
+      } else if (text[i] === inner) {
+        open.pop();
+      } else if (inner !== "'" && text.startsWith(inner === '`' ? '${' : '#{', i)) {
+        open.push('}');
+      }
+    } else if (text[i] === inner) {
+      open.pop();
+    } else if (/['"`]/.test(text[i])) {
+      open.push(text[i]);
+    } else if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2);
+      if (end === -1 || end > index) {
+        return false;
+      }
+      i = end + 1;
+    } else if (text.startsWith(commentMarker, i)) {
+      return false;
+    }
+  }
+  return open.length === 0 || open.at(-1) === '}';
+}
+
+function hasSecretFallback(ctx) {
+  const commentMarker = JAVASCRIPT_EXTENSIONS.includes(ctx.file.extension) ? '//' : '#';
+  for (const pattern of SECRET_FALLBACKS) {
+    for (const match of ctx.text.matchAll(pattern)) {
+      if (isInCode(ctx.text, match.index, commentMarker, ctx.startsInString)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // The copyright, registered and trademark signs count as pictographic in Unicode.
 const EMOJI = /(?![©®™])\p{Extended_Pictographic}/u;
 const EMOJI_AT_START = /^(?![©®™])\p{Extended_Pictographic}/u;
@@ -1189,6 +1250,15 @@ export const RULES = [
       }
       return !ctx.isCommentLine && isPlaceholderValue(ctx.text);
     },
+  },
+  {
+    id: 'secret-fallback',
+    weight: MEDIUM,
+    defaultOn: true,
+    scope: 'line',
+    message: 'Secret with a public fallback. Stop when the variable is missing.',
+    appliesTo: (file) => SECRET_FALLBACK_EXTENSIONS.includes(file.extension) && !file.isTest && !file.isExample,
+    check: (ctx) => !ctx.isCommentLine && hasSecretFallback(ctx) && !isPlaceholderValue(ctx.text),
   },
   {
     id: 'restating-comment',

@@ -68,18 +68,21 @@ test('a Git without check-attr --source still checks the marked files', { skip: 
   writeFileSync(join(dir, '.gitattributes'), '*.js linguist-generated\n');
   commitFile(dir, 'client.js', 'debugger;\n');
   const check = () => runCheck({ cwd: dir, mode: 'branch', committedOnly: true });
+  const rangeCheck = () => runCheck({ cwd: dir, mode: 'branch', ref: 'main..feature' });
   assert.equal(check().ignoredFiles, 1);
+  assert.equal(rangeCheck().ignoredFiles, 1);
 
   const bin = makeTempDir(t, 'slop-check-old-git-');
   const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *--source=*) echo "error: unknown option" >&2; exit 129;; esac\nexec "${realGit}" "$@"\n`);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *-source=*) echo "error: unknown option" >&2; exit 129;; esac\nexec "${realGit}" "$@"\n`);
   chmodSync(join(bin, 'git'), 0o755);
   const path = process.env.PATH;
   t.after(() => { process.env.PATH = path; });
   process.env.PATH = `${bin}:${path}`;
-  const result = check();
-  assert.equal(result.ignoredFiles, 0);
-  assert.deepEqual(ruleIds(result), ['debug-leftover']);
+  for (const result of [check(), rangeCheck()]) {
+    assert.equal(result.ignoredFiles, 0);
+    assert.deepEqual(ruleIds(result), ['debug-leftover']);
+  }
 });
 
 test('branch mode finds only lines added on the branch', (t) => {
@@ -214,12 +217,88 @@ test('staged notebook deletion-only edits still check the whole index copy', (t)
     [['trimmed.ipynb', 1, 1]]);
 });
 
+const cellPlaces = (result) => result.findings.map(({ file, cell, line, rule }) => [file, cell, line, rule]);
+
+test('branch mode checks only the notebook code cells whose source changed', (t) => {
+  const dir = makeRepo(t);
+  const code = (source, run = 1) => ({ cell_type: 'code', execution_count: run, source, outputs: [{ text: `run ${run}` }] });
+  const text = (source) => ({ cell_type: 'markdown', source });
+  const notebook = (...cells) => JSON.stringify({ cells }, null, 1);
+  const branch = (extra) => runCheck({ cwd: dir, mode: 'branch', ref: 'main', notebooks: true, ...extra });
+  commitFile(dir, 'old.ipynb', notebook(text('Intro'), code('print("here")'), code('x = 1')));
+  git(dir, 'checkout', '-q', '-b', 'feature');
+
+  // Outputs, execution counts and Markdown change, and a cell moves.
+  commitFile(dir, 'old.ipynb', notebook(code('x = 1', 7), text('New intro'), code('print("here")', 8)));
+  const untouched = branch();
+  assert.deepEqual([untouched.findings, untouched.files, untouched.addedLines], [[], 0, 0]);
+
+  commitFile(dir, 'old.ipynb', notebook(code('x = 1'), text('Intro'), code('print("here")'), code('x = 2\nprint("here")')));
+  commitFile(dir, 'new.ipynb', notebook(code('print("here")')));
+  const changed = branch();
+  assert.deepEqual(cellPlaces(changed), [['new.ipynb', 1, 1, 'debug-leftover'], ['old.ipynb', 4, 2, 'debug-leftover']]);
+  assert.equal(changed.addedLines, 3);
+
+  // The base has this cell once, so the copy is new.
+  commitFile(dir, 'old.ipynb', notebook(code('print("here")'), code('x = 1'), code('print("here")')));
+  assert.deepEqual(cellPlaces(branch({ paths: ['old.ipynb'] })), [['old.ipynb', 3, 1, 'debug-leftover']]);
+
+  // Like other files, a branch run reads the notebook on disk, and new files git does not track.
+  writeFileSync(join(dir, 'new.ipynb'), notebook(code('x = 3')));
+  writeFileSync(join(dir, 'untracked.ipynb'), notebook(code('print("here")')));
+  assert.deepEqual(cellPlaces(branch({ untracked: true })), [
+    ['old.ipynb', 3, 1, 'debug-leftover'], ['untracked.ipynb', 1, 1, 'debug-leftover'],
+  ]);
+});
+
+test('branch mode compares a renamed notebook with its old path and respects markers in unchanged cells', (t) => {
+  const dir = makeRepo(t);
+  const notebook = (...sources) => JSON.stringify({ cells: sources.map((source) => ({ cell_type: 'code', source })) }, null, 1);
+  const kept = Array.from({ length: 20 }, (_, i) => `value_${i} = ${i}`);
+  commitFile(dir, 'a.ipynb', notebook(...kept, 'print("here")'));
+  commitFile(dir, 'ignored.ipynb', notebook('# slop-check-ignore-file'));
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  git(dir, 'mv', 'a.ipynb', 'b.ipynb');
+  commitFile(dir, 'b.ipynb', notebook(...kept, 'print("here")', 'y = 1\nprint("here")'));
+  commitFile(dir, 'ignored.ipynb', notebook('# slop-check-ignore-file', 'print("here")'));
+  const result = runCheck({ cwd: dir, mode: 'branch', ref: 'main', notebooks: true });
+  assert.deepEqual(cellPlaces(result), [['b.ipynb', 22, 2, 'debug-leftover']]);
+  assert.equal(result.ignoredFiles, 1);
+});
+
+test('clearing the outputs of a notebook over the size limit does not make its old cells new', (t) => {
+  const dir = makeRepo(t);
+  const notebook = (outputs, ...sources) => JSON.stringify({ cells: sources.map((source) => ({ cell_type: 'code', source, outputs })) });
+  commitFile(dir, 'a.ipynb', notebook(['x'.repeat(1024 * 1024)], 'print("here")'));
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'a.ipynb', notebook([], 'print("here")', 'x = 1'));
+  const result = runCheck({ cwd: dir, mode: 'branch', ref: 'main', notebooks: true });
+  assert.deepEqual([result.findings, result.addedLines, result.skippedLarge], [[], 1, 0]);
+});
+
+test('a range reads notebooks from its two commits, not from disk', (t) => {
+  const dir = makeRepo(t);
+  const notebook = (...sources) => JSON.stringify({ cells: sources.map((source) => ({ cell_type: 'code', source })) }, null, 1);
+  commitFile(dir, 'a.ipynb', notebook('x = 1'));
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'a.ipynb', notebook('x = 1', 'print("here")'));
+  commitFile(dir, 'big.ipynb', notebook('y'.repeat(1024 * 1024)));
+  git(dir, 'checkout', '-q', 'main');
+  writeFileSync(join(dir, 'a.ipynb'), notebook('x = 1', 'x = 2', 'print("here")'));
+  writeFileSync(join(dir, 'untracked.ipynb'), notebook('print("here")'));
+  const check = (ref) => runCheck({ cwd: dir, mode: 'branch', ref, notebooks: true, untracked: true });
+  const result = check('main..feature');
+  assert.deepEqual(cellPlaces(result), [['a.ipynb', 2, 1, 'debug-leftover']]);
+  assert.equal(result.skippedLarge, 1);
+  assert.equal(check('feature..main').files, 0);
+});
+
 test('oversized notebooks stay outside the source file limit', (t) => {
   const dir = makeRepo(t);
   commitFile(dir, 'large.ipynb', JSON.stringify({
     cells: [{ cell_type: 'code', source: 'print("here")', outputs: ['x'.repeat(1024 * 1024)] }],
   }));
-  for (const mode of ['all', 'staged']) {
+  for (const mode of ['all', 'staged', 'branch']) {
     if (mode === 'staged') {
       appendFileSync(join(dir, 'large.ipynb'), '\n');
       git(dir, 'add', 'large.ipynb');
@@ -1141,4 +1220,101 @@ test('a baseline matches trimmed lines by rule and file, once per recorded copy'
   scan({ updateBaseline: baseline });
   assert.equal(scan({ baseline }).baselined, 4);
   assert.equal(scan({ baseline }).score, 0);
+});
+
+test('A..B and A...B check commits from the merge base up to B without reading the working tree (#275)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feat');
+  commitFile(dir, 'feat.js', 'try {\n  work();\n} catch (e) {}\n', 'feat: supercharge feat');
+
+  git(dir, 'checkout', '-q', 'main');
+  // Advance main so A !== merge-base(A, B), and dirty the working tree on main.
+  commitFile(dir, 'main-only.js', 'debugger;\n', 'feat: main move');
+  appendFileSync(join(dir, 'clean.js'), 'console.log("dirty");\n');
+  writeFileSync(join(dir, 'untracked.js'), 'debugger;\n');
+
+  for (const ref of ['main..feat', 'main...feat']) {
+    const result = runCheck({ cwd: dir, mode: 'branch', ref, untracked: true });
+    assert.equal(result.base, 'main', ref);
+    assert.equal(result.range, ref);
+    assert.deepEqual(
+      result.findings.map((f) => [f.rule, f.file ?? null, Boolean(f.commit)]),
+      [['empty-catch', 'feat.js', false], ['buzzword', null, true]],
+      ref,
+    );
+    assert.ok(formatText(result, { color: false }).includes(`changes in ${ref}`), ref);
+  }
+
+  const empty = runCheck({ cwd: dir, mode: 'branch', ref: 'main..main', untracked: true });
+  assert.equal(empty.files, 0);
+  assert.deepEqual(empty.findings, []);
+  assert.match(formatText(empty, { color: false }), /changes in main\.\.main/);
+});
+
+test('a range reads headers, .gitattributes and whole-file markers from B, not disk (#275)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feat');
+  writeFileSync(join(dir, '.gitattributes'), 'gen.js linguist-generated\n');
+  writeFileSync(join(dir, 'gen.js'), 'debugger;\n');
+  writeFileSync(join(dir, 'hdr.ts'), '// @generated\nconst x = a as any;\n');
+  writeFileSync(join(dir, 'marked.js'), '// slop-check-ignore-file\ndebugger;\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'feat: generated and marked on feat');
+
+  git(dir, 'checkout', '-q', 'main');
+  // Put opposite files in the working tree so any disk read would change the outcome.
+  writeFileSync(join(dir, '.gitattributes'), '');
+  writeFileSync(join(dir, 'hdr.ts'), 'const x = a as any;\n');
+  writeFileSync(join(dir, 'marked.js'), 'debugger;\n');
+
+  const result = runCheck({ cwd: dir, mode: 'branch', ref: 'main..feat' });
+  assert.equal(result.ignoredFiles, 2);
+  assert.equal(result.files, 0);
+  assert.deepEqual(result.findings, []);
+});
+
+test('a range end can be a tag or share its name with a folder (#275)', (t) => {
+  const dir = makeRepo(t);
+  mkdirSync(join(dir, 'docs'));
+  commitFile(dir, 'docs/a.txt', 'text\n');
+  git(dir, 'checkout', '-q', '-b', 'docs');
+  commitFile(dir, 'new.js', 'debugger;\n');
+  git(dir, 'tag', '-a', 'v1', '-m', 'v1');
+  git(dir, 'checkout', '-q', 'main');
+  for (const ref of ['main..docs', 'main..v1']) {
+    assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'branch', ref })), ['debug-leftover'], ref);
+  }
+  assert.equal(runCheck({ cwd: dir, mode: 'branch', ref: 'docs..v1' }).base, null);
+});
+
+test('a range does not depend on the checkout: diff marks on disk, or a branch without commits (#275)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feat');
+  commitFile(dir, 'feat.js', 'debugger;\n');
+  git(dir, 'checkout', '-q', 'main');
+  const check = () => ruleIds(runCheck({ cwd: dir, mode: 'branch', ref: 'main..feat' }));
+  writeFileSync(join(dir, '.gitattributes'), '*.js binary\n');
+  assert.deepEqual(check(), ['debug-leftover']);
+  git(dir, 'checkout', '-q', '--orphan', 'empty');
+  assert.deepEqual(check(), ['debug-leftover']);
+});
+
+test('--path in a range skips the message of a commit that touches no selected file (#275)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feat');
+  mkdirSync(join(dir, 'a'));
+  mkdirSync(join(dir, 'b'));
+  commitFile(dir, 'a/one.js', 'const a = 1;\n', 'feat: supercharge one');
+  commitFile(dir, 'b/two.js', 'const b = 1;\n', 'feat: supercharge two');
+  git(dir, 'checkout', '-q', 'main');
+  const result = runCheck({ cwd: dir, mode: 'branch', ref: 'main..feat', paths: ['a'] });
+  assert.equal(result.files, 1);
+  assert.deepEqual(ruleIds(result), ['buzzword']);
+});
+
+test('invalid ranges throw SlopCheckError (#275)', (t) => {
+  const dir = makeRepo(t);
+  for (const ref of ['main..', '..main', 'main....main', 'a..b..c', 'main..missing', 'missing..main']) {
+    assert.throws(() => runCheck({ cwd: dir, mode: 'branch', ref }), SlopCheckError, ref);
+  }
 });

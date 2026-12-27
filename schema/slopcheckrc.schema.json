@@ -177,6 +177,14 @@
           ],
           "description": "Placeholder value left in real code."
         },
+        "secret-fallback": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "description": "Secret read from the environment with a public literal fallback."
+        },
         "restating-comment": {
           "type": "string",
           "enum": [

@@ -75,6 +75,7 @@ then run `slop-check`.
 npx @tisankan/slop-check --all       # every tracked file
 npx @tisankan/slop-check --staged    # staged changes, for a git hook
 npx @tisankan/slop-check develop     # compare with another base
+npx @tisankan/slop-check main..feat  # check a commit range without checking out feat
 ```
 
 ## What's your repo's slop score?
@@ -201,6 +202,7 @@ invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 | `chat-reply-markdown` | medium | `Certainly! Here is the updated README:`, `I hope this helps!` in a Markdown line, outside code fences |
 | `disclaimer-comment` | medium | `// In a real application you would ...` |
 | `placeholder-value` | medium | `'your-api-key-here'`, `YOUR_API_KEY`, `REPLACE_ME`, and Markdown template blanks |
+| `secret-fallback` | medium | `process.env.JWT_SECRET \|\| 'secret'`, `os.environ.get('SECRET_KEY', 'x')`, `ENV.fetch('API_TOKEN', 'x')` in JS, TS, Python and Ruby |
 | `restating-comment` | low | `// get user by id` above `getUserById(id)` |
 | `emoji-in-code` | low | Emoji in log calls and at the start of comments |
 | `buzzword` | low | Brochure phrases in comments, docs and commit messages |
@@ -221,7 +223,7 @@ slop-check checks these languages and file types:
 | `#` | Python, Ruby, Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform, R, Perl, Elixir, Julia, Dockerfile, Containerfile, Makefile (.mk) |
 | `--` | SQL, Lua, Haskell |
 | Text | Markdown, MDX and plain text (buzzwords, plus template placeholders and chat replies (`chat-reply-markdown`) in Markdown) |
-| Code cells | Jupyter notebooks (`.ipynb`, CLI `--all` and `--staged`) |
+| Code cells | Jupyter notebooks (`.ipynb`, CLI only) |
 
 In HTML, Vue and Svelte files, a `<script>` block is read as JavaScript (TypeScript with
 `lang="ts"`) and a `<style>` block as CSS (SCSS or Less with `lang="scss"` or `lang="less"`).
@@ -242,12 +244,14 @@ Ruby checks also cover `Rakefile`, `Gemfile`, `.rake`, `.gemspec` and `.ru`
 files, and PHP checks also cover `.phtml` templates. Files in other languages
 are skipped.
 
-For Jupyter notebooks (`.ipynb`), the CLI checks code cells with `--all` or `--staged`
-(including runs scoped with `--path`). It uses the kernel language, defaulting to
-Python if none is recorded. Text, Markdown and `--json` reports use one-based cell
-and cell-local line numbers. `slop-check-ignore-file` in any code cell counts for the whole notebook. Markdown, cell output, and notebook metadata are not
-linted, and no cell is executed. The same 1 MiB source-file limit applies to notebooks.
-Branch and stdin diffs, the GitHub Action, and SARIF and GitLab reports do not check notebooks.
+For Jupyter notebooks (`.ipynb`), the CLI checks every code cell with `--all` or `--staged`, and only
+the code cells whose source changed when it checks a branch or a range. A notebook that was renamed and
+run again in the same change can count as new. `--path` works in all of them.
+It uses the kernel language, defaulting to Python if none is recorded. Text, Markdown and `--json`
+reports use one-based cell and cell-local line numbers. `slop-check-ignore-file` in any code cell counts
+for the whole notebook. Markdown, cell output, and notebook metadata are not linted, and no cell is
+executed. The same 1 MiB source-file limit applies to notebooks.
+Stdin diffs, the GitHub Action, and SARIF and GitLab reports do not check notebooks.
 
 ## Quiet on human code
 
@@ -535,6 +539,7 @@ and the wrapper) avoids that.
 
 ```text
 slop-check [base]          check the current branch against base
+slop-check <A>..<B>        check the commits from the merge base of A and B up to B
   --staged                 check staged changes only
   --commit-msg <file>      check a commit message file (for a commit-msg hook)
   --all                    check every tracked file
@@ -547,6 +552,7 @@ slop-check [base]          check the current branch against base
   --format <name>          print a report in gitlab, sarif or markdown format
   --max-score <n>          exit 1 if the score is above n
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
+  --exit-zero              report failed limits but exit 0
   --ignore <glob>          skip paths matching glob (repeatable)
   --path <path>            check only this file or folder, or a glob (repeatable)
   --list-rules             print every rule with its weight and status (supports --json)
@@ -580,10 +586,16 @@ is at or above `high`, `medium` or `low`, whatever the score. A large pull
 request can hold one empty `catch` and still score under any limit a team
 picks; `--fail-on high` catches that case, and leaves the low rules alone.
 
+A range such as `main..feat` works without checking out `feat`. `main...feat` means the same. The files,
+the markers in them and `.gitattributes` (with Git 2.41 or later) are read from `feat`, but `.slopcheckrc.json` is read from
+the working tree.
+
 Exit codes: `0` done, `1` score above `--max-score` or a finding at or above `--fail-on`, `2` usage, git error, or a broken `.slopcheckrc.json`.
+Use `--exit-zero` to turn exit 1 into 0 for one run. The report still shows which
+limits failed, `passed` stays `false` in JSON, and errors still exit 2.
 
 `--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, skippedLarge, addedLines, findings }`,
-and `baselined`, the number of hidden findings, when a baseline is read.
+`baselined`, the number of hidden findings, when a baseline is read, and `range` when you give one.
 `maxScore` is the active score limit (`number` or `null`), `failOn` is the active severity
 level (`"high"`, `"medium"`, `"low"` or `null`), and `passed` is `true` when the score does
 not exceed `maxScore` and no finding is at or above `failOn`. Each finding has `rule`, `weight`, `message`, and either `file`
@@ -781,8 +793,9 @@ Thank you to everyone who has made slop-check better:
 [lklk](https://github.com/cxi09l),
 [Volkan Tuncay](https://github.com/volkan-creator),
 [Siyan Zhao](https://github.com/loaff123),
-[Aiden](https://github.com/k48561276-a11y) and
-[stefanraito](https://github.com/stefanraito).
+[Aiden](https://github.com/k48561276-a11y),
+[stefanraito](https://github.com/stefanraito) and
+[Blazze](https://github.com/blazze-dev).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.

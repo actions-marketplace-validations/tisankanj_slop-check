@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { enabledRules, loadConfig } from '../src/config.js';
-import { findRepoRoot, SlopCheckError } from '../src/git.js';
+import { findRepoRoot, parseRange, SlopCheckError } from '../src/git.js';
 import { formatGitlab, formatJson, formatMarkdown, formatSarif, formatText } from '../src/report.js';
 import { RULES } from '../src/rules.js';
 import { runCheck } from '../src/run.js';
@@ -14,6 +14,7 @@ Checks the lines your branch added for leftovers of unreviewed AI output.
 
   slop-check               check the current branch against main
   slop-check <base>        check the current branch against <base>
+  slop-check <A>..<B>      check commits from merge base of <A> and <B> up to <B>
 
 Options:
   --staged                 check staged changes only
@@ -28,6 +29,7 @@ Options:
   --format <name>          print a report in gitlab, sarif or markdown format
   --max-score <n>          exit 1 if the score is above n
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
+  --exit-zero              report failed limits but exit 0
   --ignore <glob>          skip paths matching glob (repeatable)
   --path <path>            check only this file or folder, or a glob (repeatable)
   --list-rules             print every rule with its weight and status (supports --json)
@@ -52,6 +54,7 @@ const OPTIONS = {
   format: { type: 'string' },
   'max-score': { type: 'string' },
   'fail-on': { type: 'string' },
+  'exit-zero': { type: 'boolean' },
   ignore: { type: 'string', multiple: true },
   path: { type: 'string', multiple: true },
   'list-rules': { type: 'boolean' },
@@ -272,6 +275,8 @@ function main() {
     throw new SlopCheckError('a base only works without --staged or --all');
   } else if (positionals.length > 1) {
     throw new SlopCheckError('give at most one base. Run slop-check --help.');
+  } else if (positionals.length === 1) {
+    parseRange(positionals[0]);
   }
   if (flags.format !== undefined && flags.format !== 'gitlab' && flags.format !== 'sarif' && flags.format !== 'markdown') {
     throw new SlopCheckError(`unknown --format "${flags.format}". Use --format gitlab, --format sarif or --format markdown.`);
@@ -361,7 +366,7 @@ function main() {
     process.stdout.write(formatText(result, { color, maxScore, passed, scoreLimitHit }));
   }
 
-  return passed ? 0 : 1;
+  return passed || flags['exit-zero'] ? 0 : 1;
 }
 
 // The reader of a pipe (`| head`, `| grep -m1`) closing early is the reader

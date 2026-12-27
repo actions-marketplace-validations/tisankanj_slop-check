@@ -11,6 +11,18 @@ const aliases = {
   typescript: 'ts',
 };
 
+// The code cells of `cells` that are not in `baseCells`. Only the source is compared: outputs and
+// execution counts change on every run. A copy of a cell counts as new.
+export function changedCells(cells, baseCells) {
+  const source = (cell) => cell.lines.map((line) => line.text).join('\n');
+  const known = baseCells.map(source);
+  return cells.filter((cell) => {
+    const index = known.indexOf(source(cell));
+    if (index !== -1) known.splice(index, 1);
+    return index === -1;
+  });
+}
+
 export function readNotebook(path, lines) {
   let notebook;
   try {

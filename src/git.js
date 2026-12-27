@@ -33,7 +33,8 @@ export function git(args, cwd, input) {
     // says why, and only then is the message safe to print: it does not hold the command line.
     const detail = (stderr || (error.code ? error.message : '')).split('\n')[0];
     const message = detail ? `: ${detail}` : '';
-    throw new SlopCheckError(`git ${args[0]} failed${message}`, { cause: error });
+    const command = args.find((arg) => !arg.startsWith('-'));
+    throw new SlopCheckError(`git ${command} failed${message}`, { cause: error });
   }
 }
 
@@ -56,14 +57,28 @@ export function linguistIgnoredPaths(root, paths, revision) {
     fields = git(['check-attr', ...from, '-z', '--stdin', 'linguist-generated', 'linguist-vendored'],
       root, paths.join('\0') + '\0').split('\0');
   } catch (error) {
-    // Older Git cannot read attributes from HEAD. Check the files rather than trust a different snapshot.
-    if (revision === 'HEAD' && error.cause?.status === 129) return skipped;
+    // Older Git cannot read attributes from a commit revision. Check the files rather than trust a different snapshot.
+    if (revision && revision !== ':0' && error.cause?.status === 129) return skipped;
     throw error;
   }
   for (let i = 0; i + 2 < fields.length; i += 3) {
     if (fields[i + 2] === 'set' || fields[i + 2] === 'true') skipped.add(fields[i]);
   }
   return skipped;
+}
+
+export function parseRange(ref) {
+  if (!ref || !ref.includes('..')) {
+    return null;
+  }
+  const separator = ref.includes('...') ? '...' : '..';
+  const index = ref.indexOf(separator);
+  const base = ref.slice(0, index);
+  const head = ref.slice(index + separator.length);
+  if (!base || !head || base.includes('..') || head.includes('..') || head.startsWith('.')) {
+    throw new SlopCheckError(`invalid range "${ref}". Use <base>..<head> or <base>...<head>.`);
+  }
+  return { base, head, raw: ref };
 }
 
 export function findRepoRoot(cwd) {
@@ -74,6 +89,12 @@ export function requireCommits(cwd) {
   if (!refExists(cwd, 'HEAD')) {
     throw new SlopCheckError('this repository has no commits yet');
   }
+}
+
+// The commit a branch, a tag or `HEAD` points at. `git diff main docs` fails when `docs` is a
+// folder too, and a commit id cannot be mistaken for a path.
+export function commitSha(cwd, ref) {
+  return git(['rev-parse', '--verify', `${ref}^{commit}`], cwd).trim();
 }
 
 export function commitExists(cwd, sha) {
@@ -99,15 +120,15 @@ export function isShallowRepository(cwd) {
 }
 
 // merge-base fails in a shallow clone when history stops before the fork point.
-function mergeBase(cwd, ref) {
+function mergeBase(cwd, ref, head = 'HEAD') {
   try {
-    return git(['merge-base', 'HEAD', ref], cwd).trim();
+    return git(['merge-base', head, ref], cwd).trim();
   } catch (error) {
     if (isShallowRepository(cwd)) {
       throw new SlopCheckError(SHALLOW_HINT);
     }
     if (error.cause?.status === 1 && !String(error.cause.stderr ?? '').trim()) {
-      throw new SlopCheckError(`HEAD and "${ref}" share no history. Choose another base or use --all.`);
+      throw new SlopCheckError(`${head} and "${ref}" share no history. Choose another base or use --all.`);
     }
     throw error;
   }
@@ -130,8 +151,8 @@ export function defaultBaseRef(cwd) {
   return null;
 }
 
-// Returns { sha, name } for the merge base, or null when HEAD is the base itself.
-export function findBase(cwd, ref) {
+// Returns { sha, name } for the merge base, or null when `head` is the base itself.
+export function findBase(cwd, ref, head = 'HEAD') {
   const name = ref || defaultBaseRef(cwd);
   if (!name) {
     return null;
@@ -139,9 +160,11 @@ export function findBase(cwd, ref) {
   if (!refExists(cwd, name)) {
     throw new SlopCheckError(`unknown base "${name}"`);
   }
-  const sha = mergeBase(cwd, name);
-  const head = git(['rev-parse', 'HEAD'], cwd).trim();
-  if (sha === head) {
+  if (head !== 'HEAD' && !refExists(cwd, head)) {
+    throw new SlopCheckError(`unknown target "${head}"`);
+  }
+  const sha = mergeBase(cwd, name, head);
+  if (sha === commitSha(cwd, head)) {
     return null;
   }
   return { sha, name };
@@ -161,16 +184,29 @@ export function getDiffText(cwd, options) {
   if (options.mode === 'staged') {
     return git(['diff', '--cached', ...DIFF_OPTIONS], cwd);
   }
+  if (options.head && !options.base) {
+    return '';
+  }
+  const target = options.head || 'HEAD';
+  if (options.head) {
+    // A `binary` or `-diff` mark hides a file from the diff, so the marks come from the range too.
+    try {
+      return git([`--attr-source=${target}`, 'diff', options.base, target, ...DIFF_OPTIONS], cwd);
+    } catch (error) {
+      // Git older than 2.41 only reads the marks in the working tree.
+      if (error.cause?.status !== 129) throw error;
+    }
+  }
   // With one revision git compares it with the files on disk, with two it compares commits.
-  const revisions = options.committedOnly ? [options.base || 'HEAD', 'HEAD'] : [options.base || 'HEAD'];
+  const revisions = options.committedOnly || options.head ? [options.base || target, target] : [options.base || 'HEAD'];
   return git(['diff', ...revisions, ...DIFF_OPTIONS], cwd);
 }
 
-export function getCommits(cwd, base) {
+export function getCommits(cwd, base, head = 'HEAD') {
   if (!base) {
     return [];
   }
-  const output = git(['log', '--no-merges', '--format=%H%x00%B%x1e', `${base}..HEAD`], cwd);
+  const output = git(['log', '--no-merges', '--format=%H%x00%B%x1e', `${base}..${head}`], cwd);
   const commits = [];
   for (const entry of output.split('\x1e')) {
     const [sha, message] = entry.trim().split('\x00');
@@ -260,11 +296,11 @@ export function readCommitMessage(filePath, label = filePath, commentPrefix = '#
   return stripCommitComments(raw, commentPrefix);
 }
 
-// The paths every commit in `base..HEAD` changed, for a `--path` filter to skip a commit that
+// The paths every commit in `base..head` changed, for a `--path` filter to skip a commit that
 // touches nothing it selects. One git call for the branch, NUL-delimited so a quoted name stays
 // whole, and without rename detection so the old side of a rename counts too.
-export function getCommitFiles(cwd, base) {
-  const output = git(['log', '--no-merges', '--no-renames', '--name-only', '-z', '--format=%x1e%H', `${base}..HEAD`], cwd);
+export function getCommitFiles(cwd, base, head = 'HEAD') {
+  const output = git(['log', '--no-merges', '--no-renames', '--name-only', '-z', '--format=%x1e%H', `${base}..${head}`], cwd);
   const filesBySha = new Map();
   for (const entry of output.split('\x1e')) {
     const end = entry.indexOf('\0');
@@ -285,7 +321,7 @@ function isBinary(buffer) {
 // Reads a whole file, or null when there is nothing to read. With a revision (`HEAD`, or `:0`
 // for the staged copy) it reads that copy, not the one on disk. A file that exists but cannot
 // be read is an error, so `--all` never leaves it out of the score without a word.
-export function readSourceLines(cwd, path, revision = null) {
+export function readSourceLines(cwd, path, revision = null, maxBytes = MAX_FILE_BYTES) {
   let text;
   if (revision) {
     try {
@@ -294,7 +330,7 @@ export function readSourceLines(cwd, path, revision = null) {
       // Only context for the changed lines: without it they are read on their own.
       return null;
     }
-    if (Buffer.byteLength(text) > MAX_FILE_BYTES || text.slice(0, 8000).includes('\0')) {
+    if (Buffer.byteLength(text) > maxBytes || text.slice(0, 8000).includes('\0')) {
       return null;
     }
   } else {
@@ -306,7 +342,7 @@ export function readSourceLines(cwd, path, revision = null) {
       // Tracked but deleted in the working tree: nothing to read.
       return null;
     }
-    if (!stats.isFile() || stats.size > MAX_FILE_BYTES) {
+    if (!stats.isFile() || stats.size > maxBytes) {
       return null;
     }
     const buffer = readFileSync(fullPath);
@@ -318,15 +354,29 @@ export function readSourceLines(cwd, path, revision = null) {
   return text.split('\n').map((line, index) => ({ number: index + 1, text: line.replace(/\r$/, '') }));
 }
 
+// The files a branch added or changed, each with the path it had at the base (null for a new file).
+export function getBranchPaths(cwd, base, revision) {
+  const revisions = revision ? [base || revision, revision] : [base || 'HEAD'];
+  const fields = git(['diff', ...revisions, '--name-status', '--find-renames', '--diff-filter=AMR', '-z'], cwd).split('\0');
+  const files = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const status = fields[i][0];
+    const basePath = status === 'A' ? null : fields[i + 1];
+    if (status === 'R') i += 1;
+    files.push({ path: fields[i + 1], basePath });
+  }
+  return files;
+}
+
 // A whole-file check also needs staged paths whose diff only removed lines.
 export function getStagedPaths(cwd) {
   return git(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], cwd).split('\0').filter(Boolean);
 }
 
-export function isOverSizeLimit(cwd, path, staged = false) {
+export function isOverSizeLimit(cwd, path, revision = null) {
   try {
-    if (staged) {
-      return Number(git(['cat-file', '-s', `:0:${path}`], cwd)) > MAX_FILE_BYTES;
+    if (revision) {
+      return Number(git(['cat-file', '-s', `${revision}:${path}`], cwd)) > MAX_FILE_BYTES;
     }
     const stats = lstatSync(join(cwd, path));
     return stats.isFile() && stats.size > MAX_FILE_BYTES;
