@@ -144,9 +144,12 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 | `github-token` | `github.token` | Token used for the comment. |
 
 Outputs: `score`, `findings` (the number of findings), `label` (for example
-`Mostly human`) and, when `sarif-file` is set, `sarif-file` (the absolute path of the report). Give the step an `id`, such as `id: slop`, to read them in later
-steps as `${{ steps.slop.outputs.score }}`. Pull requests from forks get a
-read-only token, so they get the job summary but no comment.
+`Mostly human`) and, when `sarif-file` is set, `sarif-file` (the absolute path of the report).
+Since v1.9.0: `high`, `medium` and `low` (the number of findings of each level) and `passed`
+(`true` or `false`, after `max-score` and `fail-on`). Give the step an `id`, such as `id: slop`, to
+read them in later steps as `${{ steps.slop.outputs.score }}`. A later step runs after a failed check only
+with a condition such as `if: always() && steps.slop.outputs.high > 0`. After a usage or Git error the outputs
+are empty. Pull requests from forks get a read-only token, so they get the job summary but no comment.
 
 On `push`, a branch other than the default branch is compared with its merge base with
 the default branch, so every push scores the whole branch, not only the new commits.
@@ -279,9 +282,11 @@ also why AI credit lines in commits are off by default: many teams require them.
 
 Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A broken config (bad JSON, a non-object, or an invalid `baseline`, `maxScore` or `failOn`) is a usage error: slop-check exits `2` instead of running with defaults. Unknown keys, unknown rule names, and a wrong type for `rules`, `ignore` or `overrides` only give a warning.
 
+Run `slop-check --init` to create a starter file in the repository root. It never replaces an existing one.
+
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.8.0/schema/slopcheckrc.schema.json",
+  "$schema": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.9.0/schema/slopcheckrc.schema.json",
   "rules": { "em-dash": "on", "restating-comment": "off" },
   "ignore": ["docs/legacy/**", "**/*.generated.ts"],
   "overrides": [
@@ -314,6 +319,11 @@ matching entry wins over the top-level `rules`. Commit messages have no path, so
 On the command line, `--ignore <glob>` adds a pattern on top of this list. Repeat
 it to add more: `npx @tisankan/slop-check --ignore docs --ignore "**/*.generated.ts"`.
 
+To use other settings for one run, name another file: `slop-check --all --config ci/strict.json`. The path is
+read from the folder you run the command in. The file is read in place of the `.slopcheckrc.json` in the root, and
+the two are not merged. Its globs and its `baseline` path stay relative to the repository root. A missing file is a
+usage error. `--list-rules --config <file>` shows which rules the file turns on. Needs v1.9.0 or later.
+
 Files over 1 MiB are skipped in `--all` and untracked scans, and the report names how many.
 Dependencies, build output, lockfiles, minified files and generated code (`*.pb.go`, `*_pb2.py`, `*_pb2_grpc.py`, `*.g.dart`, `*.freezed.dart`, `*.pb.dart`, `*.pbenum.dart`, `*.pbgrpc.dart`, `*.pbjson.dart`) are skipped already.
 Files that `.gitattributes` marks `linguist-generated` or `linguist-vendored` (bare or `=true`) are skipped as well. `=false` on a narrower pattern takes a file back out of that mark, but not out of the built-in list above. `--stdin` does not read `.gitattributes`. In the GitHub Action a pull request check needs Git 2.40 or later for this; with an older Git the marked files are still checked.
@@ -323,6 +333,20 @@ Add `slop-check-ignore` anywhere on a line to skip that line, or list rule ids a
 Put `slop-check-ignore-next-line` on the line above to skip only the next line, or list rule ids after it (`slop-check-ignore-next-line empty-catch`) to skip only those rules on the next line.
 Add `slop-check-ignore-file` anywhere in a file to skip the whole file, or wrap a section in `slop-check-ignore-start` and `slop-check-ignore-end` to skip the lines between them. They all work in branch, `--staged` and `--all` mode, and the file and block markers read a rule list the same way: `slop-check-ignore-file empty-catch, debug-leftover` skips only those two rules in the file, and `slop-check-ignore-start empty-catch` skips only that rule down to the matching `slop-check-ignore-end`.
 A next-line, file or block marker must start a line or follow a comment opener (`//`, `/*`, `*`, `#`, `--`, `<!--`), so prose that only names it does nothing, and `slop-check-ignore-startup` is not a marker. A longer string that holds a comment opener and then the marker still counts. Blocks do not nest: a second `-start` inside a block does nothing, and the first `-end` closes the block. A `-start` with no `-end` skips the rest of the file. The markers are read from the whole file, so a marker on an unchanged line counts; with `--stdin` only the diff's added lines are seen. When a file is skipped and nothing else is left to check, the report says how many files the marker skipped.
+
+A marker stays behind when the line it was for is fixed, and can hide a new finding one day. `slop-check --all --report-unused-ignores`
+lists every marker that hides no finding, and in a list of rule ids the ids that hide none. It prints the list with `--quiet` too:
+
+```text
+Unused slop-check-ignore markers and rule ids:
+  src/u.js:2  slop-check-ignore-next-line empty-catch
+```
+
+You can delete every marker on the list without a new finding. When two markers hide the same finding, neither is on it,
+and markers that share a line are on it only when all of them can go.
+The list does not change the score or the exit code, and `--json` has it in `unusedIgnores`. An id of a rule that is off is left
+out. A plain `slop-check-ignore` in the middle of a sentence is left out too, since it may be prose that names the marker. The
+flag needs `--all`: a diff shows only some of the lines, so it cannot tell. Needs v1.9.0 or later.
 
 ## Check only new findings in an existing codebase
 
@@ -395,6 +419,9 @@ The commit-msg hook should print its findings
 and refuse the commit. The pre-commit hook likewise refuses a commit when
 the staged diff exceeds its score limit.
 
+Each clean commit prints a short report. To keep it silent, add `--quiet` to both hooks (needs v1.9.0 or later;
+older versions stop with exit `2`, which blocks the commit).
+
 ## pre-commit framework
 
 To use slop-check with the [pre-commit](https://pre-commit.com) framework, add this to `.pre-commit-config.yaml`:
@@ -402,7 +429,7 @@ To use slop-check with the [pre-commit](https://pre-commit.com) framework, add t
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.8.0
+    rev: v1.9.0
     hooks:
       - id: slop-check
         args: [--max-score, '30']
@@ -430,7 +457,7 @@ findings without a score limit, set `verbose: true` on the hook:
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.8.0
+    rev: v1.9.0
     hooks:
       - id: slop-check
         verbose: true
@@ -545,17 +572,21 @@ slop-check <A>..<B>        check the commits from the merge base of A and B up t
   --all                    check every tracked file
   --baseline <file>        with --all, hide findings recorded in a baseline
   --update-baseline <file> with --all, save the current findings as a baseline
+  --report-unused-ignores  with --all, list slop-check-ignore markers that hide nothing
   --no-untracked           skip untracked files in branch mode
   --stdin                  read a unified diff from standard input
+  --quiet                  print nothing when there are no findings
   --json                   print JSON instead of text
   --badge                  print a README badge for this score
-  --format <name>          print a report in gitlab, sarif or markdown format
+  --format <name>          print a report in gitlab, github, sarif or markdown format
   --max-score <n>          exit 1 if the score is above n
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
   --exit-zero              report failed limits but exit 0
+  --config <file>          read this config file, not .slopcheckrc.json in the root
   --ignore <glob>          skip paths matching glob (repeatable)
   --path <path>            check only this file or folder, or a glob (repeatable)
   --list-rules             print every rule with its weight and status (supports --json)
+  --init                   create a starter .slopcheckrc.json in the repository root
   --explain <rule>         explain a rule with examples
   --no-color               disable colour (also set by NO_COLOR)
                            Non-empty FORCE_COLOR enables colour in pipes
@@ -581,25 +612,41 @@ folders. `*` and `**` work as in `ignore` (`--path 'packages/*/src'`). That give
 monorepo its own score and its own `--max-score`. When the paths select no file to check, for example a
 package the branch did not touch, slop-check says so on stderr and exits `0`.
 
+`--quiet` prints nothing when a run has no findings, for example in a Git hook. Findings print as usual, and
+warnings and errors stay on stderr. It cannot be combined with `--json`, `--badge` or `--format`.
+
 `--fail-on <level>` (or `failOn` in the config) fails the run when any finding
 is at or above `high`, `medium` or `low`, whatever the score. A large pull
 request can hold one empty `catch` and still score under any limit a team
 picks; `--fail-on high` catches that case, and leaves the low rules alone.
 
 A range such as `main..feat` works without checking out `feat`. `main...feat` means the same. The files,
-the markers in them and `.gitattributes` (with Git 2.41 or later) are read from `feat`, but `.slopcheckrc.json` is read from
+the markers in them and `.gitattributes` (with Git 2.41 or later) are read from `feat`, but the config file is read from
 the working tree.
 
-Exit codes: `0` done, `1` score above `--max-score` or a finding at or above `--fail-on`, `2` usage, git error, or a broken `.slopcheckrc.json`.
+Exit codes: `0` done, `1` score above `--max-score` or a finding at or above `--fail-on`, `2` usage, git error, or a broken config file.
 Use `--exit-zero` to turn exit 1 into 0 for one run. The report still shows which
 limits failed, `passed` stays `false` in JSON, and errors still exit 2.
 
 `--json` prints `{ score, label, maxScore, failOn, passed, base, mode, files, skippedLarge, addedLines, findings }`,
-`baselined`, the number of hidden findings, when a baseline is read, and `range` when you give one.
+`baselined`, the number of hidden findings, when a baseline is read, `unusedIgnores` with `--report-unused-ignores`, and `range` when you give one.
 `maxScore` is the active score limit (`number` or `null`), `failOn` is the active severity
 level (`"high"`, `"medium"`, `"low"` or `null`), and `passed` is `true` when the score does
 not exceed `maxScore` and no finding is at or above `failOn`. Each finding has `rule`, `weight`, `message`, and either `file`
 and `line` or `commit`.
+
+## GitHub Actions annotations
+
+`--format github` prints the same annotations as the [Action](#github-action-check-every-pull-request), for a workflow that runs slop-check
+in a step of its own:
+
+```yaml
+- run: npx @tisankan/slop-check origin/main --format github --fail-on high
+```
+
+High findings are errors, medium ones warnings and low ones notices. GitHub shows only a few per step, so it prints
+at most 8 high, 10 medium and 10 low ones, and one line says how many were left out. Findings in commit messages and
+notebooks have no line in a file, so they are not in this output. With no file findings it prints nothing. Needs v1.9.0 or later.
 
 ## GitLab Code Quality report
 
@@ -794,8 +841,11 @@ Thank you to everyone who has made slop-check better:
 [Volkan Tuncay](https://github.com/volkan-creator),
 [Siyan Zhao](https://github.com/loaff123),
 [Aiden](https://github.com/k48561276-a11y),
-[stefanraito](https://github.com/stefanraito) and
-[Blazze](https://github.com/blazze-dev).
+[stefanraito](https://github.com/stefanraito),
+[Blazze](https://github.com/blazze-dev),
+[Anay Shivhare](https://github.com/anaydev29),
+[ff66ccff](https://github.com/ff66ccff) and
+[Amaan Shaikh](https://github.com/Amaann190).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.

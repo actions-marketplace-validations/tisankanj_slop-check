@@ -1318,3 +1318,128 @@ test('invalid ranges throw SlopCheckError (#275)', (t) => {
     assert.throws(() => runCheck({ cwd: dir, mode: 'branch', ref }), SlopCheckError, ref);
   }
 });
+
+function unusedIgnores(t, lines, { path = 'app.js', config } = {}) {
+  const dir = makeRepo(t);
+  if (config) writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify(config));
+  commitFile(dir, path, Array.isArray(lines) ? `${lines.join('\n')}\n` : lines);
+  const plain = runCheck({ cwd: dir, mode: 'all' });
+  const { unusedIgnores: unused, ...result } = runCheck({ cwd: dir, mode: 'all', reportUnusedIgnores: true });
+  assert.deepEqual(result, plain);
+  return unused.map(({ cell, line, marker, rules }) => [...(cell ? [cell] : []), line, marker.replace('slop-check-ignore', ''), ...rules]);
+}
+
+test('an ignore marker is unused when it hides no finding (#386)', (t) => {
+  assert.deepEqual(unusedIgnores(t, [
+    'debugger; // slop-check-ignore',
+    'save(); // slop-check-ignore',
+    '// slop-check-ignore-next-line',
+    'debugger;',
+    '// slop-check-ignore-next-line',
+    'save();',
+    '// slop-check-ignore-start',
+    'debugger;',
+    '// slop-check-ignore-end',
+    '// slop-check-ignore-start',
+    'save();',
+    '// slop-check-ignore-end',
+    'debugger;',
+  ]), [[2, ''], [5, '-next-line'], [10, '-start']]);
+});
+
+test('a marker that is needed once its own comment is gone is not unused (#386)', (t) => {
+  const lines = ['debugger; // slop-check-ignore', 'debugger; /* slop-check-ignore debug-leftover */'];
+  assert.deepEqual(unusedIgnores(t, lines), []);
+  assert.deepEqual(unusedIgnores(t, ['debugger;', 'debugger; // left on purpose']), []);
+});
+
+test('a marker that explains an empty handler above it is not unused (#386)', (t) => {
+  const python = ['try:', '    save()', 'except Exception:', '    pass  # slop-check-ignore'];
+  assert.deepEqual(unusedIgnores(t, python, { path: 'a.py' }), []);
+  assert.deepEqual(unusedIgnores(t, [...python.slice(0, 3), '    log()  # slop-check-ignore'], { path: 'a.py' }), [[4, '']]);
+  assert.deepEqual(unusedIgnores(t, ['try { save(); } catch (e) {', '  // slop-check-ignore', '}']), []);
+  const ruby = ['begin', '  save', 'rescue', '  # slop-check-ignore empty-catch', 'end'];
+  assert.deepEqual(unusedIgnores(t, ruby, { path: 'a.rb' }), []);
+});
+
+test('deleting every marker on the unused list adds no finding (#386)', (t) => {
+  const emptyCatch = ['try { save(); } catch (e) {', '  // slop-check-ignore', '}'];
+  // The ids name another rule, but the comment is what keeps the handler from being empty.
+  assert.deepEqual(unusedIgnores(t, [emptyCatch[0], '  // slop-check-ignore debug-leftover', '}']), []);
+  // A file or block marker for another rule does not cover the finding.
+  assert.deepEqual(unusedIgnores(t, ['// slop-check-ignore-file em-dash', ...emptyCatch]), []);
+  assert.deepEqual(unusedIgnores(t, ['// slop-check-ignore-start debug-leftover', ...emptyCatch, '// slop-check-ignore-end']), [[1, '-start', 'debug-leftover']]);
+  // The finding can be below the marker.
+  assert.deepEqual(unusedIgnores(t, ['def test_a():', '    # slop-check-ignore', '    assert True'], { path: 'test_a.py' }), []);
+  // Code behind the comment stays, and markers that share a line are listed together or not at all.
+  assert.deepEqual(unusedIgnores(t, ['--[[ slop-check-ignore ]] -- ... rest of the code'], { path: 'b.lua' }), []);
+  assert.deepEqual(unusedIgnores(t, [
+    'debugger; /* slop-check-ignore-next-line */ /* slop-check-ignore-start type-escape */',
+    '/* slop-check-ignore-start empty-catch */',
+    'debugger; /* slop-check-ignore-next-line placeholder-code */',
+  ]), [[2, '-start', 'empty-catch'], [3, '-next-line', 'placeholder-code']]);
+  // A marker that opens or closes a block comment leaves the rest of the comment closed.
+  assert.deepEqual(unusedIgnores(t, ['/**', ' * slop-check-ignore-file empty-catch */', 'debugger; // slop-check-ignore']), [[2, '-file', 'empty-catch']]);
+  assert.deepEqual(unusedIgnores(t, ['/** slop-check-ignore-next-line */', 'save();', 'debugger; // slop-check-ignore']), [[1, '-next-line']]);
+});
+
+test('a list of rule ids names the ids that hide nothing (#386)', (t) => {
+  assert.deepEqual(unusedIgnores(t, [
+    'debugger; // slop-check-ignore debug-leftover, empty-catch',
+    '// slop-check-ignore-next-line empty-catch debug-leftover',
+    'console.debug(1);',
+    '// slop-check-ignore-start empty-catch',
+    'debugger;',
+    '// slop-check-ignore-end',
+  ]), [[1, '', 'empty-catch'], [2, '-next-line', 'empty-catch'], [4, '-start', 'empty-catch']]);
+});
+
+test('a file marker is unused when the file has nothing to hide (#386)', (t) => {
+  assert.deepEqual(unusedIgnores(t, ['// slop-check-ignore-file', 'save();']), [[1, '-file']]);
+  assert.deepEqual(unusedIgnores(t, ['// slop-check-ignore-file', 'debugger;']), []);
+  assert.deepEqual(
+    unusedIgnores(t, ['// slop-check-ignore-file debug-leftover empty-catch', 'debugger;']),
+    [[1, '-file', 'empty-catch']],
+  );
+});
+
+test('a finding under two ignore markers counts for both, and a start inside a block for none (#386)', (t) => {
+  assert.deepEqual(unusedIgnores(t, [
+    '// slop-check-ignore-start',
+    '// slop-check-ignore-start',
+    'debugger; // slop-check-ignore debug-leftover',
+    '// slop-check-ignore-end',
+    'debugger; // slop-check-ignore-start',
+  ]), [[2, '-start']]);
+});
+
+test('an id of a rule that is off is not reported as unused (#386)', (t) => {
+  const lines = ['save(); // slop-check-ignore em-dash', 'save(); // slop-check-ignore empty-catch, em-dash'];
+  assert.deepEqual(unusedIgnores(t, lines), [[2, '', 'empty-catch']]);
+  const overrides = [{ files: ['app.js'], rules: { 'em-dash': 'on', 'empty-catch': 'off' } }];
+  assert.deepEqual(unusedIgnores(t, lines, { config: { overrides } }), [[1, '', 'em-dash'], [2, '', 'em-dash']]);
+});
+
+test('prose that names an ignore marker is not reported as unused (#386)', (t) => {
+  assert.deepEqual(unusedIgnores(t, [
+    'Add `slop-check-ignore` to a line, or `slop-check-ignore-next-line` above it.',
+    'Wrap it in slop-check-ignore-start and slop-check-ignore-end.',
+    '<!-- slop-check-ignore buzzword -->',
+  ], { path: 'notes.md' }), [[3, '', 'buzzword']]);
+});
+
+test('unused ignore markers in a notebook name the cell (#386)', (t) => {
+  const cell = (source) => ({ cell_type: 'code', source });
+  const content = JSON.stringify({ cells: [
+    cell('# slop-check-ignore-file empty-catch, debug-leftover\nx = 1'),
+    cell('breakpoint()\ny = 2  # slop-check-ignore'),
+  ] });
+  const dir = makeRepo(t);
+  commitFile(dir, 'a.ipynb', content);
+  const result = runCheck({ cwd: dir, mode: 'all', notebooks: true, reportUnusedIgnores: true });
+  assert.deepEqual(result.findings, []);
+  assert.deepEqual(result.unusedIgnores, [
+    { file: 'a.ipynb', cell: 1, line: 1, marker: 'slop-check-ignore-file', rules: ['empty-catch'] },
+    { file: 'a.ipynb', cell: 2, line: 2, marker: 'slop-check-ignore', rules: [] },
+  ]);
+});

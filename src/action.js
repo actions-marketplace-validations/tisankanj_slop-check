@@ -6,15 +6,11 @@ import { appendFileSync, constants, lstatSync, readFileSync, realpathSync, statS
 import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import { loadConfig } from './config.js';
 import { commitExists, findRepoRoot, headContains, isShallowRepository, SlopCheckError } from './git.js';
-import { formatMarkdown, formatSarif, formatText } from './report.js';
+import { countSeverities, docsUrl, escapeMessage, formatAnnotations, formatMarkdown, formatSarif, formatText } from './report.js';
 import { runCheck } from './run.js';
 
 const MARKER = '<!-- slop-check -->';
-const REPO_URL = 'https://github.com/tisankanj/slop-check';
 const ZERO_SHA = '0'.repeat(40);
-// GitHub shows 10 annotations per level per step. Reserve two errors for max-score and fail-on.
-const ANNOTATION_LIMITS = { high: 8, medium: 10, low: 10 };
-const ANNOTATION_COMMANDS = { high: 'error', medium: 'warning', low: 'notice' };
 const API_TIMEOUT_MS = 10000;
 
 function parseBooleanInput(raw) {
@@ -36,23 +32,6 @@ function parseScopeInput(raw) {
     return 'diff';
   }
   return normalized === 'all' ? 'all' : null;
-}
-
-function severity(finding) {
-  return finding.weight >= 5 ? 'high' : finding.weight >= 3 ? 'medium' : 'low';
-}
-
-// The worst finding in the run, or null when nothing was flagged.
-function worstSeverity(findings) {
-  let worst = null;
-  const ranks = { low: 1, medium: 2, high: 3 };
-  for (const finding of findings) {
-    const level = severity(finding);
-    if (worst === null || ranks[level] > ranks[worst]) {
-      worst = level;
-    }
-  }
-  return worst;
 }
 
 function readInputs(env) {
@@ -180,63 +159,6 @@ function pickBase(eventName, event, root) {
 function writeLog(text) {
   const token = randomUUID();
   process.stdout.write(`::stop-commands::${token}\n${text}::${token}::\n`);
-}
-
-function escapeMessage(value) {
-  return String(value)
-    .replaceAll('%', '%25')
-    .replaceAll('\r', '%0D')
-    .replaceAll('\n', '%0A');
-}
-
-function escapeProperty(value) {
-  return escapeMessage(value)
-    .replaceAll(':', '%3A')
-    .replaceAll(',', '%2C');
-}
-
-function byWeightThenLocation(a, b) {
-  if (a.weight !== b.weight) {
-    return b.weight - a.weight;
-  }
-  if (a.file !== b.file) {
-    return a.file < b.file ? -1 : 1;
-  }
-  return a.line - b.line;
-}
-
-let cachedDocsUrl;
-
-function docsUrl() {
-  if (!cachedDocsUrl) {
-    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-    cachedDocsUrl = `${REPO_URL}/blob/v${version}/docs/rules.md`;
-  }
-  return cachedDocsUrl;
-}
-
-function ruleDocUrl(rule) {
-  return `${docsUrl()}#${encodeURIComponent(rule)}`;
-}
-
-export function formatAnnotations(findings) {
-  const fileFindings = findings.filter((finding) => finding.file && Number.isInteger(finding.line));
-  fileFindings.sort(byWeightThenLocation);
-  const lines = [];
-  const remaining = { ...ANNOTATION_LIMITS };
-  for (const finding of fileFindings) {
-    const level = severity(finding);
-    if (remaining[level] === 0) continue;
-    remaining[level] -= 1;
-    const file = escapeProperty(finding.file);
-    const title = escapeProperty(finding.rule);
-    const message = escapeMessage(`${finding.message} ${ruleDocUrl(finding.rule)}`);
-    lines.push(`::${ANNOTATION_COMMANDS[level]} file=${file},line=${finding.line},title=${title}::${message}`);
-  }
-  if (lines.length < fileFindings.length) {
-    lines.push(`slop-check: Annotated ${lines.length} of ${fileFindings.length} file findings. See the job summary for the rest.`);
-  }
-  return lines;
 }
 
 function writeAnnotations(findings) {
@@ -491,11 +413,6 @@ export async function runAction({ env, fetchFn, cwd }) {
   if (env.GITHUB_STEP_SUMMARY) {
     appendFileSync(env.GITHUB_STEP_SUMMARY, report);
   }
-  if (env.GITHUB_OUTPUT) {
-    const outputs = [`score=${result.score}`, `findings=${result.findings.length}`, `label=${result.label}`];
-    if (sarifFile) outputs.push(`sarif-file=${sarifFile}`);
-    appendFileSync(env.GITHUB_OUTPUT, `${outputs.join('\n')}\n`);
-  }
 
   const prNumber = event.pull_request ? event.pull_request.number : null;
   if (inputs.comment && prNumber && inputs.token) {
@@ -521,13 +438,33 @@ export async function runAction({ env, fetchFn, cwd }) {
   }
 
   const failOn = inputs.failOn ?? config.failOn;
-  const worst = worstSeverity(result.findings);
-  const ranks = { low: 1, medium: 2, high: 3 };
-  const failOnHit = failOn !== null && worst !== null && ranks[worst] >= ranks[failOn];
+  const counts = countSeverities(result.findings);
+  const worst = counts.high > 0 ? 'high' : counts.medium > 0 ? 'medium' : counts.low > 0 ? 'low' : null;
+  const findingsAtOrAbove = {
+    high: counts.high,
+    medium: counts.high + counts.medium,
+    low: result.findings.length,
+  };
+  const failOnHit = failOn !== null && findingsAtOrAbove[failOn] > 0;
   if (failOnHit) {
     process.stdout.write(`::error::A ${worst} finding is at or above fail-on ${failOn}.\n`);
   }
 
-  return { score: result.score, failed: scoreFailed || failOnHit };
+  const passed = !scoreFailed && !failOnHit;
+  if (env.GITHUB_OUTPUT) {
+    const outputs = [
+      `score=${result.score}`,
+      `findings=${result.findings.length}`,
+      `label=${result.label}`,
+      `high=${counts.high}`,
+      `medium=${counts.medium}`,
+      `low=${counts.low}`,
+      `passed=${passed}`,
+    ];
+    if (sarifFile) outputs.push(`sarif-file=${sarifFile}`);
+    appendFileSync(env.GITHUB_OUTPUT, `${outputs.join('\n')}\n`);
+  }
+
+  return { score: result.score, failed: !passed };
 }
 

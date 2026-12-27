@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { isBaselinePath } from './baseline.js';
 import { RULES } from './rules.js';
 
-const CONFIG_FILE = '.slopcheckrc.json';
+export const CONFIG_FILE = '.slopcheckrc.json';
 
 export const KNOWN_KEYS = ['rules', 'ignore', 'overrides', 'maxScore', 'failOn', 'baseline'];
 // Allowed so a config can point at schema/slopcheckrc.schema.json for editor completion.
@@ -212,21 +212,21 @@ function warnUnsupportedGlobs(patterns, warnings, location) {
   }
 }
 
-function readOverrides(rawOverrides, knownIds, warnings) {
+function readOverrides(rawOverrides, knownIds, warnings, name) {
   if (rawOverrides === undefined) {
     return [];
   }
   if (!Array.isArray(rawOverrides)) {
-    warnings.push(`"overrides" in ${CONFIG_FILE} must be a list of override entries`);
+    warnings.push(`"overrides" in ${name} must be a list of override entries`);
     return [];
   }
 
   const overrides = [];
   for (let i = 0; i < rawOverrides.length; i += 1) {
     const entry = rawOverrides[i];
-    const location = `overrides[${i}] of ${CONFIG_FILE}`;
+    const location = `overrides[${i}] of ${name}`;
     if (!isPlainObject(entry)) {
-      warnings.push(`overrides[${i}] in ${CONFIG_FILE} must be an object`);
+      warnings.push(`overrides[${i}] in ${name} must be an object`);
       continue;
     }
 
@@ -263,40 +263,46 @@ function readOverrides(rawOverrides, knownIds, warnings) {
   return overrides;
 }
 
-export function loadConfig(rootDir) {
-  const config = { rules: {}, ignore: [], overrides: [], maxScore: null, failOn: null, warnings: [], errors: [] };
-  const path = join(rootDir, CONFIG_FILE);
-  if (!existsSync(path)) {
-    return config;
-  }
+function defaultConfig() {
+  return { rules: {}, ignore: [], overrides: [], maxScore: null, failOn: null, warnings: [], errors: [] };
+}
 
+export function loadConfig(rootDir) {
+  const path = join(rootDir, CONFIG_FILE);
+  return existsSync(path) ? loadConfigFile(path, CONFIG_FILE) : defaultConfig();
+}
+
+// Reads one config file. A missing file is an error here, since the caller asked for it by
+// name. `name` is what errors and warnings call the file.
+export function loadConfigFile(path, name) {
+  const config = defaultConfig();
   let raw;
   try {
     const content = readFileSync(path, 'utf8');
     raw = JSON.parse(content.replace(/^\uFEFF/, ''));
   } catch (error) {
-    config.errors.push(`could not read ${CONFIG_FILE}: ${error.message}`);
+    config.errors.push(`could not read ${name}: ${error.message}`);
     return config;
   }
 
   if (!isPlainObject(raw)) {
-    config.errors.push(`${CONFIG_FILE} must hold a JSON object`);
+    config.errors.push(`${name} must hold a JSON object`);
     return config;
   }
   for (const key of Object.keys(raw)) {
     if (!KNOWN_KEYS.includes(key) && !ALLOWED_KEYS.includes(key)) {
       const suggestion = suggestKey(key);
       const hint = suggestion ? `. Did you mean "${suggestion}"?` : '';
-      config.warnings.push(`unknown key "${key}" in ${CONFIG_FILE}${hint}`);
+      config.warnings.push(`unknown key "${key}" in ${name}${hint}`);
     }
   }
 
   const knownIds = RULES.map((rule) => rule.id);
   if (raw.rules !== undefined) {
     if (!isPlainObject(raw.rules)) {
-      config.warnings.push(`"rules" in ${CONFIG_FILE} must be an object such as { "em-dash": "on" }`);
+      config.warnings.push(`"rules" in ${name} must be an object such as { "em-dash": "on" }`);
     } else {
-      config.rules = readRules(raw.rules, knownIds, config.warnings, CONFIG_FILE);
+      config.rules = readRules(raw.rules, knownIds, config.warnings, name);
     }
   }
 
@@ -304,19 +310,19 @@ export function loadConfig(rootDir) {
     const isList = Array.isArray(raw.ignore) && raw.ignore.every((item) => typeof item === 'string');
     if (isList) {
       config.ignore = raw.ignore;
-      warnUnsupportedGlobs(raw.ignore, config.warnings, CONFIG_FILE);
+      warnUnsupportedGlobs(raw.ignore, config.warnings, name);
     } else {
-      config.warnings.push(`"ignore" in ${CONFIG_FILE} must be a list of patterns`);
+      config.warnings.push(`"ignore" in ${name} must be a list of patterns`);
     }
   }
 
-  config.overrides = readOverrides(raw.overrides, knownIds, config.warnings);
+  config.overrides = readOverrides(raw.overrides, knownIds, config.warnings, name);
 
   if (raw.failOn !== undefined) {
     if (typeof raw.failOn === 'string' && ['high', 'medium', 'low'].includes(raw.failOn)) {
       config.failOn = raw.failOn;
     } else {
-      config.errors.push(`"failOn" in ${CONFIG_FILE} must be "high", "medium" or "low"`);
+      config.errors.push(`"failOn" in ${name} must be "high", "medium" or "low"`);
     }
   }
 
@@ -324,7 +330,7 @@ export function loadConfig(rootDir) {
     if (isBaselinePath(raw.baseline)) {
       config.baseline = raw.baseline;
     } else {
-      config.errors.push(`"baseline" in ${CONFIG_FILE} must be a relative path inside the repository`);
+      config.errors.push(`"baseline" in ${name} must be a relative path inside the repository`);
     }
   }
 
@@ -332,7 +338,7 @@ export function loadConfig(rootDir) {
     if (Number.isInteger(raw.maxScore) && raw.maxScore >= 0 && raw.maxScore <= 100) {
       config.maxScore = raw.maxScore;
     } else {
-      config.errors.push(`"maxScore" in ${CONFIG_FILE} must be a whole number from 0 to 100`);
+      config.errors.push(`"maxScore" in ${name} must be a whole number from 0 to 100`);
     }
   }
 

@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { formatAnnotations, runAction } from '../src/action.js';
+import { runAction } from '../src/action.js';
+import { formatAnnotations } from '../src/report.js';
 import { runCheck } from '../src/run.js';
 import { commitFile, git, makeDirtyBranch, makeTempDir } from './helpers.js';
 
@@ -62,7 +63,7 @@ test('pull_request uses the PR base sha and writes summary and output', async (t
   assert.match(summary, /Slop score: 25\/100/);
   assert.match(summary, /empty-catch/);
   assert.ok(summary.includes(baseSha.slice(0, 7)));
-  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\n');
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\nhigh=1\nmedium=0\nlow=0\npassed=true\n');
   assert.equal(existsSync(join(repo, 'slop.sarif')), false);
 });
 
@@ -195,6 +196,10 @@ test('the findings output counts every finding', async (t) => {
   const output = readFileSync(env.GITHUB_OUTPUT, 'utf8');
   assert.match(output, /^findings=2$/m);
   assert.match(output, /^label=.+$/m);
+  assert.match(output, /^high=1$/m);
+  assert.match(output, /^medium=1$/m);
+  assert.match(output, /^low=0$/m);
+  assert.match(output, /^passed=true$/m);
 });
 
 test('creates a marked comment when none exists', async (t) => {
@@ -333,6 +338,11 @@ test('a score above max-score fails', async (t) => {
   const { repo, env } = setup(t, { inputs: { 'INPUT_MAX-SCORE': '10', INPUT_COMMENT: 'false' } });
   const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
   assert.deepEqual(result, { score: 25, failed: true });
+  const output = readFileSync(env.GITHUB_OUTPUT, 'utf8');
+  assert.match(output, /^high=1$/m);
+  assert.match(output, /^medium=0$/m);
+  assert.match(output, /^low=0$/m);
+  assert.match(output, /^passed=false$/m);
 });
 
 test('push with an all-zero before falls back to the default base', async (t) => {
@@ -357,6 +367,7 @@ test('a missing base commit fails with a clear error', async (t) => {
   }
   assert.equal(result.failed, true);
   assert.match(lines.join(''), /::error::.*fetch-depth: 0/);
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), '');
 });
 
 function targetEvent(baseSha, headSha) {
@@ -420,6 +431,7 @@ test('an invalid max-score fails with a clear error', async (t) => {
   }
   assert.equal(result.failed, true);
   assert.match(lines.join(''), /::error::.*max-score must be a whole number from 0 to 100/);
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), '');
 });
 
 test('a hex or exponent max-score fails with a clear error', async (t) => {
@@ -577,7 +589,7 @@ test('the action entry runs even when its path goes through a symlink', (t) => {
     env: { ...process.env, ...env, GITHUB_WORKSPACE: repo },
     encoding: 'utf8',
   });
-  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\n');
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\nhigh=1\nmedium=0\nlow=0\npassed=true\n');
 });
 
 for (const scenario of ['found', 'missing', 'rate limited', 'foreign host', 'cycle', 'repository id path']) {
@@ -840,7 +852,7 @@ test('merge_group uses merge_group.base_sha even without a main or master branch
   assert.match(summary, /Slop score: 25\/100/);
   assert.match(summary, /empty-catch/);
   assert.ok(summary.includes(baseSha.slice(0, 7)));
-  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\n');
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\nhigh=1\nmedium=0\nlow=0\npassed=true\n');
 });
 
 test('merge_group with a missing base_sha fails with the fetch-depth hint (#50)', async (t) => {
@@ -1101,6 +1113,11 @@ test('fail-on fails the job on a high finding even when the score is under max-s
   assert.deepEqual(result, { score: 25, failed: true });
   assert.match(output, /::error::A high finding is at or above fail-on high\./);
   assert.doesNotMatch(output, /is above max-score/);
+  const actionOutput = readFileSync(env.GITHUB_OUTPUT, 'utf8');
+  assert.match(actionOutput, /^high=1$/m);
+  assert.match(actionOutput, /^medium=0$/m);
+  assert.match(actionOutput, /^low=0$/m);
+  assert.match(actionOutput, /^passed=false$/m);
 });
 
 test('fail-on passes when no finding reaches the level, and an unknown level fails with exit 2', async (t) => {
@@ -1123,7 +1140,7 @@ test('an untracked file a workflow step wrote is not scored as part of the pull 
   assert.deepEqual(result, { score: 25, failed: false });
   const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
   assert.doesNotMatch(summary, /build-output\.js/);
-  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\n');
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'score=25\nfindings=1\nlabel=Needs a once-over\nhigh=1\nmedium=0\nlow=0\npassed=true\n');
 });
 
 test('an uncommitted edit to a tracked file from an earlier step is not scored (#247)', async (t) => {

@@ -1,9 +1,11 @@
 // Prints a result as text for people or as JSON for scripts.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { RULES } from './rules.js';
 import { badgeMarkdown } from './score.js';
 
 const RULES_BY_ID = new Map(RULES.map((rule) => [rule.id, rule]));
+const REPO_URL = 'https://github.com/tisankanj/slop-check';
 
 const RULE_COLUMN = 24;
 const COLORS = { bold: 1, dim: 2, red: 31, green: 32, yellow: 33 };
@@ -46,25 +48,40 @@ function byFileThenLine(a, b) {
   return (a.cell ?? 0) - (b.cell ?? 0) || a.line - b.line;
 }
 
-export function countBySeverity(findings) {
-  let high = 0;
-  let medium = 0;
-  let low = 0;
+export function severityOf(finding) {
+  return finding.weight >= 5 ? 'high' : finding.weight >= 3 ? 'medium' : 'low';
+}
+
+export function countSeverities(findings) {
+  const counts = { high: 0, medium: 0, low: 0 };
   for (const finding of findings) {
-    if (finding.weight >= 5) {
-      high += 1;
-    } else if (finding.weight >= 3) {
-      medium += 1;
-    } else {
-      low += 1;
-    }
+    counts[severityOf(finding)] += 1;
   }
-  return `${high} high, ${medium} medium, ${low} low.`;
+  return counts;
+}
+
+function formatSeverityCounts(counts) {
+  return `${counts.high} high, ${counts.medium} medium, ${counts.low} low.`;
+}
+
+export function countBySeverity(findings) {
+  return formatSeverityCounts(countSeverities(findings));
 }
 
 function baselineNote(result) {
   if (result.baselined === undefined) return [];
   return [`Baseline hid ${result.baselined} ${result.baselined === 1 ? 'finding' : 'findings'}.`];
+}
+
+// The list `--report-unused-ignores` asks for. Empty when the run did not ask.
+export function formatUnusedIgnores(result) {
+  if (!result.unusedIgnores) return [];
+  if (result.unusedIgnores.length === 0) return ['No unused slop-check-ignore markers.'];
+  const rows = result.unusedIgnores.map(({ file, cell, line, marker, rules }) => {
+    const place = cell ? `${file} cell ${cell}, line ${line}` : `${file}:${line}`;
+    return `  ${[place, '', marker, ...rules].join(' ')}`;
+  });
+  return ['Unused slop-check-ignore markers and rule ids:', ...rows];
 }
 
 export function formatText(result, options) {
@@ -90,6 +107,7 @@ export function formatText(result, options) {
     if (result.skippedLarge > 0) {
       out.push(`${result.skippedLarge} ${result.skippedLarge === 1 ? 'file' : 'files'} skipped: over 1 MiB.`);
     }
+    out.push(...formatUnusedIgnores(result));
     out.push('');
     return out.join('\n');
   }
@@ -139,8 +157,73 @@ export function formatText(result, options) {
   if (options.maxScore != null && overLimit) {
     out.push(paint(`Score ${result.score} is above the limit of ${options.maxScore}.`, 'red', useColor));
   }
+  out.push(...formatUnusedIgnores(result));
   out.push('');
   return out.join('\n');
+}
+
+// GitHub shows 10 annotations per level per step. Two errors are kept free, because the Action
+// also prints one for max-score and one for fail-on.
+const ANNOTATION_LIMITS = { high: 8, medium: 10, low: 10 };
+const ANNOTATION_COMMANDS = { high: 'error', medium: 'warning', low: 'notice' };
+
+export function escapeMessage(value) {
+  return String(value)
+    .replaceAll('%', '%25')
+    .replaceAll('\r', '%0D')
+    .replaceAll('\n', '%0A');
+}
+
+function escapeProperty(value) {
+  return escapeMessage(value)
+    .replaceAll(':', '%3A')
+    .replaceAll(',', '%2C');
+}
+
+function byWeightThenLocation(a, b) {
+  if (a.weight !== b.weight) {
+    return b.weight - a.weight;
+  }
+  if (a.file !== b.file) {
+    return a.file < b.file ? -1 : 1;
+  }
+  return a.line - b.line;
+}
+
+let cachedDocsUrl;
+
+export function docsUrl() {
+  if (!cachedDocsUrl) {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    cachedDocsUrl = `${REPO_URL}/blob/v${version}/docs/rules.md`;
+  }
+  return cachedDocsUrl;
+}
+
+function ruleDocUrl(rule) {
+  return `${docsUrl()}#${encodeURIComponent(rule)}`;
+}
+
+// The Action and `--format github` print the same lines. Only `restHint`, the text about the findings
+// that were left out, differs, since the command line has no job summary.
+export function formatAnnotations(findings, restHint = 'See the job summary for the rest.') {
+  const fileFindings = findings.filter((finding) => finding.file && Number.isInteger(finding.line));
+  fileFindings.sort(byWeightThenLocation);
+  const lines = [];
+  const remaining = { ...ANNOTATION_LIMITS };
+  for (const finding of fileFindings) {
+    const level = severityOf(finding);
+    if (remaining[level] === 0) continue;
+    remaining[level] -= 1;
+    const file = escapeProperty(finding.file);
+    const title = escapeProperty(finding.rule);
+    const message = escapeMessage(`${finding.message} ${ruleDocUrl(finding.rule)}`);
+    lines.push(`::${ANNOTATION_COMMANDS[level]} file=${file},line=${finding.line},title=${title}::${message}`);
+  }
+  if (lines.length < fileFindings.length) {
+    lines.push(`slop-check: Annotated ${lines.length} of ${fileFindings.length} file findings. ${restHint}`);
+  }
+  return lines;
 }
 
 const GITLAB_SEVERITY = [
@@ -172,7 +255,6 @@ export function formatGitlab(result) {
 }
 
 const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
-const REPO_URL = 'https://github.com/tisankanj/slop-check';
 
 // A SARIF `uri` is a URI reference, so a space or `#` in a file name is encoded. The slashes stay.
 function sarifUri(path) {
@@ -252,6 +334,7 @@ export function formatJson(result, options = {}) {
     files: result.files,
     skippedLarge: result.skippedLarge ?? 0,
     baselined: result.baselined,
+    unusedIgnores: result.unusedIgnores,
     addedLines: result.addedLines,
     findings: result.findings,
   };

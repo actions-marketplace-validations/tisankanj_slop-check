@@ -3,7 +3,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { openBaseline, openRepoBaseline } from './baseline.js';
-import { checkCommit, checkFile, ignoredRulesForFile, MAX_LINE_LENGTH } from './check.js';
+import { checkCommit, checkFile, findUnusedIgnores, ignoredRulesForFile, MAX_LINE_LENGTH } from './check.js';
 import { tracksMultilineStrings } from './comments.js';
 import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
 import { parseDiff } from './diff.js';
@@ -251,6 +251,11 @@ export function runCheck(options) {
   });
 
   const hasOverrides = Boolean(config.overrides?.length);
+  const unusedIgnores = options.reportUnusedIgnores ? [] : null;
+  const collectUnusedIgnores = (path, parts) => {
+    const rules = hasOverrides ? enabledRules(config, path) : enabled;
+    unusedIgnores.push(...findUnusedIgnores(parts, rules).map((marker) => ({ file: path, ...marker })));
+  };
   const findings = [];
   const checkedFiles = [];
   const notebookWarnings = [];
@@ -263,6 +268,7 @@ export function runCheck(options) {
         continue;
       }
       const fileEnabled = hasOverrides ? enabledRules(config, file.path) : enabled;
+      if (unusedIgnores) collectUnusedIgnores(file.path, notebook.files);
       const allLines = notebook.files.flatMap((cell) => cell.lines);
       // A file marker in one cell counts for the whole notebook, as it does for a source file.
       const ignored = ignoredRulesForFile(allLines);
@@ -287,6 +293,7 @@ export function runCheck(options) {
     if (options.mode !== 'all' && !isStdin) {
       wholeFile = revision ? readAtRevision(file.path) : readSourceLines(root, file.path);
     }
+    if (unusedIgnores) collectUnusedIgnores(file.path, [{ ...file, fenceKnown: true }]);
     if (ignoredRulesForFile(wholeFile || file.lines) === 'all') {
       ignoredFiles += 1;
       continue;
@@ -320,6 +327,7 @@ export function runCheck(options) {
     files: checkedFiles.length,
     skippedLarge: scanStats.skippedLarge,
     ...(baseline && options.updateBaseline === undefined && { baselined: baseline.hidden }),
+    ...(unusedIgnores && { unusedIgnores }),
     ignoredFiles,
     notebookWarnings,
     addedLines,

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { matchGlob, loadConfig, enabledRules, isIgnored, KNOWN_KEYS, ALLOWED_KEYS } from '../src/config.js';
+import { matchGlob, loadConfig, loadConfigFile, enabledRules, isIgnored, KNOWN_KEYS, ALLOWED_KEYS } from '../src/config.js';
 import { RULES } from '../src/rules.js';
 import { makeTempDir } from './helpers.js';
 
@@ -347,6 +347,34 @@ test('config warns about unsupported ignore and override globs', (t) => {
   assert.ok(warnings[0].includes('{src,lib}/**'));
   assert.ok(warnings[1].includes('!keep/**'));
   assert.ok(warnings[2].includes('src/{a,b}.js'));
+});
+
+test('loadConfigFile reads any file and names it in every problem', (t) => {
+  const path = join(dirWithConfig(t), 'strict.json');
+  writeFileSync(path, JSON.stringify({
+    rules: { nope: 'off' },
+    ignore: ['{a,b}.js'],
+    overrides: [1, { files: [], rules: { 'em-dash': 'maybe' } }],
+    maxScore: 101,
+    failOn: 'severe',
+    baseline: '../known.json',
+    colour: 'red',
+  }));
+  const { warnings, errors } = loadConfigFile(path, 'ci/strict.json');
+  assert.equal(warnings.length, 6);
+  assert.equal(errors.length, 3);
+  for (const problem of [...warnings, ...errors]) {
+    assert.match(problem, / (?:in|of) ci\/strict\.json/);
+  }
+
+  writeFileSync(path, '[]');
+  assert.deepEqual(loadConfigFile(path, 'ci/strict.json').errors, ['ci/strict.json must hold a JSON object']);
+});
+
+test('loadConfigFile reports a missing file as an error', (t) => {
+  const { errors } = loadConfigFile(join(dirWithConfig(t), 'missing.json'), 'missing.json');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^could not read missing\.json: ENOENT/);
 });
 
 test('config does not warn about [ and ], which match themselves', (t) => {
