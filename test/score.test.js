@@ -68,3 +68,15 @@ test('badgeMarkdown links to the repo', () => {
     '[![slop score](https://img.shields.io/badge/slop_score-7-green)](https://github.com/tisankanj/slop-check)',
   );
 });
+
+test('warn findings do not count toward points or score (#283)', () => {
+  const warn = { ...finding('empty-catch', 5, 'a.js'), level: 'warn' };
+  const emWarn = { ...finding('em-dash', 1, 'a.md'), level: 'warn' };
+  assert.deepEqual(scoreFindings([warn, emWarn], 20), {
+    score: 0, points: 0, label: 'Hand-written', color: 'brightgreen',
+  });
+  const real = finding('debug-leftover', 3, 'a.js');
+  assert.deepEqual(scoreFindings([warn, real], 100), {
+    score: 3, points: 3, label: 'Mostly human', color: 'green',
+  });
+});

@@ -145,11 +145,17 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 
 Outputs: `score`, `findings` (the number of findings), `label` (for example
 `Mostly human`) and, when `sarif-file` is set, `sarif-file` (the absolute path of the report).
-Since v1.9.0: `high`, `medium` and `low` (the number of findings of each level) and `passed`
+Since v1.9.0: `high`, `medium` and `low` (the number of findings of each level, without `"warn"` rules) and `passed`
 (`true` or `false`, after `max-score` and `fail-on`). Give the step an `id`, such as `id: slop`, to
 read them in later steps as `${{ steps.slop.outputs.score }}`. A later step runs after a failed check only
 with a condition such as `if: always() && steps.slop.outputs.high > 0`. After a usage or Git error the outputs
 are empty. Pull requests from forks get a read-only token, so they get the job summary but no comment.
+
+If a self-hosted runner needs an HTTP proxy, set `HTTP_PROXY`/`HTTPS_PROXY` as
+appropriate, and set `NODE_USE_ENV_PROXY: '1'` in the slop-check step's `env`.
+The Action runs on Node.js 24; its `fetch` only uses those proxy variables when
+that setting is enabled. Comment failures still leave the report in the job
+summary and do not change the score or severity gates.
 
 On `push`, a branch other than the default branch is compared with its merge base with
 the default branch, so every push scores the whole branch, not only the new commits.
@@ -197,7 +203,7 @@ invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 | `placeholder-code` | high | `// ... existing code ...`, `// code unchanged`, `// TODO: implement`, Kotlin `TODO()` and C# `throw new NotImplementedException()` outside test files |
 | `placeholder-test` | medium | `expect(true).toBe(true)`, `it('...', () => {})`, `assert True`, `def test_x(): pass` |
 | `catch-rethrow` | medium | A catch block that only rethrows |
-| `debug-leftover` | medium | `debugger`, `console.log('user:', user)`, `breakpoint()`, `dbg!`, `binding.pry`, `var_dump()`, `print(f"{x=}")` |
+| `debug-leftover` | medium | `debugger`, `console.log('user:', user)`, `breakpoint()`, `ipdb.set_trace()`, `dbg!`, `binding.pry`, `binding.break`, `var_dump()`, `print(f"{x=}")` |
 | `type-escape` | medium | `as any`, `: any`, `@ts-ignore`, bare `# type: ignore` |
 | `lint-escape` | low | Bare `eslint-disable`, `# noqa`, `# pylint: disable=all`, `//nolint`, `@SuppressWarnings("all")`, `#pragma warning disable`, `# rubocop:disable all`, `// swiftlint:disable all`, `# mypy: ignore-errors`, `#![allow(warnings)]`, `#[allow(clippy::all)]` |
 | `change-history-comment` | medium | `// Updated to use ...`, `// Added error handling` |
@@ -205,11 +211,12 @@ invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 | `chat-reply-markdown` | medium | `Certainly! Here is the updated README:`, `I hope this helps!` in a Markdown line, outside code fences |
 | `disclaimer-comment` | medium | `// In a real application you would ...`, `// This is a placeholder` outside tests |
 | `placeholder-value` | medium | `'your-api-key-here'`, `YOUR_API_KEY`, `REPLACE_ME`, and Markdown template blanks |
-| `secret-fallback` | medium | `process.env.JWT_SECRET \|\| 'secret'`, `os.environ.get('SECRET_KEY', 'x')`, `ENV.fetch('API_TOKEN', 'x')` in JS, TS, Python and Ruby |
+| `secret-fallback` | medium | `process.env.JWT_SECRET \|\| 'secret'`, `os.environ.get('SECRET_KEY', 'x')`, `ENV.fetch('API_TOKEN', 'x')` in JS, TS, Vue, Svelte, Python and Ruby |
 | `restating-comment` | low | `// get user by id` above `getUserById(id)` |
 | `emoji-in-code` | low | Emoji in log calls and at the start of comments |
 | `buzzword` | low | Brochure phrases in comments, docs and commit messages |
 | `em-dash` | low | The em dash character. **Off by default.** |
+| `chat-reply-commit` | medium | Chat replies such as `Here's a commit message` or `I hope this helps!` at the start of a commit message line |
 | `ai-attribution` | high | Tool credit lines in commits. **Off by default.** |
 
 Every rule, with bad and good examples: [docs/rules.md](docs/rules.md).
@@ -220,10 +227,10 @@ slop-check checks these languages and file types:
 
 | Comment style | Languages |
 | --- | --- |
-| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, Objective-C and Objective-C++ (.m, .mm), C#, PHP (also `#`, except `#[Attribute]`), Groovy, Zig, Solidity, SCSS, Less |
+| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, Objective-C and Objective-C++ (.m, .mm), C#, PHP (also `#`, except `#[Attribute]`), Groovy (including `Jenkinsfile`), Zig, Solidity, SCSS, Less |
 | `/* */` | CSS |
 | `<!-- -->`, plus `<script>` and `<style>` blocks | HTML, Vue, Svelte |
-| `#` | Python, Ruby, Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform, R, Perl, Elixir, Julia, Dockerfile, Containerfile, Makefile (.mk) |
+| `#` | Python, Ruby (including the build files below), Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform (also `//` and `/* */`), R, Perl, Elixir, Julia, Dockerfile, Containerfile, Makefile (.mk) |
 | `--` | SQL (also `/* */`, except `/*+ */` hints), Lua, Haskell |
 | Text | Markdown, MDX and plain text (buzzwords, plus template placeholders and chat replies (`chat-reply-markdown`) in Markdown) |
 | Code cells | Jupyter notebooks (`.ipynb`, CLI only) |
@@ -240,10 +247,11 @@ A few rules need to understand the code itself. `empty-catch` knows
 empty handlers on discarded promise chains in JavaScript and TypeScript,
 Python `except`, Go `if err != nil {}`, Ruby `rescue`, and broad PowerShell and
 Swift `catch` blocks. `type-escape` covers TypeScript and Python. `debug-leftover` also knows Rust `dbg!`, Ruby
-`binding.pry`, `binding.irb` and `byebug`, PHP `var_dump`, `dd` and `dump`, and
-Python `print(f"{x=}")` and `print("here")`. It also flags plain print calls
-with debug-only messages in Java, Go, C#, Kotlin, Ruby, Rust and PHP.
-Ruby checks also cover `Rakefile`, `Gemfile`, `.rake`, `.gemspec` and `.ru`
+`binding.pry`, `binding.irb`, `binding.break`, `binding.b` and `byebug`, PHP `var_dump`, `dd` and `dump`, and
+Python `pdb.set_trace()`, `ipdb.set_trace()`, `pudb.set_trace()`, `print(f"{x=}")` and `print("here")`.
+It also flags plain print calls with debug-only messages in Java, Go, C#, Kotlin, Ruby, Rust and PHP.
+Ruby checks also cover `Rakefile`, `Gemfile`, `Vagrantfile`, `Podfile`, `Fastfile`,
+`Appfile`, `Brewfile`, `Guardfile`, `.rake`, `.gemspec` and `.ru`
 files, and PHP checks also cover `.phtml` templates. Files in other languages
 are skipped.
 
@@ -301,6 +309,12 @@ Run `slop-check --init` to create a starter file in the repository root. It neve
 The `$schema` line is optional. It gives completion and typo warnings in editors that read JSON
 Schema, and it works from v1.6.0 on.
 
+Each rule in `rules` or `overrides` accepts `"on"`, `"off"` or `"warn"`. Setting a rule to
+`"warn"` keeps it running and reports its findings (marked `[warn]` in text, `"level": "warn"` in
+JSON, `note` in SARIF, `info` in GitLab, and `::notice` in GitHub Actions), without counting them
+toward the score, `--max-score` or `--fail-on`. In the Action, the same holds for `max-score` and
+`fail-on`, and `comment: on-findings` still posts a comment for a warning. `"warn"` needs v1.11.0 or later.
+
 `ignore` supports `**`, `*` and `?` glob patterns. You can use folder names such as
 `docs` or `docs/` to ignore a folder and its contents at any depth, or explicit
 patterns such as `./docs/**` and `/docs/**`. `/docs/` and `./docs/` match only the
@@ -310,7 +324,7 @@ and leading negation are not supported and produce a warning in config patterns.
 `[` and `]` match themselves, so a route folder such as `app/[slug]/**` works as
 written, but `[abc]` ranges are not supported.
 
-`overrides` turns rules `"on"` or `"off"` for matching paths without ignoring the
+`overrides` sets rules to `"on"`, `"off"` or `"warn"` for matching paths without ignoring the
 rest of the rules on those files. Each entry takes `files` (using the same glob
 patterns as `ignore`) and `rules`. Later entries win over earlier ones, and every
 matching entry wins over the top-level `rules`. Commit messages have no path, so
@@ -454,7 +468,7 @@ To check commit messages too, add the `slop-check-commit-msg` hook under `hooks`
 Run `pre-commit install --hook-type commit-msg` so pre-commit also runs the
 `slop-check-commit-msg` hook on commit messages (it skips Git comment lines,
 respecting `core.commentChar` and `core.commentString`, and checks commit rules
-such as `buzzword` and, when enabled, `ai-attribution`).
+such as `chat-reply-commit`, `buzzword` and, when enabled, `ai-attribution`).
 
 The `slop-check` hook checks the staged diff itself, so it does not need filenames passed by pre-commit.
 With these arguments, each hook blocks the commit when the score exceeds its limit. Without a
@@ -641,7 +655,8 @@ or path order.
 
 The score, severity counts, exit codes and clean report stay the same. With `--stats --json`, you get the
 full `findings` list plus `stats.rules` (each with `rule`, `findings`, `files`) and `stats.files` (each with
-`file`, `findings`, `points`). Both arrays are empty on a clean run. Use `--stats` with text or JSON only.
+`file`, `findings`, `points`). A rule set to `"warn"` also has `warnings`, and the table shows the count after
+its name. Both arrays are empty on a clean run. Use `--stats` with text or JSON only.
 Needs v1.10.0 or later.
 
 `--fail-on <level>` (or `failOn` in the config) fails the run when any finding
@@ -663,6 +678,7 @@ limits failed, `passed` stays `false` in JSON, and errors still exit 2.
 level (`"high"`, `"medium"`, `"low"` or `null`), and `passed` is `true` when the score does
 not exceed `maxScore` and no finding is at or above `failOn`. Each finding has `rule`, `weight`, `severity` (`"high"`, `"medium"` or `"low"`),
 `message`, and either `file` and `line` or `commit`. `severity` needs v1.10.0 or later.
+A finding of a rule set to `"warn"` also has `level: "warn"`.
 
 ## GitHub Actions annotations
 
@@ -694,17 +710,26 @@ that moves to another line gets a new fingerprint.
 ```yaml
 slop-check:
   image: node:20
+  rules:
+    # GitLab compares a merge request with the last report of its target branch, so the job also runs
+    # on the default branch and on protected branches, such as a release branch.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"
   script:
-    # GitLab checks out only the pipeline's branch, so fetch the default branch and its history.
-    - git fetch --quiet origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
+    # In a merge request, compare with its target branch; otherwise with the default branch.
+    - BASE="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
+    # GitLab checks out only the pipeline's branch, so fetch the base branch and the history.
+    - git fetch --quiet origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
     - git fetch --quiet --unshallow || true
-    - npx @tisankan/slop-check "origin/$CI_DEFAULT_BRANCH" --format gitlab --output gl-code-quality-report.json
+    - npx @tisankan/slop-check "origin/$BASE" --format gitlab --output gl-code-quality-report.json
   artifacts:
     reports:
       codequality: gl-code-quality-report.json
 ```
 
-`--output` also shows the findings in the job log. It needs v1.10.0 or later.
+In a merge request, the report covers only the commits the merge request adds to its target branch, so a release
+branch's own findings are not listed. `--output` also shows the findings in the job log. It needs v1.10.0 or later.
 
 Commit-level findings have no file and line, so they are not in the report. `--format` cannot be combined
 with `--json` or `--badge`; use one of them per run.
@@ -712,7 +737,8 @@ with `--json` or `--badge`; use one of them per run.
 ## GitHub code scanning (SARIF)
 
 `--format markdown` prints the report the Action writes to the job summary: the score, the findings, a link
-to each rule and the badge. Use it to post a comment on GitLab, Bitbucket, Azure DevOps or Gitea.
+to each rule and the badge. Use it to post a comment on GitLab, Bitbucket, Azure DevOps or Gitea. A report over
+60,000 characters is cut to fit in a comment, with the heaviest findings first.
 
 `--format sarif` prints a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log
 that GitHub code scanning reads: one result per file finding, with the rule id, the message, the file and the
@@ -893,8 +919,13 @@ Thank you to everyone who has made slop-check better:
 [sama Pyb](https://github.com/Pybsama),
 [JP](https://github.com/handcraftedbygod),
 [Abdelazziz Fezani](https://github.com/DonFazen),
-[maxrodes74-dot](https://github.com/maxrodes74-dot) and
-[jayantkjais](https://github.com/jayantkjais).
+[maxrodes74-dot](https://github.com/maxrodes74-dot),
+[jayantkjais](https://github.com/jayantkjais),
+[mup](https://github.com/arthurMPBBY),
+[Murtuza Chawala](https://github.com/Murtuza-Chawala),
+[deb](https://github.com/Debykyl88),
+[Mohit Agarwal](https://github.com/25mohit) and
+[Hiue259](https://github.com/Hiue259).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.

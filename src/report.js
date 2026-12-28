@@ -38,7 +38,8 @@ function describeScope(result) {
 }
 
 function findingRow(lineNumber, finding, useColor) {
-  return `${lineNumber}  ${paint(finding.rule.padEnd(RULE_COLUMN), 'dim', useColor)}${finding.message}`;
+  const warnTag = finding.level === 'warn' ? `${paint('[warn]', 'yellow', useColor)} ` : '';
+  return `${lineNumber}  ${paint(finding.rule.padEnd(RULE_COLUMN), 'dim', useColor)}${warnTag}${finding.message}`;
 }
 
 function byFileThenLine(a, b) {
@@ -65,7 +66,16 @@ function formatSeverityCounts(counts) {
 }
 
 export function countBySeverity(findings) {
-  return formatSeverityCounts(countSeverities(findings));
+  const enforced = findings.filter((finding) => finding.level !== 'warn');
+  const warnings = findings.length - enforced.length;
+  if (warnings === 0) {
+    return formatSeverityCounts(countSeverities(findings));
+  }
+  const warnText = `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`;
+  if (enforced.length === 0) {
+    return `${warnText}.`;
+  }
+  return `${formatSeverityCounts(countSeverities(enforced)).slice(0, -1)} (${warnText}).`;
 }
 
 function baselineNote(result) {
@@ -87,21 +97,27 @@ export function formatUnusedIgnores(result) {
 function summarize(findings) {
   const rules = new Map();
   const files = new Map();
-  for (const { rule, file, weight } of findings) {
-    if (!rules.has(rule)) rules.set(rule, { rule, findings: 0, files: new Set() });
+  for (const { rule, file, weight, level } of findings) {
+    if (!rules.has(rule)) rules.set(rule, { rule, findings: 0, warnings: 0, files: new Set() });
     const byRule = rules.get(rule);
     byRule.findings += 1;
+    if (level === 'warn') byRule.warnings += 1;
     if (!file) continue;
 
     byRule.files.add(file);
     if (!files.has(file)) files.set(file, { file, findings: 0, points: 0 });
     const byFile = files.get(file);
     byFile.findings += 1;
-    byFile.points += weight;
+    byFile.points += level === 'warn' ? 0 : weight;
   }
   return {
     rules: [...rules.values()]
-      .map((row) => ({ rule: row.rule, findings: row.findings, files: row.files.size }))
+      .map((row) => ({
+        rule: row.rule,
+        findings: row.findings,
+        files: row.files.size,
+        ...(row.warnings > 0 && { warnings: row.warnings }),
+      }))
       .sort((a, b) => b.findings - a.findings || (a.rule < b.rule ? -1 : 1)),
     files: [...files.values()]
       .sort((a, b) => b.points - a.points || (a.file < b.file ? -1 : 1))
@@ -111,12 +127,14 @@ function summarize(findings) {
 
 function formatStats(findings) {
   const { rules, files } = summarize(findings);
-  const width = Math.max(RULE_COLUMN, ...files.map((row) => row.file.length), ...rules.map((row) => row.rule.length));
+  // An override can warn in some files only, so the mark holds a count.
+  const ruleNames = rules.map((row) => (row.warnings ? `${row.rule} [${row.warnings} warn]` : row.rule));
+  const width = Math.max(RULE_COLUMN, ...files.map((row) => row.file.length), ...ruleNames.map((name) => name.length));
   function row(name, count, total) {
     return `${name.padEnd(width)}  ${String(count).padStart(8)}  ${String(total).padStart(6)}`;
   }
   const out = [row('Rule', 'Findings', 'Files')];
-  for (const rule of rules) out.push(row(rule.rule, rule.findings, rule.files));
+  rules.forEach((rule, index) => out.push(row(ruleNames[index], rule.findings, rule.files)));
   if (files.length) {
     out.push('', row('File', 'Findings', 'Points'));
     for (const file of files) out.push(row(file.file, file.findings, file.points));
@@ -231,6 +249,10 @@ function escapeProperty(value) {
 }
 
 function byWeightThenLocation(a, b) {
+  const warnOrder = (a.level === 'warn') - (b.level === 'warn');
+  if (warnOrder !== 0) {
+    return warnOrder;
+  }
   if (a.weight !== b.weight) {
     return b.weight - a.weight;
   }
@@ -262,7 +284,7 @@ export function formatAnnotations(findings, restHint = 'See the job summary for 
   const lines = [];
   const remaining = { ...ANNOTATION_LIMITS };
   for (const finding of fileFindings) {
-    const level = severityOf(finding);
+    const level = finding.level === 'warn' ? 'low' : severityOf(finding);
     if (remaining[level] === 0) continue;
     remaining[level] -= 1;
     const file = escapeProperty(finding.file);
@@ -298,7 +320,7 @@ export function formatGitlab(result) {
       fingerprint: createHash('sha256')
         .update(`${finding.rule}:${finding.file}:${finding.line ?? 1}:${finding.message}`)
         .digest('hex'),
-      severity: gitlabSeverity(finding.weight),
+      severity: finding.level === 'warn' ? 'info' : gitlabSeverity(finding.weight),
       location: { path: finding.file, lines: { begin: finding.line ?? 1 } },
     }));
   return `${JSON.stringify(entries, null, 2)}\n`;
@@ -336,7 +358,7 @@ export function formatSarif(result, options = {}) {
 
   const results = fileFindings.map((finding) => ({
     ruleId: finding.rule,
-    level: sarifLevel(finding.weight),
+    level: finding.level === 'warn' ? 'note' : sarifLevel(finding.weight),
     message: { text: finding.message },
     locations: [
       {
@@ -404,22 +426,33 @@ function codeFence(text) {
   return '`'.repeat(Math.max(3, longest + 1));
 }
 
-function shortenReport(result, fullReport) {
+function shortenReport(result, fullReport, {
+  limit = MAX_REPORT_LENGTH, size = (text) => text.length, countOmitted = false,
+} = {}) {
   const { findings } = result;
-  const footer = `... report cut short; see the full report ${fullReport}.`;
+  function footer(shown) {
+    const omitted = findings.length - shown;
+    const count = countOmitted ? `${omitted} ${omitted === 1 ? 'finding' : 'findings'} not shown; ` : '';
+    return `... report cut short; ${count}see the full report ${fullReport}.`;
+  }
   const lines = [countBySeverity(findings), ...baselineNote(result), ''];
-  let remaining = MAX_REPORT_LENGTH - lines.join('\n').length - 1 - footer.length;
-  for (const finding of [...findings].sort((a, b) => b.weight - a.weight)) {
+  const footerSize = Math.max(size(footer(0)), size(footer(findings.length)));
+  let remaining = limit - size(lines.join('\n')) - 1 - footerSize;
+  let shown = 0;
+  for (const finding of [...findings].sort((a, b) => (a.level === 'warn') - (b.level === 'warn') || b.weight - a.weight)) {
     const place = finding.cell ? ` cell ${finding.cell}, line ${finding.line}` : `:${finding.line}`;
     const location = finding.file ? `${finding.file}${place}` : `commit ${finding.commit}`;
-    const row = `${location}  ${finding.rule}  ${finding.message}`;
-    if (row.length + 1 > remaining) {
+    const prefix = finding.level === 'warn' ? '[warn] ' : '';
+    const row = `${location}  ${finding.rule}  ${prefix}${finding.message}`;
+    const rowSize = size(row) + 1;
+    if (rowSize > remaining) {
       break;
     }
     lines.push(row);
-    remaining -= row.length + 1;
+    remaining -= rowSize;
+    shown += 1;
   }
-  lines.push(footer);
+  lines.push(footer(shown));
   return lines.join('\n');
 }
 
@@ -428,14 +461,9 @@ function ruleDocLinks(findings, docsUrl) {
   return rules.map((rule) => `[\`${rule}\`](${docsUrl}#${encodeURIComponent(rule)})`).join(', ');
 }
 
-// The Action's job summary and pull request comment, and `--format markdown` for the same report
-// on other hosts. `marker` is the hidden first line the Action finds its own comment by.
-export function formatMarkdown(result, options = {}) {
+function renderMarkdown(result, text, options, fence = codeFence(text)) {
   const version = options.version;
   const docsUrl = options.docsUrl ?? (version ? `${REPO_URL}/blob/v${version}/docs/rules.md` : `${REPO_URL}/blob/main/docs/rules.md`);
-  const fullText = formatText(result, { color: false, allHint: false, badgeHint: false });
-  const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result, options.fullReport ?? 'in the text output') : fullText;
-  const fence = codeFence(text);
   const lines = [];
   if (options.marker) {
     lines.push(options.marker);
@@ -453,4 +481,25 @@ export function formatMarkdown(result, options = {}) {
   }
   lines.push(badgeMarkdown(result.score, result.color), '');
   return lines.join('\n');
+}
+
+// The PR comment and `--format markdown` keep their character limit. The
+// Action's job summary instead has a byte limit for the whole Markdown report.
+export function formatMarkdown(result, options = {}) {
+  const fullText = formatText(result, { color: false, allHint: false, badgeHint: false });
+  const fullReport = options.fullReport ?? 'in the text output';
+  if (options.maxBytes !== undefined) {
+    const full = renderMarkdown(result, fullText, options);
+    if (Buffer.byteLength(full) <= options.maxBytes) return full;
+    // The fence for the full text is at least as long as the shortened one.
+    // Reserve its size and the other Markdown parts before selecting rows.
+    const overhead = Buffer.byteLength(renderMarkdown(result, '', options, codeFence(fullText)));
+    const text = shortenReport(result, fullReport, {
+      limit: options.maxBytes - overhead, size: Buffer.byteLength, countOmitted: true,
+    });
+    return renderMarkdown(result, text, options);
+  }
+
+  const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result, fullReport) : fullText;
+  return renderMarkdown(result, text, options);
 }

@@ -8,7 +8,7 @@ const MARKERS = { slash: '//', hash: '#', dash: '--' };
 const CODE_END = /[;)\]{},]/;
 // The languages where a `#` right after code is always a comment. Ruby and Elixir write `#{x}`
 // in regexes and `%w[]` lists, Perl writes `qq{#...}`, and YAML needs a space before the `#`.
-const HASH_AFTER_CODE_EXTENSIONS = new Set(['py', 'toml', 'tf', 'tfvars', 'r']);
+const HASH_AFTER_CODE_EXTENSIONS = new Set(['py', 'toml', 'r']);
 
 // A line inside a /* ... */ block starts with `*` and then a space, another `*`, the `/`
 // that closes it, or nothing. A `*` glued to a name or a paren is code: a pointer write
@@ -19,16 +19,30 @@ const POWERSHELL_EXTENSIONS = new Set(['ps1', 'psm1']);
 const POWERSHELL_BLOCK = { open: '<#', close: '#>', nest: false };
 const JULIA_BLOCK = { open: '#=', close: '=#', nest: true };
 const SQL_BLOCK = { open: '/*', close: '*/', nest: false };
-const HEREDOC_EXTENSIONS = new Set(['rb', ...SHELL_EXTENSIONS]);
+const TERRAFORM_BLOCK = { open: '/*', close: '*/', nest: false };
+const PERL_EXTENSIONS = new Set(['pl', 'pm']);
+const TERRAFORM_EXTENSIONS = new Set(['tf', 'tfvars']);
+const HEREDOC_EXTENSIONS = new Set(['rb', ...SHELL_EXTENSIONS, ...PERL_EXTENSIONS]);
 // Ruby heredocs take no space after `<<`, since `a << b` is a shift. Shell allows one,
 // and a backslash before the word, as in `cat << EOF` and `cat <<\EOF`.
 const RUBY_HEREDOC = /^<<([-~]?)(?:'(\w+)'|"(\w+)"|([A-Za-z_]\w*))/;
 const SHELL_HEREDOC = /^<<(-?)[ \t]*(?:'(\w+)'|"(\w+)"|\\?([A-Za-z_]\w*))/;
+// Perl allows a space only before a quoted word, and a quoted word can hold spaces.
+const PERL_HEREDOC = /^<<(~?)(?:[ \t]*'([^']+)'|[ \t]*"([^"]+)"|([A-Za-z_]\w*))/;
+// Terraform has no `<<` operator, and nothing may follow the word on its line.
+const TERRAFORM_HEREDOC = /^<<(-?)([\p{ID_Start}_][\p{ID_Continue}-]*)\s*$/u;
 // Kotlin and Scala have raw strings between triple quotes, which run over many lines.
 const RAW_TRIPLE_QUOTE_EXTENSIONS = new Set(['kt', 'kts', 'scala']);
 const NESTED_COMMENT_EXTENSIONS = new Set(['rs', 'kt', 'kts', 'scala']);
 export const PHP_EXTENSIONS = new Set(['php', 'phtml']);
 const BACKTICK_EXTENSIONS = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'go']);
+
+function getHeredocSyntax(extension) {
+  if (extension === 'rb') {
+    return RUBY_HEREDOC;
+  }
+  return PERL_EXTENSIONS.has(extension) ? PERL_HEREDOC : SHELL_HEREDOC;
+}
 
 export function getBlockCommentSyntax(extension) {
   if (POWERSHELL_EXTENSIONS.has(extension)) {
@@ -39,6 +53,9 @@ export function getBlockCommentSyntax(extension) {
   }
   if (extension === 'sql') {
     return SQL_BLOCK;
+  }
+  if (TERRAFORM_EXTENSIONS.has(extension)) {
+    return TERRAFORM_BLOCK;
   }
   return null;
 }
@@ -68,8 +85,9 @@ export function scanSlashBlock(text, start, extension, depth = 1) {
 }
 
 export function tracksMultilineStrings(extension) {
-  return extension === 'py' || extension === 'jl' || extension === 'sql' || extension === 'java' || extension === 'swift' || extension === 'rs' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
-    || POWERSHELL_EXTENSIONS.has(extension) || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension);
+  return extension === 'py' || extension === 'toml' || extension === 'jl' || extension === 'sql' || extension === 'java' || extension === 'swift' || extension === 'rs' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
+    || POWERSHELL_EXTENSIONS.has(extension) || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension)
+    || TERRAFORM_EXTENSIONS.has(extension);
 }
 
 const QUOTES = ['"', "'", '`'];
@@ -110,6 +128,60 @@ export function findHtmlCommentEnd(text, from = 0) {
 
 function cleanHtmlComment(text) {
   return text.replace(/^<!--/, '').replace(/--!?>\s*$/, '').trim();
+}
+
+const HTML_COMMENT_OR_TAG = /<!--|<[A-Za-z/!?]/g;
+// A quote opens a value only after `=`, so the apostrophe in `<b don't` is text.
+// A Svelte value such as `{() => save()}` is one piece, so its `>` does not end the tag.
+const HTML_INSIDE_TAG = /<!--|>|=\s*["']|=\s*\{(?:[^{}]|\{[^{}]*\})*\}/g;
+
+// Reads the comments on one line of markup. `state` carries an open comment, tag or quoted
+// value to the next line. `markupText` is the line with everything but its comments blanked.
+export function readHtmlComments(text, state = {}) {
+  const comments = [];
+  let markupText = '';
+  let i = 0;
+  while (i < text.length) {
+    if (state.quote) {
+      const close = text.indexOf(state.quote, i);
+      if (close === -1) {
+        break;
+      }
+      state.quote = null;
+      i = close + 1;
+      continue;
+    }
+
+    let start = i;
+    if (!state.inComment) {
+      const pattern = state.inTag ? HTML_INSIDE_TAG : HTML_COMMENT_OR_TAG;
+      pattern.lastIndex = i;
+      const match = pattern.exec(text);
+      if (match === null) {
+        break;
+      }
+      if (match[0] !== '<!--') {
+        const last = match[0].at(-1);
+        if (match[0][0] !== '=') {
+          state.inTag = last !== '>';
+        } else if (last !== '}') {
+          state.quote = last;
+        }
+        i = match.index + match[0].length;
+        continue;
+      }
+      start = match.index;
+    }
+
+    const end = findHtmlCommentEnd(text, state.inComment ? start : start + 4);
+    const stop = end === -1 ? text.length : end;
+    const raw = text.slice(start, stop);
+    comments.push(state.inComment ? raw.replace(/--!?>\s*$/, '').trim() : cleanHtmlComment(raw));
+    markupText += ' '.repeat(start - markupText.length) + raw;
+    state.inComment = end === -1;
+    i = stop;
+  }
+  return { comments, markupText: markupText + ' '.repeat(text.length - markupText.length) };
 }
 
 function isRegexStart(text, index) {
@@ -195,10 +267,10 @@ function isRustLifetime(text, index) {
   return match !== null && text[index + match[0].length] !== "'";
 }
 
-// A `<<` that shifts bits instead of opening a heredoc: `a<<b` in Ruby, and anything
+// A `<<` that shifts bits instead of opening a heredoc: `a<<b` in Ruby and Perl, and anything
 // inside `((...))` arithmetic in shell, such as `$((1<<n))`.
 function isShift(text, index, extension) {
-  if (extension === 'rb') {
+  if (extension === 'rb' || PERL_EXTENSIONS.has(extension)) {
     return /[\w)\]}]/.test(text[index - 1] || '');
   }
   const before = text.slice(0, index);
@@ -560,15 +632,15 @@ function findInlineMarker(text, marker, extension, state, code) {
     if (quote) {
       // A backslash is plain text in a Go raw string and in shell single quotes.
       const literal = (extension === 'go' && quote === '`') || (quote === "'" && SHELL_EXTENSIONS.has(extension))
-        || (quote === '"""' && RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)) || rustRaw;
+        || (quote === '"""' && RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)) || (quote[0] === "'" && extension === 'toml') || rustRaw;
       if (char === '\\' && !literal) {
         continuedQuote = i === text.length - 1;
         i += 1;
       } else if (text.startsWith(quote, i)) {
         i += quote.length - 1;
-        // Extra quotes at the end of a Scala raw string belong to its contents.
-        if (extension === 'scala' && quote === '"""') {
-          while (text[i + 1] === '"') i += 1;
+        // Extra quotes at the end of a Scala raw string or a TOML string belong to its contents.
+        if ((extension === 'scala' || extension === 'toml') && quote.length === 3) {
+          while (text[i + 1] === quote[0]) i += 1;
         }
         quote = null;
         rustRaw = false;
@@ -599,7 +671,7 @@ function findInlineMarker(text, marker, extension, state, code) {
         continue;
       }
       if (text.startsWith('<<', i) && text[i - 1] !== '<' && text[i + 2] !== '<' && !isShift(text, i, extension)) {
-        const match = (extension === 'rb' ? RUBY_HEREDOC : SHELL_HEREDOC).exec(text.slice(i));
+        const match = getHeredocSyntax(extension).exec(text.slice(i));
         if (match) {
           state.heredocs.push({ word: match[2] || match[3] || match[4], indent: match[1] });
           i += match[0].length - 1;
@@ -642,7 +714,7 @@ function findInlineMarker(text, marker, extension, state, code) {
       }
       const triple = char.repeat(3);
       const multilineText = (extension === 'java' || extension === 'swift') && char === '"' && /^[ \t\f]*$/.test(text.slice(i + 3));
-      const tripleQuoted = extension === 'py' ? char !== '`'
+      const tripleQuoted = extension === 'py' || extension === 'toml' ? char !== '`'
         : multilineText || (RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension) && char === '"');
       if (state && tripleQuoted && text.startsWith(triple, i)) {
         quote = triple;
@@ -665,10 +737,12 @@ function findInlineMarker(text, marker, extension, state, code) {
     const startsHere = text.startsWith(marker, i) || phpHash;
 
     // In shell, # inside a word (including $#) is not a comment marker.
-    const shellWord = HEREDOC_EXTENSIONS.has(extension) && extension !== 'rb'
+    const shellWord = SHELL_EXTENSIONS.has(extension)
       && !afterSpace && !/[;|&()<>]/.test(text[i - 1]);
     // A comment the rules do not read can still contain a delimiter we must ignore.
-    if (startsHere && !shellWord && (afterSpace || state)) {
+    // Perl uses # inside code too, as in $#list, and a real comment can still follow it. After `;` it is a comment.
+    const hashInPerlCode = PERL_EXTENSIONS.has(extension) && text[i - 1] !== ';';
+    if (startsHere && !shellWord && (afterSpace || (state && !hashInPerlCode))) {
       if (state) {
         state.quote = null;
         if (extension === 'rs') state.rustRaw = false;
@@ -755,14 +829,56 @@ function opensHereString(before, openQuote) {
   return !/\w$/.test(before) && !/[;(){}|]#/.test(before) && openPowerShellQuote(before, openQuote) === null;
 }
 
+// Reads one character of a Terraform string and returns the index of the last character it used, or
+// -1 in code. `${...}` and `%{...}` hold code with strings of its own, and `$${` is plain text.
+// `open` lists the quotes and braces still to close.
+function readTerraformString(text, i, open) {
+  const char = text[i];
+  const inString = open[open.length - 1] === '"';
+  if (char === '"') {
+    if (inString) {
+      open.pop();
+    } else {
+      open.push('"');
+    }
+    return i;
+  }
+  if (!inString) {
+    if (char === '{' && open.length > 0) {
+      open.push('}');
+    } else if (char === '}') {
+      open.pop();
+    }
+    return -1;
+  }
+  if (char === '\\') {
+    return i + 1;
+  }
+  if (text.startsWith('$${', i) || text.startsWith('%%{', i)) {
+    return i + 2;
+  }
+  if (text.startsWith('${', i) || text.startsWith('%{', i)) {
+    open.push('}');
+    return i + 1;
+  }
+  return i;
+}
+
 function scanBlockLine(line, extension, state) {
   const block = getBlockCommentSyntax(extension);
   const isPowerShell = POWERSHELL_EXTENSIONS.has(extension);
   const isSql = extension === 'sql';
-  const marker = isSql ? MARKERS.dash : MARKERS.hash;
-  // A commented-out `--` line inside a block is still read as a comment.
-  const blockText = (text) => isSql ? text.trim().replace(/^(?:\*+|-{2,})/, '').trimStart() : text.trim();
+  const isTerraform = TERRAFORM_EXTENSIONS.has(extension);
+  const lineMarkers = isTerraform ? [MARKERS.hash, MARKERS.slash] : [isSql ? MARKERS.dash : MARKERS.hash];
+  // A commented-out `--`, `#` or `//` line inside a block is still read as a comment.
+  const blockText = (text) => {
+    if (isTerraform) {
+      return text.trim().replace(/^\*+\s*/, '').replace(/^(?:#+|\/{2,})/, '').trimStart();
+    }
+    return isSql ? text.trim().replace(/^(?:\*+|-{2,})/, '').trimStart() : text.trim();
+  };
   let quote = state?.quote ?? null;
+  const openStrings = state?.interpolation ?? [];
   const text = line.trimStart();
   let i = 0;
   let terminatorLength = 0;
@@ -780,6 +896,8 @@ function scanBlockLine(line, extension, state) {
   const codeParts = [];
   let codeStart = 0;
   let sawBlock = false;
+  // Where a Terraform comment ends, also one that is not read because it touches a value.
+  let noteEnd = 0;
 
   if (blockDepth > 0) {
     const { closeAt, depth } = scanBlockComment(text, 0, block, blockDepth);
@@ -829,7 +947,31 @@ function scanBlockLine(line, extension, state) {
       break;
     }
 
-    if (QUOTES.includes(char)) {
+    if (isTerraform) {
+      const readTo = readTerraformString(text, i, openStrings);
+      if (readTo !== -1) {
+        i = readTo;
+        continue;
+      }
+    }
+    if (state && isTerraform && i >= noteEnd) {
+      if (char === '#' || text.startsWith('//', i)) {
+        noteEnd = text.length;
+      } else if (text.startsWith('/*', i)) {
+        const close = text.indexOf('*/', i + 2);
+        noteEnd = close === -1 ? text.length : close + 2;
+      }
+    }
+    if (state && isTerraform && i >= noteEnd && text.startsWith('<<', i)) {
+      const heredoc = TERRAFORM_HEREDOC.exec(text.slice(i));
+      if (heredoc) {
+        state.heredocs.push({ word: heredoc[2], indent: heredoc[1] });
+        break;
+      }
+    }
+
+    // Only `"` opens a string in Terraform.
+    if (!isTerraform && QUOTES.includes(char)) {
       // In Julia, ' right after a value, bracket, or transpose is transpose rather than a char literal.
       if (char === "'" && extension === 'jl' && /[\w)\]}']/.test(text[i - 1] || '')) {
         continue;
@@ -858,7 +1000,13 @@ function scanBlockLine(line, extension, state) {
       continue;
     }
 
-    if (text.startsWith(block.open, i)) {
+    const afterSpace = i === 0 || text[i - 1] === ' ' || text[i - 1] === '\t';
+    // In a heredoc that opened above the diff, `https://` and `/tmp/*` look like comments, so a
+    // Terraform comment needs a space, the end of code or another comment before it. A block hides
+    // the lines below it, so it does not open after `}` or `)`, as in `${path.module}/*`.
+    const opensComment = isTerraform ? afterSpace || i === codeStart || CODE_END.test(text[i - 1]) : isSql || afterSpace;
+
+    if (text.startsWith(block.open, i) && (!isTerraform || (opensComment && (i === codeStart || !/[)}]/.test(text[i - 1]))))) {
       codeParts.push(text.slice(codeStart, i));
       const { closeAt, depth } = scanBlockComment(text, i + block.open.length, block, 1);
       sawBlock = true;
@@ -880,7 +1028,8 @@ function scanBlockLine(line, extension, state) {
       continue;
     }
 
-    if (text.startsWith(marker, i) && (isSql || i === 0 || text[i - 1] === ' ' || text[i - 1] === '\t')) {
+    const marker = opensComment && lineMarkers.find((candidate) => text.startsWith(candidate, i));
+    if (marker) {
       codeParts.push(text.slice(codeStart, i));
       const inlineText = text.slice(i + marker.length).replace(/^[/#-]+/, '').trim();
       comments.push(inlineText);
@@ -897,6 +1046,10 @@ function scanBlockLine(line, extension, state) {
     // A one-character quote ends with its line, so an apostrophe hides no comment below it.
     state.quote = quote?.length > 1 ? quote : null;
     state.blockDepth = blockDepth;
+    // Only the code in `${...}` can go on below. Text that no quote closes ends with its line.
+    if (openStrings[openStrings.length - 1] === '"') {
+      state.interpolation = [];
+    }
   }
 
   const codeText = codeParts.join(' ').trim();
@@ -914,8 +1067,13 @@ export function readBlockLine(text, extension, state) {
   if (extension !== 'sql' && !state.quote && !state.blockDepth && trimmed.startsWith('#!')) {
     return { comment: null, isCommentLine: false, isDoc: false };
   }
+  const inDocBlock = state.blockDepth > 0 && state.inDocBlock;
   const { comment, comments, codeText, isCommentLine, sawBlock } = scanBlockLine(text, extension, state);
   const entry = { comment, comments, isCommentLine, isDoc: false };
+  if (TERRAFORM_EXTENSIONS.has(extension)) {
+    entry.isDocComment = inDocBlock || isDocBlock(trimmed);
+    state.inDocBlock = entry.isDocComment;
+  }
   if (sawBlock && !isCommentLine) {
     entry.text = codeText;
   }
@@ -985,14 +1143,8 @@ export function getComment(text, style, extension = '', state = null, info = {})
   }
   const trimmed = text.trimStart();
 
-  if (style === 'html' && !state?.quote) {
-    const htmlStart = trimmed.indexOf('<!--');
-    if (htmlStart !== -1 && (htmlStart === 0 || /\s/.test(trimmed[htmlStart - 1]))) {
-      const htmlEnd = findHtmlCommentEnd(trimmed, htmlStart + 4);
-      const slice = htmlEnd === -1 ? trimmed.slice(htmlStart) : trimmed.slice(htmlStart, htmlEnd);
-      return cleanHtmlComment(slice);
-    }
-    return null;
+  if (style === 'html') {
+    return readHtmlComments(text, state ?? {}).comments[0] ?? null;
   }
 
   if ((style === 'slash' || style === 'css') && !state?.quote) {
@@ -1053,7 +1205,10 @@ export function consumeHeredocLine(text, extension, state) {
   }
   const { word, indent } = state.heredocs[0];
   let terminator = text;
-  if (indent && extension === 'rb') {
+  if (TERRAFORM_EXTENSIONS.has(extension)) {
+    // Terraform allows spaces around the word that ends a heredoc, also without the `-`.
+    terminator = terminator.trim();
+  } else if (indent && !SHELL_EXTENSIONS.has(extension)) {
     terminator = terminator.replace(/^[ \t]*/, '');
   } else if (indent === '-') {
     terminator = terminator.replace(/^\t*/, '');

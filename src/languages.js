@@ -17,6 +17,10 @@ const STYLE_BY_EXTENSION = {
   text: ['md', 'mdx', 'txt'],
 };
 
+const RUBY_FILES = [
+  'Rakefile', 'Gemfile', 'Vagrantfile', 'Podfile', 'Fastfile', 'Appfile', 'Brewfile', 'Guardfile',
+];
+
 function baseName(path) {
   return path.split('/').pop();
 }
@@ -33,7 +37,10 @@ export function getRuleExtension(path) {
   if (name === 'GNUmakefile' || name === 'Makefile' || name === 'makefile') {
     return 'mk';
   }
-  if (name === 'Rakefile' || name === 'Gemfile' || ['rake', 'gemspec', 'ru'].includes(extension)) {
+  if (name === 'Jenkinsfile') {
+    return 'groovy';
+  }
+  if (RUBY_FILES.includes(name) || ['rake', 'gemspec', 'ru'].includes(extension)) {
     return 'rb';
   }
   return extension === 'phtml' ? 'php' : extension;

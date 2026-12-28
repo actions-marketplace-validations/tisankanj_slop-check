@@ -253,3 +253,72 @@ test('type-escape checks TypeScript script blocks in Vue and Svelte, not plain J
   ].join('\n')), ALL_ENABLED);
   assert.deepEqual(plainJs.filter((f) => f.rule === 'type-escape'), []);
 });
+
+test('reads every markup comment but not comments inside an attribute (#485)', () => {
+  const lines = [
+    '<p>a</p><!-- Let me 1 -->',
+    '<div><!-- Let me 2 --></div>',
+    '<!-- ok --> <!-- Let me 3 -->',
+    ' <!-- Let me 4 -->',
+    '  <Foo/><!-- Let me 5 -->',
+    '<p title=" <!-- Let me not -->">x</p>',
+    '<p title=" <!-- Let me not -->">x</p><!-- ordinary -->',
+    '<div><!--',
+    'Let me 6',
+    '--><!-- Let me 7 -->',
+  ];
+  for (const extension of ['html', 'vue', 'svelte']) {
+    const findings = checkFile(makeFile(`test.${extension}`, lines.join('\n')), ALL_ENABLED);
+    assert.deepEqual(findings.map((f) => `${f.line}:${f.rule}`), [1, 2, 3, 4, 5, 9, 10].map((n) => `${n}:narration-comment`));
+  }
+});
+
+test('HTML quote and comment context does not hide later script and style sections', () => {
+  const lines = [
+    '<p title="<!--">x</p>',
+    '<script>',
+    'console.log("debug",a)',
+    '</script>',
+    '<style>',
+    '/* TODO: implement */',
+    '</style>',
+    '<p title="',
+    ' <!-- Let me not -->',
+    '"><!-- Let me yes --></p>',
+    '<!--',
+    '',
+    'Let me 1',
+    '--><!-- Let me 2 -->',
+    '<p>1 < 2 and 3 > 2</p><!-- Let me yes -->',
+  ];
+  const findings = checkFile(makeFile('a.html', lines.join('\n')), ALL_ENABLED);
+  assert.deepEqual(findings.map((f) => `${f.line}:${f.rule}`), [
+    '3:debug-leftover', '6:placeholder-code', '10:narration-comment',
+    '13:narration-comment', '14:narration-comment', '15:narration-comment',
+  ]);
+});
+
+test('a script tag in an HTML comment opens no section, and a later one on the line does', () => {
+  const lines = ['<!-- <script> --><script>', 'console.log("debug", a)', '</script>', '<!-- <script>', '--> <p>', 'console.log("debug", a)'];
+  const findings = checkFile(makeFile('a.html', lines.join('\n')), ALL_ENABLED);
+  assert.deepEqual(findings.filter((f) => f.rule === 'debug-leftover').map((f) => f.line), [2]);
+});
+
+test('a <!-- in a script string or an expression does not hide the comments below it', () => {
+  const texts = [
+    "<script>const a = '<!--';</script>", "<style>a::after{content:'<!--'}</style>",
+    "<p>{{ '<!--' }}</p>", '<b on:click={() => go()} title="<!--">x</b>',
+  ];
+  for (const text of texts) {
+    const lines = [text, '<!-- Let me check -->', '<script>', 'console.log("debug", a)', '</script>'];
+    const findings = checkFile(makeFile('a.svelte', lines.join('\n')), ALL_ENABLED);
+    assert.deepEqual(findings.map((f) => `${f.line}:${f.rule}`), ['2:narration-comment', '4:debug-leftover'], text);
+  }
+  assert.deepEqual(checkFile(makeFile('a.svelte', '<b on:click={() => go()} title="<!-- Let me check -->">x</b>'), ALL_ENABLED), []);
+});
+
+test('reads a long line of script tags quickly', () => {
+  const start = performance.now();
+  checkFile(makeFile('a.html', '<script></script><!-- a -->'.repeat(6000)), ALL_ENABLED);
+  assert.ok(performance.now() - start < 1500);
+});

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getComment, readTestCode } from '../src/comments.js';
+import { getComment, readHtmlComments, readTestCode } from '../src/comments.js';
 
 test('finds a slash comment at the start of a line', () => {
   assert.equal(getComment('// hi', 'slash'), 'hi');
@@ -140,6 +140,42 @@ test('SQL reads block and line comments outside strings and optimizer hints', ()
   for (const extension of ['lua', 'hs']) {
     assert.equal(getComment('/* not a comment */', 'dash', extension), null);
   }
+});
+
+test('Terraform reads #, // and /* */ comments outside strings (#473)', () => {
+  const cases = [
+    ['# note', 'note'],
+    ['// note', 'note'],
+    ['/* note */', 'note'],
+    ['/** note */', 'note'],
+    ['count = 2 // note', 'note'],
+    ['count = 2 /* note */', 'note'],
+    ['ports = [80] /* http */ # note', 'note'],
+    ['}// note', 'note'],
+    ['}# note', 'note'],
+    ['tags = {/* note */}', 'note'],
+    ['source = "https://example.com" // note', 'note'],
+    ['arn = "arn:aws:s3:::bucket/*" # note', 'note'],
+    [String.raw`text = "a \" // b" // note`, 'note'],
+    ['arn = "${format("%s /*", "a // b")} // c" // note', 'note'],
+    ['text = "$${a" // note', 'note'],
+    ['text = "${var.a /* note */}"', 'note'],
+    ['source = "https://example.com"', null],
+    ['arn = "arn:aws:s3:::bucket/*"', null],
+    ['text = "a // b /* c # d"', null],
+    ['arn = "${format("%s /*", "a // b")} // c"', null],
+    ['text = "%{ if var.a != " // " }x%{ endif }"', null],
+    ['half = var.size / 2', null],
+    ['curl https://example.com', null],
+    ['rm -rf /tmp/*', null],
+  ];
+  for (const extension of ['tf', 'tfvars']) {
+    for (const [text, expected] of cases) {
+      assert.equal(getComment(text, 'hash', extension), expected, `${extension}: ${text}`);
+    }
+  }
+  assert.equal(getComment('// note', 'hash', 'toml'), null);
+  assert.equal(getComment('/* note */', 'hash', 'yml'), null);
 });
 
 test('returns null when there is no comment', () => {
@@ -622,4 +658,24 @@ test('a PHP # inside a word does not hide the real comment after it', () => {
   const state = { quote: null, interpolation: [], inBlock: false, heredocs: [] };
   assert.equal(getComment('It&#39;s <?php save(); // real comment', 'slash', 'php', state), 'real comment');
   assert.equal(getComment('a{color:red}#main{color:blue}', 'slash', 'php', state), null);
+});
+
+test('HTML comments are read after tags and quoted attributes remain text', () => {
+  assert.equal(getComment('<p>a</p><!-- note -->', 'html'), 'note');
+  assert.equal(getComment('<div><!-- note --></div>', 'html'), 'note');
+  assert.equal(getComment('<p title=" <!-- not a comment -->">x</p>', 'html'), null);
+  assert.equal(getComment("<p title=' <!-- not a comment -->'>x</p><!-- note -->", 'html'), 'note');
+  assert.deepEqual(readHtmlComments('<!-- first --><!-- second --!>').comments, ['first', 'second']);
+  assert.deepEqual(readHtmlComments("Don't read this as a quote<!-- note -->").comments, ['note']);
+  const state = {};
+  assert.deepEqual(readHtmlComments('<p title="', state).comments, []);
+  assert.deepEqual(readHtmlComments('<!-- still attribute -->">x</p><!-- actual -->', state).comments, ['actual']);
+});
+
+test('an apostrophe in a tag or an unquoted value does not hide the comments after it', () => {
+  for (const line of ["<b don't", "<a title=it's>", "1 <a don't care"]) {
+    const state = {};
+    readHtmlComments(line, state);
+    assert.deepEqual(readHtmlComments('<!-- note -->', state).comments, ['note'], line);
+  }
 });

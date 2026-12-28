@@ -26,6 +26,11 @@ describe('empty-catch', () => {
     assert.ok(ruleIds('a.go', lines('if err != nil {', '}')).includes('empty-catch'));
     assert.ok(ruleIds('a.go', lines('if err := write(); err != nil {', '}')).includes('empty-catch'));
     assert.ok(ruleIds('a.go', lines('if err := read(); err != nil {}')).includes('empty-catch'));
+    for (const names of ['_, err :=', 'n, err =', 'a, b, err :=', '_,err:=', 's.conn, err =']) {
+      const check = `if ${names} r.Read(buf); err != nil {`;
+      assert.ok(ruleIds('a.go', lines(`${check}}`)).includes('empty-catch'), check);
+      assert.ok(ruleIds('a.go', lines(check, '}')).includes('empty-catch'), check);
+    }
     assert.ok(ruleIds('a.cs', lines('} catch (Exception e)', '{', '}')).includes('empty-catch'));
     assert.ok(ruleIds('a.java', lines('} catch (Exception e)', '{', '}')).includes('empty-catch'));
   });
@@ -135,6 +140,10 @@ describe('empty-catch', () => {
     assert.ok(!ruleIds('a.go', lines('if err != nil { return err }')).includes('empty-catch'));
     assert.ok(!ruleIds('a.go', lines('if err != nil {', '  return err')).includes('empty-catch'));
     assert.ok(!ruleIds('a.go', lines('if err := run(); err != nil {', '  return err')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.go', lines('if _, err := run(); err != nil {', '  return err')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.go', lines('if _, err := run(); err != nil {', '  // best effort', '}')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.go', lines('if _, err := run(); err != nil { return err }')).includes('empty-catch'));
+    assert.ok(!ruleIds('a.go', lines('if _, ok := cache[key]; !ok {}')).includes('empty-catch'));
     assert.ok(!ruleIds('a.go', lines('if err != nil {', '} else {', '  fallback()', '}')).includes('empty-catch'));
     assert.ok(!ruleIds('a.cs', lines('} catch (Exception e)', '{', '  Log(e);', '}')).includes('empty-catch'));
     assert.ok(!ruleIds('a.cs', lines('} catch (Exception e)', '{', '  // ignore: not found yet', '}')).includes('empty-catch'));
@@ -144,6 +153,47 @@ describe('empty-catch', () => {
     assert.ok(!ruleIds('a.go', [[3, 'if err != nil {'], [9, '}']]).includes('empty-catch'));
   });
 
+  test('flags a block with only blank lines in it (#472)', () => {
+    const blocks = [
+      ['a.js', '} catch (error) {', '', '}'],
+      ['a.js', '} catch (error) {', '', '  ', '\t', '}'],
+      ['a.js', '} catch (error) {', '', '} finally {'],
+      ['A.java', '} catch (IOException e) {', '', '}'],
+      ['a.cs', '} catch (Exception e)', '{', '', '}'],
+      ['a.cs', '} catch (Exception e)', '{', '', '', '}'],
+      ['a.cs', '} catch (Exception e)', '', '{', '}'],
+      ['a.js', 'load().catch(() => {', '', '});'],
+      ['a.go', 'if err != nil {', '', '}'],
+      ['a.go', 'if err := write(); err != nil {', '', '', '}'],
+      ['a.py', 'except Exception:', '', '    pass'],
+    ];
+    for (const [path, ...texts] of blocks) {
+      assert.ok(ruleIds(path, lines(...texts)).includes('empty-catch'), `${path} ${JSON.stringify(texts)}`);
+    }
+  });
+  test('leaves a block with a blank line and something else in it alone (#472)', () => {
+    const blocks = [
+      ['a.js', '} catch (error) {', '', '  // the cache is optional', '}'],
+      ['a.js', '} catch (error) {', '  // the cache is optional', '', '}'],
+      ['a.js', '} catch (error) {', '', '  /* the cache is optional */', '', '}'],
+      ['a.js', '} catch (error) {', '', '  log(error);', '}'],
+      ['a.js', '} catch (ignored) {', '', '}'],
+      ['a.js', '} catch (_) {', '', '}'],
+      ['a.js', '} catch {', '', '}'],
+      ['a.cs', '} catch (Exception e)', '{', '', '  // not found yet', '}'],
+      ['a.cs', '} catch (Exception e)', '{', '', '  Log(e);', '}'],
+      ['a.js', 'load().catch(() => {', '', '  // the cache is optional', '});'],
+      ['a.js', 'load().catch(() => {', '', '}); // the cache is optional'],
+      ['a.go', 'if err != nil {', '', '  // the cache is optional', '}'],
+      ['a.go', 'if err != nil {', '', '} else {', '  fallback()', '}'],
+      ['a.py', 'except Exception:', '', '    # the cache is optional', '    pass'],
+      ['a.py', 'except ImportError:', '', '    pass'],
+    ];
+    for (const [path, ...texts] of blocks) {
+      assert.ok(!ruleIds(path, lines(...texts)).includes('empty-catch'), `${path} ${JSON.stringify(texts)}`);
+    }
+    assert.ok(!ruleIds('a.js', [[3, '} catch (error) {'], [4, ''], [9, '}']]).includes('empty-catch'));
+  });
   test('flags empty promise handlers in JavaScript and TypeScript', () => {
     const handlers = [
       ['fetchUser(id).catch(() => {});'],
@@ -217,7 +267,7 @@ describe('empty-catch', () => {
   });
 
   test('checks rescues in files with alternate Ruby names', () => {
-    for (const path of ['tasks/build.rake', 'pkg/Rakefile', 'Gemfile', 'pkg.gemspec', 'config.ru']) {
+    for (const path of ['tasks/build.rake', 'pkg/Rakefile', 'Gemfile', 'fastlane/Fastfile', 'pkg.gemspec', 'config.ru']) {
       assert.ok(ruleIds(path, lines('rescue', 'end')).includes('empty-catch'), path);
       assert.ok(!ruleIds(path, lines('rescue', '  raise', 'end')).includes('empty-catch'), path);
     }
@@ -889,6 +939,80 @@ test('an apostrophe in SQL hides no comment on the lines below it (#463)', () =>
   assert.deepEqual(ruleIds('a.sql', lines('\\i jobs/*.sql', '-- Let me check the join')), ['narration-comment']);
 });
 
+describe('Terraform comments (#473)', () => {
+  const findingLines = (path, ...texts) => checkFile({ path, lines: texts.map((text, i) => ({ number: i + 1, text })) }, DEFAULT_RULES)
+    .map((finding) => [finding.rule, finding.line]);
+
+  test('flags all three comment forms', () => {
+    for (const path of ['main.tf', 'prod.tfvars']) {
+      assert.deepEqual(
+        findingLines(path, '# Let me add the bucket', '// Let me add the policy', '/* Let me add the role */', 'resource "aws_s3_bucket" "b" {}'),
+        [['narration-comment', 1], ['narration-comment', 2], ['narration-comment', 3]],
+      );
+    }
+  });
+  test('reads every line of a block and the code after it', () => {
+    assert.deepEqual(
+      findingLines('main.tf', '/*', ' * Let me add the policy', '# Let me add the role', 'api_key = "YOUR_API_KEY"', '*/ api_key = "YOUR_API_KEY"', '# Let me add the bucket'),
+      [['narration-comment', 2], ['narration-comment', 3], ['placeholder-value', 5], ['narration-comment', 6]],
+    );
+  });
+  test('reads every comment on a line', () => {
+    assert.deepEqual(findingLines('main.tf', 'a = 1 /* Let me add the role */ // the default'), [['narration-comment', 1]]);
+    assert.deepEqual(findingLines('main.tf', '/* the default */// Let me add the role'), [['narration-comment', 1]]);
+  });
+  test('a /* in a string or a line comment hides nothing below it', () => {
+    for (const text of ['arn = "arn:aws:s3:::bucket/*"', 'arn = "${format("%s /*", var.arn)}"', '# files in /tmp /*', '// files in /tmp /*']) {
+      assert.deepEqual(findingLines('main.tf', text, 'api_key = "YOUR_API_KEY"', '# Let me add the role'), [['placeholder-value', 2], ['narration-comment', 3]], text);
+    }
+  });
+  test('a string whose ${...} runs over several lines is followed to its end', () => {
+    for (const end of [' ])}/*"', ' ])}//Let me add the policy"', ' ])} /* # Let me add the policy"', ' { b = "}" }])}/*"']) {
+      assert.deepEqual(
+        findingLines('main.tf', 'a = "${join("", [', '  "/*", # Let me add the user', '', '  var.b,', end, 'api_key = "YOUR_API_KEY"', '// Let me add the role'),
+        [['narration-comment', 2], ['placeholder-value', 6], ['narration-comment', 7]],
+        end,
+      );
+    }
+  });
+  test('a string opened before a gap in the diff hides nothing after it', () => {
+    const texts = [{ number: 1, text: 'a = "${join("", [' }, { number: 9, text: '} // Let me add the role' }];
+    assert.deepEqual(checkFile({ path: 'main.tf', lines: texts }, DEFAULT_RULES).map((finding) => finding.line), [9]);
+  });
+  test('the text of a heredoc holds no comments and hides nothing below it', () => {
+    const heredocs = [
+      ['user_data = <<EOF', 'EOF'],
+      ['user_data = <<-EOF', '  EOF'],
+      ['user_data = <<EOF', '  EOF'],
+      ['user_data = templatefile(<<-END-OF_FILE', 'END-OF_FILE'],
+      ['user_data = <<EOF\r', 'EOF\r'],
+    ];
+    for (const [open, close] of heredocs) {
+      assert.deepEqual(
+        findingLines('main.tf', open, '# Let me clean up', 'rm -rf /tmp/* /*', 'echo "EOF', close, '// Let me add the role'),
+        [['narration-comment', 6]],
+        JSON.stringify(open),
+      );
+    }
+  });
+  test('a heredoc opens only outside strings and comments', () => {
+    for (const text of ['a = "<<EOF"', '# run cat <<EOF', '// run cat <<EOF', '/* run cat <<EOF', 'a = "x <<EOF', 'a = 1//<<EOF', 'a = 1#<<EOF', 'a = 1/* <<EOF']) {
+      const [close, ...rest] = text.startsWith('/*') ? ['*/'] : [''];
+      assert.deepEqual(findingLines('main.tf', text, close, ...rest, '# Let me add the role'), [['narration-comment', 3]], text);
+    }
+  });
+  test('a script whose heredoc opens above the diff opens no block', () => {
+    for (const text of ['rm -rf /tmp/*', 'curl https://example.com/*', 'cp -r ${path.module}/* /srv', 'for f in $(pwd)/*; do', 'cp "$dir"/* /srv']) {
+      assert.deepEqual(findingLines('main.tf', text, 'EOF', 'api_key = "YOUR_API_KEY"'), [['placeholder-value', 3]], text);
+    }
+  });
+  test('reads a # or // after the star of a block line, and leaves a doc block alone', () => {
+    assert.deepEqual(findingLines('main.tf', '/*', ' * # Let me add the role', ' * // Let me add the policy', ' */'), [['narration-comment', 2], ['narration-comment', 3]]);
+    assert.deepEqual(findingLines('main.tf', '/**', ' * code omitted for brevity', ' */', '# code omitted for brevity'), [['placeholder-code', 4]]);
+    assert.deepEqual(findingLines('main.tf', '/*', ' * code omitted for brevity', ' */'), [['placeholder-code', 2]]);
+  });
+});
+
 describe('Zig, Solidity, PowerShell and Julia comments (#195)', () => {
   test('flags placeholder-code in Zig and Solidity files', () => {
     assert.deepEqual(
@@ -1187,5 +1311,70 @@ describe('Markdown ignore examples (#461)', () => {
     const doc = lines('```', 'It is a game-changer.', '<!-- slop-check-ignore-next-line -->',
       'It is a game-changer.', 'It is a game-changer. <!-- slop-check-ignore -->', '```');
     assert.deepEqual(ruleIds('README.md', doc), ['buzzword']);
+  });
+});
+
+describe('comments inside TOML strings and Terraform and Perl heredocs (#483)', () => {
+  function findings(path, ...texts) {
+    const numbered = lines(...texts).map(([number, text]) => ({ number, text }));
+    return checkFile({ path, lines: numbered }, DEFAULT_RULES)
+      .map((finding) => `${finding.rule}:${finding.line}`);
+  }
+
+  for (const quote of ['"""', "'''"]) {
+    test(`TOML ${quote} strings`, () => {
+      assert.deepEqual(findings('a.toml',
+        `help = ${quote}`, '# Let me show you the options', quote, '# Let me show you the options',
+      ), ['narration-comment:4']);
+      assert.deepEqual(findings('a.toml',
+        `help = ${quote}one line${quote} # Let me check`, '# Let me check',
+      ), ['narration-comment:1', 'narration-comment:2']);
+    });
+  }
+
+  test('a TOML string can end in extra quotes, and a literal string has no escapes', () => {
+    assert.deepEqual(findings('a.toml', 'a = """say "hi"""" # Let me check', '# Let me check'),
+      ['narration-comment:1', 'narration-comment:2']);
+    assert.deepEqual(findings('a.toml', "path = '''", "C:\\''' # Let me check", '# Let me check'),
+      ['narration-comment:2', 'narration-comment:3']);
+    assert.deepEqual(findings('a.toml', "path = 'C:\\' # Let me check"), ['narration-comment:1']);
+  });
+
+  test('Terraform heredocs', () => {
+    for (const path of ['a.tf', 'a.tfvars']) {
+      assert.deepEqual(findings(path,
+        'doc = <<EOT', '# Let me show you the options', 'EOT', '# Let me check',
+      ), ['narration-comment:4']);
+      // Terraform allows an indent before the end word, also without the `-`.
+      assert.deepEqual(findings(path,
+        'doc = trimspace(<<-END-DOC', '  # Let me check', '  END-DOC', ') # Let me check',
+      ), ['narration-comment:4']);
+      assert.deepEqual(findings(path, 'doc = <<EOT', '# Let me check', '  EOT', '# Let me check'), ['narration-comment:4']);
+      assert.deepEqual(findings(path, 'a = "<<EOT"', '# Let me check'), ['narration-comment:2']);
+      assert.deepEqual(findings(path, '// doc = <<EOT', '// EOT', '# Let me check'), ['narration-comment:3']);
+      assert.deepEqual(findings(path, '/* doc = <<EOT */', '# Let me check'), ['narration-comment:2']);
+      assert.deepEqual(findings(path, '/*', ' * doc = <<-EOT', ' */', '# Let me check'), ['narration-comment:4']);
+      assert.deepEqual(findings(path, '/* why */ doc = <<EOT', '# Let me check', 'EOT', '# Let me check'), ['narration-comment:4']);
+      assert.deepEqual(findings(path, 'a = f("https://example.com", <<EOT', '# Let me check', 'EOT', ')'), []);
+    }
+  });
+
+  test('Perl heredocs', () => {
+    for (const path of ['a.pl', 'a.pm']) {
+      for (const opener of ['<<END;', '<<"END";', "<<'END';", '<< "END";']) {
+        assert.deepEqual(findings(path,
+          `my $s = ${opener}`, '# Let me show you the options', '  END', '# Let me check', 'END', '# Let me check',
+        ), ['narration-comment:6'], opener);
+      }
+      assert.deepEqual(findings(path, 'print <<~END;', '  # Let me check', '  END', '# Let me check'), ['narration-comment:4']);
+      assert.deepEqual(findings(path, 'print <<"THE END";', '# Let me check', 'THE END', '# Let me check'), ['narration-comment:4']);
+      assert.deepEqual(findings(path, 'f(<<A, <<B);', '# Let me check', 'A', '# Let me check', 'B', '# Let me check'), ['narration-comment:6']);
+    }
+  });
+
+  test('a Perl shift opens no heredoc, and a # inside code hides no later comment', () => {
+    assert.deepEqual(findings('a.pl', 'my $y = $x << 2;', 'my $z = $x<<WIDTH;', '# Let me check'), ['narration-comment:3']);
+    assert.deepEqual(findings('a.pl', 'my $n = $#list; # Let me check'), ['narration-comment:1']);
+    assert.deepEqual(findings('a.pl', 'my $x = 1;# print <<EOT;', '# Let me check'), ['narration-comment:2']);
   });
 });

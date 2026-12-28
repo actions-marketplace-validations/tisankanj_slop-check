@@ -197,8 +197,8 @@ function readRules(rawRules, knownIds, warnings, location) {
   for (const [id, value] of Object.entries(rawRules)) {
     if (!knownIds.includes(id)) {
       warnings.push(`unknown rule "${id}" in ${location}`);
-    } else if (value !== 'on' && value !== 'off') {
-      warnings.push(`rule "${id}" in ${location} must be "on" or "off"`);
+    } else if (value !== 'on' && value !== 'off' && value !== 'warn') {
+      warnings.push(`rule "${id}" in ${location} must be "on", "off" or "warn"`);
     } else {
       rules[id] = value;
     }
@@ -480,7 +480,7 @@ export function enabledRules(config, path) {
   const enabled = new Set();
   for (const rule of RULES) {
     const setting = config.rules[rule.id];
-    if (setting === 'on' || (setting === undefined && rule.defaultOn)) {
+    if (setting === 'on' || setting === 'warn' || (setting === undefined && rule.defaultOn)) {
       enabled.add(rule.id);
     }
   }
@@ -492,7 +492,7 @@ export function enabledRules(config, path) {
       continue;
     }
     for (const [id, value] of Object.entries(override.rules)) {
-      if (value === 'on') {
+      if (value === 'on' || value === 'warn') {
         enabled.add(id);
       } else if (value === 'off') {
         enabled.delete(id);
@@ -500,6 +500,34 @@ export function enabledRules(config, path) {
     }
   }
   return enabled;
+}
+
+export function warnRules(config, path) {
+  if (config.onlyRules?.length) {
+    return new Set();
+  }
+  const warned = new Set();
+  for (const rule of RULES) {
+    if (config.rules[rule.id] === 'warn') {
+      warned.add(rule.id);
+    }
+  }
+  if (!path || !config.overrides?.length) {
+    return warned;
+  }
+  for (const override of config.overrides) {
+    if (!override.files.some((pattern) => matchGlob(pattern, path))) {
+      continue;
+    }
+    for (const [id, value] of Object.entries(override.rules)) {
+      if (value === 'warn') {
+        warned.add(id);
+      } else if (value === 'on' || value === 'off') {
+        warned.delete(id);
+      }
+    }
+  }
+  return warned;
 }
 
 export function isIgnored(path, config) {

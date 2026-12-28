@@ -5,19 +5,66 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Added
+
+- A rule in `.slopcheckrc.json` (`rules` and `overrides`) can now be set to `"warn"`: its findings
+  are reported (`[warn]` in text, `"level": "warn"` in JSON, `note` in SARIF, `info` in GitLab,
+  and `::notice` in GitHub Actions) without counting in the score, `--max-score` or `--fail-on`
+  ([#546](https://github.com/tisankanj/slop-check/pull/546), [@monchorox](https://github.com/monchorox)).
+- `secret-fallback` catches `process.env` destructuring defaults, TypeScript casts, `<script>`
+  blocks in Vue and Svelte files (leaving templates alone), and Python bytes fallbacks such as
+  `b'dev'`
+  ([#542](https://github.com/tisankanj/slop-check/pull/542), [@monchorox](https://github.com/monchorox)).
+- `chat-reply-commit` catches chat replies pasted into commit messages, including
+  `Here's a commit message` and `I hope this helps!`
+  ([#540](https://github.com/tisankanj/slop-check/pull/540), [@Pybsama](https://github.com/Pybsama)).
+- `debug-leftover` catches Python `ipdb.set_trace()` and `pudb.set_trace()` and Ruby
+  `binding.break` and `binding.b`, also with arguments such as `context=5`. It skips mentions of these calls
+  in strings and comments
+  ([#529](https://github.com/tisankanj/slop-check/pull/529), [@Pybsama](https://github.com/Pybsama)).
+- Check `Jenkinsfile` as Groovy and `Vagrantfile`, `Podfile`, `Fastfile`, `Appfile`, `Brewfile` and
+  `Guardfile` as Ruby
+  ([#541](https://github.com/tisankanj/slop-check/pull/541), [@Pybsama](https://github.com/Pybsama)).
+
 ### Fixed
 
+- Bumping a submodule no longer scores files inside it when Git's `diff.submodule` is set to `diff`
+  ([#547](https://github.com/tisankanj/slop-check/pull/547), [@Pybsama](https://github.com/Pybsama)).
+- The GitLab Code Quality recipe in the README compares a merge request with its target branch, not always the
+  default branch. It runs in merge request pipelines, on the default branch and on protected branches
+  ([#543](https://github.com/tisankanj/slop-check/pull/543), [@jay23606](https://github.com/jay23606)).
+- In HTML, Vue and Svelte, a comment right after a tag is read, and so is every comment on a line. A `<!--` in a
+  quoted attribute stays text
+  ([#531](https://github.com/tisankanj/slop-check/pull/531), [@25mohit](https://github.com/25mohit)).
+- Commit checks skip the subject Git copies for a revert, a reapply or an autosquash commit, lines that start
+  with `>`, and text in an HTML `<blockquote>`
+  ([#530](https://github.com/tisankanj/slop-check/pull/530), [@Debykyl88](https://github.com/Debykyl88)).
+- The Action explains failed PR comments: token authentication, write permissions, rate limits, and network errors.
+  It omits raw error text and keeps the job summary and configured gates unchanged
+  ([#544](https://github.com/tisankanj/slop-check/pull/544), [@Hiue259](https://github.com/Hiue259)).
 - `placeholder-test` flags an empty test whose callback takes a parameter, such as
   `it('saves', async ({ page }) => {})` or `test('saves', t => {})`. A test that waits for `done`, `cb` or
   `callback` is still not flagged
   ([#525](https://github.com/tisankanj/slop-check/pull/525), [@jay23606](https://github.com/jay23606)).
+- The Action's job summary has its own limit, just under 1 MiB, so a large report is no longer cut at the limit
+  of a pull request comment. If the summary is still cut, it says how many findings are missing
+  ([#528](https://github.com/tisankanj/slop-check/pull/528), [@Murtuza-Chawala](https://github.com/Murtuza-Chawala)).
 - `disclaimer-comment` allows descriptions such as `Returns true if this is a mock location`. It still
   flags `This is a mock` and `This is a placeholder` at the start of a comment, or after a label such
   as `Note:` or `TODO`
   ([#521](https://github.com/tisankanj/slop-check/pull/521), [@maxrodes74-dot](https://github.com/maxrodes74-dot)).
+- Terraform files are checked for `//` and `/* */` comments too
+  ([#539](https://github.com/tisankanj/slop-check/pull/539), [@Amaann190](https://github.com/Amaann190)).
 - In Markdown and MDX, `slop-check-ignore-file`, `-start` and `-end` in a code fence are examples. They no
   longer hide findings outside the fence, and `--report-unused-ignores` does not list them
   ([#522](https://github.com/tisankanj/slop-check/pull/522), [@jayantkjais](https://github.com/jayantkjais)).
+- Lines inside TOML `"""` and `'''` strings and inside Terraform and Perl heredocs are no longer read as
+  comments ([#527](https://github.com/tisankanj/slop-check/pull/527), [@arthurMPBBY](https://github.com/arthurMPBBY)).
+- `empty-catch` finds a block that holds only blank lines, in every language it reads
+  ([#532](https://github.com/tisankanj/slop-check/pull/532), [@Amaann190](https://github.com/Amaann190)).
+- `empty-catch` flags an empty Go check that assigns more than the error, such as
+  `if _, err := w.Write(data); err != nil {}`
+  ([#545](https://github.com/tisankanj/slop-check/pull/545), [@DonFazen](https://github.com/DonFazen)).
 
 ## [1.10.0] - 2026-12-28
 

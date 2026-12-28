@@ -9,7 +9,8 @@ const MAX_FILE_BYTES = 1024 * 1024;
 
 // The exact diff format slop-check parses, whatever the user's git config says.
 const DIFF_OPTIONS = [
-  '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--src-prefix=a/', '--dst-prefix=b/',
+  '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames',
+  '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/',
 ];
 const SHALLOW_HINT = 'this is a shallow clone, so the base commit is missing. Use actions/checkout with fetch-depth: 0, or run git fetch --unshallow.';
 

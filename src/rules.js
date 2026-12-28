@@ -157,6 +157,9 @@ const DEBUG_PYTHON_PRINT = new RegExp(
   'i',
 );
 
+// Both take arguments, as in `ipdb.set_trace(context=5)`.
+const PYTHON_DEBUGGER_CALL = /\b(?:ipdb|pudb)\.set_trace\(/;
+
 const DEBUG_OUTPUT = [
   /^\s*debugger\s*;?\s*$/,
   /\bbreakpoint\(\)/,
@@ -171,7 +174,8 @@ const DEBUG_BY_EXTENSION = {
   // (`f"{x=}"`) and words such as `here` or `debug` in the printed text.
   py: DEBUG_PYTHON_PRINT,
   rs: /\bdbg!\s*[(\[{]/,
-  rb: /(?:^|[;\s])(?:binding\.(?:pry|irb)|byebug)(?=\s*(?:$|;|#|if\b|unless\b))/,
+  // `binding.break(do: 'info')` runs a debugger command there.
+  rb: /(?:^|[;\s])(?:(?:binding\.(?:pry|irb|break|b)|byebug)(?=\s*(?:$|;|#|if\b|unless\b))|binding\.(?:break|b)\()/,
   php: /(?<!\bfunction\s+)(?<![\w$>:])\b(?:var_dump|dd|dump)\s*\(/i,
 };
 
@@ -226,12 +230,15 @@ const NARRATION = new RegExp(
   'i',
 );
 
-// Markdown has no comments, so a pasted chat reply is read as the whole line. The list is
-// narrow on purpose: "Let me" or "I've added" are normal in a blog post.
-const CHAT_REPLY_MARKDOWN = new RegExp(
+// Read whole lines in Markdown and commit messages. Both can start with
+// ordinary prose such as "Let me" or "I've added".
+const CHAT_REPLY = new RegExp(
   String.raw`^(?:certainly!|absolutely!|sure! here\b|here(?:[’']s the|\s+is the|[’']s your) (?:updated|revised|complete|improved|polished) (?:version|readme|file|code|document|draft)\b|i hope this helps\b|let me know if you(?:[’']d| would) like (?:me to|any)\b|as an ai (?:language )?model\b)`,
   'i',
 );
+
+// The words end the line or lead to a colon, so `Here is the commit message parser` is prose.
+const COMMIT_MESSAGE_INTRO = /^here(?:[’']s| is) (?:the|a) commit message(?:\s*$|\b[^.:]*:)/i;
 
 const DISCLAIMERS = [
   /\bin a real(?:[- ]world)? (?:app|application|project|scenario|system|implementation)\b/i,
@@ -330,59 +337,188 @@ const SECRET_NAME = '[A-Z0-9_]*(?:SECRET|PASSWORD|TOKEN|API_KEY|PRIVATE_KEY|SECR
 const QUOTED_SECRET_NAME = `\\s*['"]${SECRET_NAME}['"]\\s*`;
 // A string that starts with an interpolation, such as `${config.secret}`, is not written in the code.
 const NON_EMPTY_STRING = '(?:\'[^\']|"(?!#\\{)[^"]|`(?!\\$\\{)[^`])';
+const PYTHON_NON_EMPTY_STRING = `(?:[bB][rR]?|[rR][bB]?|[uU])?${NON_EMPTY_STRING}`;
+const JS_ENV_SECRET = `\\bprocess\\.env(?:\\??\\.${SECRET_NAME}|(?:\\?\\.)?\\[${QUOTED_SECRET_NAME}\\])!?`;
 const SECRET_FALLBACKS = [
-  // JavaScript: process.env.NAME || 'x', process.env['NAME'] ?? 'x'
-  new RegExp(`\\bprocess\\.env(?:\\??\\.${SECRET_NAME}|(?:\\?\\.)?\\[${QUOTED_SECRET_NAME}\\])!?\\s*(?:\\|\\||\\?\\?)=?\\s*${NON_EMPTY_STRING}`, 'g'),
-  // Python: os.getenv('NAME', 'x'), os.environ.get('NAME') or 'x'
-  new RegExp(`\\b(?:environ\\.get|getenv)\\(${QUOTED_SECRET_NAME}(?:,\\s*(?:default\\s*=\\s*)?|\\)\\s*or\\s+)${NON_EMPTY_STRING}`, 'g'),
+  // JavaScript / TypeScript: process.env.NAME || 'x', process.env.NAME as string || 'x'
+  new RegExp(`${JS_ENV_SECRET}(?:\\s+(?:as|[|&])\\s*[^\\s,|&;()]+)*\\s*(?:\\|\\||\\?\\?)=?\\s*${NON_EMPTY_STRING}`, 'g'),
+  // Parenthesized TypeScript cast: (process.env.NAME as string) || 'x', (<string>process.env.NAME) || 'x'
+  new RegExp(`(?<![\\w$.\\])]|[^=]>)\\(\\s*(?:<[^<>()\\n]+>\\s*)?${JS_ENV_SECRET}(?:\\s+as\\s+[^()\\n]+)?\\)!?\\s*(?:\\|\\||\\?\\?)=?\\s*${NON_EMPTY_STRING}`, 'g'),
+  // Unparenthesized TypeScript prefix cast: <string>process.env.NAME || 'x'
+  new RegExp(`(?<![\\w$.])<[^<>()\\n]+>\\s*${JS_ENV_SECRET}\\s*(?:\\|\\||\\?\\?)=?\\s*${NON_EMPTY_STRING}`, 'g'),
+  // Python: os.getenv('NAME', 'x'), os.getenv('NAME', b'x'), os.environ.get('NAME') or 'x'
+  new RegExp(`\\b(?:environ\\.get|getenv)\\(${QUOTED_SECRET_NAME}(?:,\\s*(?:default\\s*=\\s*)?|\\)\\s*or\\s+)${PYTHON_NON_EMPTY_STRING}`, 'g'),
   // Ruby: ENV.fetch('NAME', 'x'), ENV.fetch('NAME') { 'x' }, ENV['NAME'] || 'x'
   new RegExp(`\\bENV\\.fetch\\(?${QUOTED_SECRET_NAME}(?:,\\s*|\\)\\s*\\{\\s*)${NON_EMPTY_STRING}`, 'g'),
   new RegExp(`\\bENV\\[${QUOTED_SECRET_NAME}\\]\\s*\\|\\|=?\\s*${NON_EMPTY_STRING}`, 'g'),
 ];
-const SECRET_FALLBACK_EXTENSIONS = ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'py', 'rb'];
+// `} = process.env`, but not a property of it, such as `} = process.env.config`.
+const ENV_DESTRUCTURE_TARGET = /\}\s*=\s*process\??\.env\b(?!\s*(?:\?\.|[.[]))/g;
+const DESTRUCTURED_SECRET_BINDING = new RegExp(
+  `^(?:${SECRET_NAME}|\\[${QUOTED_SECRET_NAME}\\])(?:\\s*:\\s*[A-Za-z_$][\\w$]*)?\\s*=\\s*${NON_EMPTY_STRING}`,
+);
+// Most lines do not read the environment. This check first keeps the rule fast.
+const READS_ENVIRONMENT = /process\??\.env|environ|getenv|ENV/;
+const SECRET_FALLBACK_EXTENSIONS = ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'vue', 'svelte', 'py', 'rb'];
 
 // False when `index` is in a comment or in the text of a string, so a message that only names the
-// code does not count. Code inside `${...}` or `#{...}` does.
-function isInCode(text, index, commentMarker, startsInString) {
+// code does not count. Code inside `${...}` or `#{...}` does. Scanning left to right keeps
+// multi-match lines linear.
+function createCodeReader(text, commentMarker, startsInString) {
   // The quotes and interpolations open at the current character, the innermost last.
   const open = startsInString ? ['`'] : [];
-  for (let i = 0; i < index; i += 1) {
+  let i = 0;
+  let closedByComment = false;
+
+  return (index) => {
+    if (closedByComment) {
+      return false;
+    }
+    while (i < index) {
+      const inner = open.at(-1);
+      if (inner && inner !== '}') {
+        if (text[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (text[i] === inner) {
+          open.pop();
+        } else if (inner !== "'" && text.startsWith(inner === '`' ? '${' : '#{', i)) {
+          open.push('}');
+          i += 2;
+          continue;
+        }
+      } else if (text[i] === inner) {
+        open.pop();
+      } else if (/['"`]/.test(text[i])) {
+        open.push(text[i]);
+      } else if (text.startsWith('/*', i)) {
+        const end = text.indexOf('*/', i + 2);
+        if (end === -1) {
+          closedByComment = true;
+          return false;
+        }
+        if (end > index) {
+          return false;
+        }
+        i = end + 2;
+        continue;
+      } else if (text.startsWith(commentMarker, i)) {
+        closedByComment = true;
+        return false;
+      }
+      i += 1;
+    }
+    return open.length === 0 || open.at(-1) === '}';
+  };
+}
+
+function hasSecretDefaultInObjectPattern(slice) {
+  let depth = 0;
+  let quote = null;
+  let entryStart = 0;
+  for (let i = 0; i <= slice.length; i += 1) {
+    const ch = slice[i];
+    if (i === slice.length) {
+      if (DESTRUCTURED_SECRET_BINDING.test(slice.slice(entryStart).trimStart())) {
+        return true;
+      }
+      break;
+    }
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (slice.startsWith('/*', i)) {
+      const end = slice.indexOf('*/', i + 2);
+      if (end === -1) {
+        break;
+      }
+      i = end + 1;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+    } else if (ch === '(' || ch === '[' || ch === '{') {
+      depth += 1;
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      depth = Math.max(0, depth - 1);
+    } else if (ch === ',' && depth === 0) {
+      if (DESTRUCTURED_SECRET_BINDING.test(slice.slice(entryStart, i).trimStart())) {
+        return true;
+      }
+      entryStart = i + 1;
+    }
+  }
+  return false;
+}
+
+function hasDestructuredSecretFallback(text, startsInString) {
+  const targets = new Set();
+  for (const match of text.matchAll(ENV_DESTRUCTURE_TARGET)) {
+    targets.add(match.index);
+  }
+  if (targets.size === 0) {
+    return false;
+  }
+  const open = startsInString ? ['`'] : [];
+  const braceStack = [];
+  for (let i = 0; i < text.length; i += 1) {
     const inner = open.at(-1);
     if (inner && inner !== '}') {
       if (text[i] === '\\') {
         i += 1;
       } else if (text[i] === inner) {
         open.pop();
-      } else if (inner !== "'" && text.startsWith(inner === '`' ? '${' : '#{', i)) {
+      } else if (inner !== "'" && text.startsWith('${', i)) {
         open.push('}');
+        i += 1;
       }
-    } else if (text[i] === inner) {
+      continue;
+    }
+    if (text[i] === inner) {
       open.pop();
     } else if (/['"`]/.test(text[i])) {
       open.push(text[i]);
     } else if (text.startsWith('/*', i)) {
       const end = text.indexOf('*/', i + 2);
-      if (end === -1 || end > index) {
-        return false;
+      if (end === -1) {
+        break;
       }
       i = end + 1;
-    } else if (text.startsWith(commentMarker, i)) {
-      return false;
-    }
-  }
-  return open.length === 0 || open.at(-1) === '}';
-}
-
-function hasSecretFallback(ctx) {
-  const commentMarker = JAVASCRIPT_EXTENSIONS.includes(ctx.file.extension) ? '//' : '#';
-  for (const pattern of SECRET_FALLBACKS) {
-    for (const match of ctx.text.matchAll(pattern)) {
-      if (isInCode(ctx.text, match.index, commentMarker, ctx.startsInString)) {
+    } else if (text.startsWith('//', i)) {
+      break;
+    } else if (text[i] === '{') {
+      braceStack.push(i);
+    } else if (text[i] === '}' && braceStack.length > 0) {
+      const openIndex = braceStack.pop();
+      if (targets.has(i) && hasSecretDefaultInObjectPattern(text.slice(openIndex + 1, i))) {
         return true;
       }
     }
   }
   return false;
+}
+
+function hasSecretFallback(ctx) {
+  if (!READS_ENVIRONMENT.test(ctx.text)) {
+    return false;
+  }
+  const isJs = JAVASCRIPT_EXTENSIONS.includes(ctx.file.extension);
+  const commentMarker = isJs ? '//' : '#';
+  for (const pattern of SECRET_FALLBACKS) {
+    const isCodeAt = createCodeReader(ctx.text, commentMarker, ctx.startsInString);
+    for (const match of ctx.text.matchAll(pattern)) {
+      if (isCodeAt(match.index)) {
+        return true;
+      }
+    }
+  }
+  return isJs && hasDestructuredSecretFallback(ctx.text, ctx.startsInString);
 }
 
 // The copyright, registered and trademark signs count as pictographic in Unicode.
@@ -427,8 +563,10 @@ const PROMISE_CATCH_OPENS_BLOCK = new RegExp(String.raw`${PROMISE_CATCH_OPENS}\s
 const PROMISE_CATCH_CLOSES_BLOCK = /^\}\s*,?\s*\)/;
 const PROMISE_RESULT_USED = /^\s*(?:return|yield)\b|[^=!<>]=(?![=>])|=>/;
 const JS_COMMENT_MARKER = /\/\/|\/\*/;
-const GO_EMPTY_ERR_SAME_LINE = /\bif\s+(?:err\s*(?::=|=)[^;]+;\s*)?err\s*!=\s*nil\s*\{\s*\}/;
-const GO_ERR_OPENS_BLOCK = /\bif\s+(?:err\s*(?::=|=)[^;]+;\s*)?err\s*!=\s*nil\s*\{\s*$/;
+// `if err != nil {`, also after `err := f();`, `n, err := f();` or `s.conn, err = f();`.
+const GO_ERR_CHECK = String.raw`\bif\s+(?:(?:[\w.]+\s*,\s*)*err\s*(?::=|=)[^;]+;\s*)?err\s*!=\s*nil\s*\{`;
+const GO_EMPTY_ERR_SAME_LINE = new RegExp(String.raw`${GO_ERR_CHECK}\s*\}`);
+const GO_ERR_OPENS_BLOCK = new RegExp(String.raw`${GO_ERR_CHECK}\s*$`);
 const BROAD_EXCEPT = String.raw`except(?:\s+(?:Exception|BaseException)(?:\s+as\s+\w+)?)?`;
 const PYTHON_EXCEPT_PASS = new RegExp(String.raw`^\s*${BROAD_EXCEPT}\s*:\s*pass\s*$`);
 const PYTHON_BROAD_EXCEPT_OPENS = new RegExp(String.raw`^\s*${BROAD_EXCEPT}\s*:\s*$`);
@@ -720,7 +858,8 @@ function isEmptyCatch(ctx) {
     return false;
   }
   const code = withoutStrings(ctx.text);
-  const nextLine = ctx.next ? ctx.next.text.trim() : '';
+  // Blank lines are not a body, so the block is read without them.
+  const [nextLine = '', lineAfterNext = ''] = ctx.lookahead.map((line) => line.text.trim()).filter((text) => text !== '');
   if (ctx.file.extension === 'ps1' || ctx.file.extension === 'psm1') {
     return emptyBroadCatch(ctx, code, POWERSHELL_BROAD_CATCH);
   }
@@ -754,8 +893,7 @@ function isEmptyCatch(ctx) {
   // Allman style: `catch (...)` with `{` on the next line.
   const noBrace = CATCH_NO_BRACE.exec(code);
   if (noBrace !== null && !isDeliberateCatchName(noBrace[1], ctx.file.extension)) {
-    const afterBrace = ctx.lookahead && ctx.lookahead[1] ? ctx.lookahead[1].text.trim() : '';
-    return nextLine === '{' && afterBrace.startsWith('}');
+    return nextLine === '{' && lineAfterNext.startsWith('}');
   }
   return false;
 }
@@ -1084,11 +1222,14 @@ export const RULES = [
       if (!pattern) {
         return false;
       }
-      // Python debug prints live inside string literals, so the pattern reads
-      // the raw line with only the trailing comment removed. Blanked-out
-      // strings would hide the `=` in `f"{x=}"` and the words in `print("here")`.
+      // Keep string contents for print(f"{x=}") and print("here"), but blank them
+      // for debugger calls so a quoted example stays quiet.
       if (ctx.file.extension === 'py') {
-        return pattern.test(ctx.text.split('#')[0]);
+        const code = codeBeforeComment(ctx.text, '#');
+        return pattern.test(code) || (!ctx.startsInString && PYTHON_DEBUGGER_CALL.test(withoutStrings(code)));
+      }
+      if (ctx.file.extension === 'rb' && ctx.startsInString) {
+        return false;
       }
       const code = ctx.file.extension === 'php'
         ? maskStrings(ctx.text).split(marker)[0]
@@ -1157,7 +1298,7 @@ export const RULES = [
     appliesTo: (file) => isMarkdownFile(file) && !file.isTest && !file.isExample,
     // check.js marks lines inside a code fence; a sample there is not the assistant talking.
     // With --stdin the fences above a diff are unknown, so the rule stays silent there.
-    check: (ctx) => ctx.fenceKnown !== false && !ctx.inFence && CHAT_REPLY_MARKDOWN.test(ctx.text.trimStart()),
+    check: (ctx) => ctx.fenceKnown !== false && !ctx.inFence && CHAT_REPLY.test(ctx.text.trimStart()),
   },
   {
     id: 'disclaimer-comment',
@@ -1192,7 +1333,13 @@ export const RULES = [
     scope: 'line',
     message: 'Secret with a public fallback. Stop when the variable is missing.',
     appliesTo: (file) => SECRET_FALLBACK_EXTENSIONS.includes(file.extension) && !file.isTest && !file.isExample,
-    check: (ctx) => !ctx.isCommentLine && hasSecretFallback(ctx) && !isPlaceholderValue(ctx.text),
+    check: (ctx) => {
+      if ((ctx.file.extension === 'vue' || ctx.file.extension === 'svelte')
+        && (ctx.isMarkup || !JAVASCRIPT_EXTENSIONS.includes(ctx.blockExtension))) {
+        return false;
+      }
+      return !ctx.isCommentLine && hasSecretFallback(ctx) && !isPlaceholderValue(ctx.text);
+    },
   },
   {
     id: 'restating-comment',
@@ -1237,6 +1384,18 @@ export const RULES = [
     check: (ctx) => {
       const text = ctx.file.style === 'text' ? ctx.text : ctx.comment;
       return text !== null && matchesAny(text, BUZZWORDS);
+    },
+  },
+  {
+    id: 'chat-reply-commit',
+    weight: MEDIUM,
+    defaultOn: true,
+    scope: 'commit',
+    message: 'Remove the pasted chat reply from the commit message.',
+    appliesTo: () => false,
+    check: (ctx) => {
+      const line = ctx.text.trimStart();
+      return CHAT_REPLY.test(line) || COMMIT_MESSAGE_INTRO.test(line);
     },
   },
   {

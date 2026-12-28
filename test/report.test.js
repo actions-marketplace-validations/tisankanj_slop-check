@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatText, formatJson, formatGitlab, formatMarkdown } from '../src/report.js';
+import { formatAnnotations, formatText, formatJson, formatGitlab, formatMarkdown, formatSarif } from '../src/report.js';
 
 const RESULT = {
   base: 'origin/main',
@@ -204,6 +204,43 @@ test('baseline count survives a shortened Markdown report', () => {
   assert.match(md, /2000 high, 0 medium, 0 low\./);
 });
 
+test('markdown summary preserves the complete report beyond the comment limit', () => {
+  const findings = Array.from({ length: 2000 }, (_, index) => ({ ...RESULT.findings[0], line: index + 1 }));
+  const md = formatMarkdown({ ...RESULT, findings }, { maxBytes: 1024 * 1024 - 1 });
+  assert.ok(Buffer.byteLength(md) < 1024 * 1024);
+  assert.doesNotMatch(md, /report cut short/);
+  assert.equal((md.match(/Error swallowed\./g) || []).length, findings.length);
+  assert.equal(formatMarkdown(RESULT, { maxBytes: 1024 * 1024 - 1 }), formatMarkdown(RESULT));
+});
+
+test('a shortened summary counts UTF-8 bytes and names the omitted findings', () => {
+  const findings = Array.from({ length: 1200 }, (_, index) => ({
+    ...RESULT.findings[0], file: 'unicode.js', line: index + 1, message: 'é'.repeat(500),
+  }));
+  const md = formatMarkdown({ ...RESULT, findings }, {
+    maxBytes: 1024 * 1024 - 1, fullReport: 'in the job log',
+  });
+  const shown = (md.match(/^unicode\.js:\d+  empty-catch  é+$/gm) || []).length;
+  assert.ok(shown > 0 && shown < findings.length);
+  assert.ok(Buffer.byteLength(md) < 1024 * 1024);
+  assert.ok(md.includes(`${findings.length - shown} findings not shown`));
+  assert.match(md, /see the full report in the job log/);
+});
+
+test('the summary byte budget includes Markdown wrappers and fences', () => {
+  const findings = Array.from({ length: 30 }, (_, index) => ({
+    ...RESULT.findings[0], file: 'a````b.js', line: index + 1, message: '界'.repeat(20),
+  }));
+  const marker = '<!-- ' + 'x'.repeat(180) + ' -->';
+  const md = formatMarkdown({ ...RESULT, findings }, { maxBytes: 1000, marker });
+  assert.ok(Buffer.byteLength(md) <= 1000);
+  assert.ok(md.startsWith(marker));
+  const fence = /^(`+)text$/m.exec(md)[1];
+  assert.ok(fence.length > 4);
+  assert.ok(md.includes(`\n${fence}\n`));
+  assert.match(md, /findings not shown/);
+});
+
 test('markdown report matches action summary structure and supports optional marker (#282)', () => {
   const md = formatMarkdown(RESULT, { version: '1.5.0' });
   assert.match(md, /^### Slop score: 7\/100 \(Mostly human\)\n\n```text\n/);
@@ -218,4 +255,47 @@ test('markdown report matches action summary structure and supports optional mar
   const clean = { ...RESULT, findings: [], score: 0, label: 'Hand-written', color: 'brightgreen' };
   const cleanMd = formatMarkdown(clean);
   assert.ok(!cleanMd.includes('Rules:'));
+});
+
+test('warn findings are marked across text, JSON, GitLab, SARIF, annotations, Markdown, and stats (#283)', () => {
+  const warnFinding = { ...RESULT.findings[0], level: 'warn' };
+  const warnOnly = { ...RESULT, score: 0, label: 'Hand-written', color: 'brightgreen', findings: [warnFinding] };
+  const mixed = { ...RESULT, score: 1, label: 'Mostly human', color: 'green', findings: [warnFinding, RESULT.findings[2]] };
+
+  const textWarnOnly = formatText(warnOnly, { color: false });
+  assert.match(textWarnOnly, /57\s+empty-catch\s+\[warn\] Error swallowed/);
+  assert.match(textWarnOnly, /^1 warning\.  Run with --badge/m);
+  assert.match(formatText(warnOnly, { color: true }), /\x1b\[33m\[warn\]\x1b\[0m /);
+
+  const textMixed = formatText(mixed, { color: false });
+  assert.match(textMixed, /^0 high, 0 medium, 1 low \(1 warning\)\.  Run with --badge/m);
+
+  const jsonParsed = JSON.parse(formatJson(mixed));
+  assert.equal(jsonParsed.findings[0].level, 'warn');
+  assert.equal(jsonParsed.findings[0].severity, 'high');
+  assert.equal(jsonParsed.findings[1].level, undefined);
+
+  const gitlab = JSON.parse(formatGitlab(mixed));
+  assert.equal(gitlab[0].severity, 'info');
+  assert.equal(gitlab[1].severity, 'info');
+
+  const sarif = JSON.parse(formatSarif(mixed));
+  assert.equal(sarif.runs[0].results[0].level, 'note');
+  assert.equal(sarif.runs[0].results[1].level, 'note');
+
+  const annotations = formatAnnotations(mixed.findings);
+  assert.match(annotations[0], /^::notice file=src\/user\.js,line=42,title=restating-comment::/);
+  assert.match(annotations[1], /^::notice file=src\/user\.js,line=57,title=empty-catch::/);
+
+  const md = formatMarkdown(warnOnly);
+  assert.match(md, /57\s+empty-catch\s+\[warn\] Error swallowed/);
+  assert.match(md, /^1 warning\.$/m);
+
+  const statsJson = JSON.parse(formatJson(mixed, { stats: true }));
+  assert.deepEqual(statsJson.stats.files, [{ file: 'src/user.js', findings: 2, points: 1 }]);
+  assert.deepEqual(statsJson.stats.rules, [
+    { rule: 'empty-catch', findings: 1, files: 1, warnings: 1 },
+    { rule: 'restating-comment', findings: 1, files: 1 },
+  ]);
+  assert.match(formatText(mixed, { color: false, stats: true }), /^empty-catch \[1 warn\]\s+1\s+1$/m);
 });

@@ -64,13 +64,14 @@ test('--stats rejects output formats without a stats report', () => {
   }
 });
 
-test('--list-rules lists all 19 rules with weight and status', () => {
+test('--list-rules lists every rule with weight and status', () => {
   const { stdout } = run(tmpdir(), ['--list-rules']);
   const rows = stdout.trim().split('\n');
-  assert.equal(rows.length, 19);
+  assert.equal(rows.length, RULES.length);
   assert.match(stdout, /empty-catch\s+high\s+on/);
   assert.match(stdout, /lint-escape\s+low\s+on/);
   assert.match(stdout, /focused-test\s+high\s+on/);
+  assert.match(stdout, /chat-reply-commit\s+medium\s+on/);
   assert.match(stdout, /ai-attribution\s+high\s+off/);
 });
 
@@ -1723,4 +1724,35 @@ test('--rule rejects unknown rule ids and --update-baseline with exit 2 (#381)',
     assert.match(stderr, /--rule only works with a check/);
   }
   assert.equal(run(dir, ['--all', '--report-unused-ignores', '--rule', 'empty-catch']).code, 2);
+});
+
+test('a rule set to "warn" reports findings without counting in score or gates (#283)', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, '.slopcheckrc.json'), '{"rules":{"empty-catch":"warn"}}');
+  writeFileSync(join(dir, 'old.js'), 'try {\n  work();\n} catch (e) {}\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'add old.js');
+
+  const text = run(dir, ['--all', '--max-score', '0', '--fail-on', 'low']);
+  assert.equal(text.code, 0, text.stderr);
+  assert.equal(text.stderr, '');
+  assert.match(text.stdout, /3\s+empty-catch\s+\[warn\] Error swallowed/);
+  assert.match(text.stdout, /Slop score: 0\/100 {2}Hand-written/);
+  assert.match(text.stdout, /^1 warning\.  Run with --badge/m);
+
+  const jsonRun = run(dir, ['--all', '--json', '--max-score', '0', '--fail-on', 'low']);
+  assert.equal(jsonRun.code, 0);
+  const parsed = JSON.parse(jsonRun.stdout);
+  assert.equal(parsed.score, 0);
+  assert.equal(parsed.passed, true);
+  assert.equal(parsed.findings[0].level, 'warn');
+  assert.equal(parsed.findings[0].severity, 'high');
+
+  const listed = run(dir, ['--list-rules']);
+  assert.match(listed.stdout, /empty-catch\s+high\s+warn/);
+  const listedJson = JSON.parse(run(dir, ['--list-rules', '--json']).stdout);
+  assert.equal(listedJson.find((rule) => rule.id === 'empty-catch').level, 'warn');
+
+  const forced = run(dir, ['--all', '--rule', 'empty-catch', '--max-score', '0']);
+  assert.equal(forced.code, 1);
 });

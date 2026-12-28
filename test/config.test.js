@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { matchGlob, loadConfig, loadConfigFile, enabledRules, isIgnored, KNOWN_KEYS, ALLOWED_KEYS } from '../src/config.js';
+import { matchGlob, loadConfig, loadConfigFile, enabledRules, warnRules, isIgnored, KNOWN_KEYS, ALLOWED_KEYS } from '../src/config.js';
 import { RULES } from '../src/rules.js';
 import { makeTempDir } from './helpers.js';
 
@@ -305,7 +305,7 @@ test('overrides validation warns on malformed entries and keeps valid rules', (t
   assert.ok(config.warnings.some((w) => /overrides\[2\]/.test(w) && /"files"/.test(w)));
   assert.ok(config.warnings.some((w) => /overrides\[3\]/.test(w) && /"rules"/.test(w)));
   assert.ok(config.warnings.some((w) => /unknown rule "nope"/.test(w)));
-  assert.ok(config.warnings.some((w) => /rule "buzzword".*"on" or "off"/.test(w)));
+  assert.ok(config.warnings.some((w) => /rule "buzzword".*"on", "off" or "warn"/.test(w)));
   assert.ok(config.warnings.some((w) => /unknown key "file".*Did you mean "files"\?/.test(w)));
 
   // Valid rules in partially invalid entries still take effect.
@@ -397,11 +397,19 @@ test('JSON Schema stays in sync with KNOWN_KEYS, ALLOWED_KEYS and RULES (#280)',
   assert.deepEqual(schemaRuleIds, expectedRuleIds);
 
   for (const id of expectedRuleIds) {
-    assert.deepEqual(schema.$defs.rules.properties[id].enum, ['on', 'off']);
+    assert.deepEqual(schema.$defs.rules.properties[id].enum, ['on', 'off', 'warn']);
   }
 
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.ok(pkg.files.includes('schema'));
+});
+
+test('the GitLab recipe in the README compares with the merge request target branch (#482)', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const recipe = readme.slice(readme.indexOf('## GitLab Code Quality report'), readme.indexOf('## GitHub code scanning'));
+  assert.ok(recipe.includes('CI_MERGE_REQUEST_TARGET_BRANCH_NAME'), 'the GitLab recipe does not compare with the merge request target branch');
+  assert.ok(recipe.includes('merge_request_event'), 'the GitLab recipe does not run in merge request pipelines');
+  assert.ok(recipe.includes('CI_COMMIT_REF_PROTECTED'), 'a release branch gets no report to compare with');
 });
 
 test('the README and the schema name one schema URL, for this version or the next', () => {
@@ -641,4 +649,29 @@ test('onlyRules limits enabledRules and ignores defaults, rules config, and over
 
   const multiple = { ...config, onlyRules: ['em-dash', 'empty-catch'] };
   assert.deepEqual([...enabledRules(multiple, 'src/app.js')].sort(), ['em-dash', 'empty-catch']);
+  assert.deepEqual([...warnRules(multiple, 'src/app.js')], []);
+});
+
+test('config accepts "warn" in rules and overrides without warnings (#283)', (t) => {
+  const dir = dirWithConfig(t, JSON.stringify({
+    rules: { 'empty-catch': 'warn', 'em-dash': 'warn' },
+    overrides: [
+      { files: ['src/**'], rules: { 'empty-catch': 'on', 'debug-leftover': 'warn' } },
+      { files: ['docs/**'], rules: { 'em-dash': 'off' } },
+    ],
+  }));
+  const config = loadConfig(dir);
+  assert.deepEqual(config.warnings, []);
+  assert.deepEqual(config.errors, []);
+
+  assert.equal(enabledRules(config).has('empty-catch'), true);
+  assert.equal(enabledRules(config).has('em-dash'), true);
+  assert.deepEqual([...warnRules(config)].sort(), ['em-dash', 'empty-catch']);
+
+  assert.equal(enabledRules(config, 'src/a.js').has('empty-catch'), true);
+  assert.equal(enabledRules(config, 'src/a.js').has('debug-leftover'), true);
+  assert.deepEqual([...warnRules(config, 'src/a.js')].sort(), ['debug-leftover', 'em-dash']);
+
+  assert.equal(enabledRules(config, 'docs/a.md').has('em-dash'), false);
+  assert.deepEqual([...warnRules(config, 'docs/a.md')], ['empty-catch']);
 });

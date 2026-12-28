@@ -2,7 +2,7 @@
 import { constants, lstatSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { CONFIG_FILE, enabledRules, loadConfig, loadConfigFile } from '../src/config.js';
+import { CONFIG_FILE, enabledRules, loadConfig, loadConfigFile, warnRules } from '../src/config.js';
 import { commitExists, findRepoRoot, parseRange, SlopCheckError } from '../src/git.js';
 import { formatAnnotations, formatGitlab, formatJson, formatMarkdown, formatSarif, formatText, formatUnusedIgnores } from '../src/report.js';
 import { RULES } from '../src/rules.js';
@@ -144,6 +144,7 @@ function printConfigProblems(config) {
 
 function listRules(json, config) {
   const enabled = enabledRules(config);
+  const warned = warnRules(config);
   if (json) {
     const version = readVersion();
     const rules = RULES.map(({ id, weight, message }) => ({
@@ -151,6 +152,7 @@ function listRules(json, config) {
       weight,
       severity: weightName(weight),
       enabled: enabled.has(id),
+      ...(warned.has(id) && { level: 'warn' }),
       message,
       docs: `https://github.com/tisankanj/slop-check/blob/v${version}/docs/rules.md#${id}`,
     }));
@@ -158,7 +160,7 @@ function listRules(json, config) {
   }
   const rows = [];
   for (const rule of RULES) {
-    const status = enabled.has(rule.id) ? 'on' : 'off';
+    const status = warned.has(rule.id) ? 'warn' : (enabled.has(rule.id) ? 'on' : 'off');
     rows.push(`${rule.id.padEnd(24)}${weightName(rule.weight).padEnd(8)}${status.padEnd(5)}${rule.message}`);
   }
   return `${rows.join('\n')}\n`;
@@ -292,6 +294,7 @@ function parseFailOn(value) {
 function worstSeverity(findings) {
   let worst = null;
   for (const finding of findings) {
+    if (finding.level === 'warn') continue;
     const level = finding.weight >= 5 ? 'high' : finding.weight >= 3 ? 'medium' : 'low';
     if (worst === null || SEVERITY_RANK[level] > SEVERITY_RANK[worst]) {
       worst = level;

@@ -93,7 +93,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Error swallowed. Log it, handle it, or let it throw."
         },
@@ -101,7 +102,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Remove the test focus so the other tests run too."
         },
@@ -109,7 +111,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Unfinished code pasted from a chat."
         },
@@ -117,7 +120,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "This test cannot fail, so it checks nothing."
         },
@@ -125,7 +129,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "This try/catch does nothing. Remove it."
         },
@@ -133,7 +138,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Debug output left behind."
         },
@@ -141,7 +147,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "The type checker was silenced instead of satisfied."
         },
@@ -149,7 +156,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Linter silenced without naming a rule. Name the rule or fix the warning."
         },
@@ -157,7 +165,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Comments describe the code, not your edit. Put history in the commit."
         },
@@ -165,7 +174,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "The AI is talking to you, not to the next reader."
         },
@@ -173,7 +183,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "A chat reply was pasted into the docs."
         },
@@ -181,7 +192,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "If it matters in production, do it now or open an issue."
         },
@@ -189,7 +201,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Placeholder value left in real code."
         },
@@ -197,7 +210,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Secret read from the environment with a public literal fallback."
         },
@@ -205,7 +219,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Comment repeats the next line. Say why, or delete it."
         },
@@ -213,7 +228,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Emoji in code or logs."
         },
@@ -221,7 +237,8 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "The em dash is the best-known sign of unedited AI text."
         },
@@ -229,15 +246,26 @@
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Marketing words where plain words would do."
+        },
+        "chat-reply-commit": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "warn"
+          ],
+          "description": "Remove the pasted chat reply from the commit message."
         },
         "ai-attribution": {
           "type": "string",
           "enum": [
             "on",
-            "off"
+            "off",
+            "warn"
           ],
           "description": "Tool credit in the commit message."
         }

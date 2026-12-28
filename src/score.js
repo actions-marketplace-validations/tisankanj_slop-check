@@ -17,6 +17,9 @@ export function scoreFindings(findings, addedLines) {
   const emDashPointsByPlace = new Map();
 
   for (const finding of findings) {
+    if (finding.level === 'warn') {
+      continue;
+    }
     if (finding.rule !== 'em-dash') {
       points += finding.weight;
       continue;

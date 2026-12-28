@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getLanguage, isTestFile, isExampleFile } from '../src/languages.js';
+import { getLanguage, getRuleExtension, isTestFile, isExampleFile } from '../src/languages.js';
 
 test('getLanguage knows slash-comment languages', () => {
   for (const path of ['a.ts', 'src/a.go', 'lib/a.dart', 'A.Java', 'widget.cxx', 'widget.hh', 'widget.hxx', 'build.gradle', 'view.phtml', 'main.zig', 'Cart.sol']) {
@@ -11,6 +11,18 @@ test('getLanguage knows slash-comment languages', () => {
 test('getLanguage knows hash-comment languages and Dockerfiles', () => {
   for (const path of ['a.py', '.github/ci.yml', 'Dockerfile', 'Dockerfile.dev', 'Dockerfile.prod', 'deploy/api.dockerfile', 'Foo.pm', 'tasks.rake', 'Rakefile', 'Gemfile', 'prod.tfvars', 'Cart.ps1', 'module.psm1', 'cart.jl']) {
     assert.deepEqual(getLanguage(path), { style: 'hash' }, path);
+  }
+});
+
+test('recognizes extensionless Ruby and Groovy build files by exact name', () => {
+  for (const path of ['Vagrantfile', 'ios/Podfile', 'fastlane/Fastfile', 'Appfile', 'Brewfile', 'Guardfile']) {
+    assert.equal(getRuleExtension(path), 'rb', path);
+    assert.deepEqual(getLanguage(path), { style: 'hash' }, path);
+  }
+  assert.equal(getRuleExtension('ci/Jenkinsfile'), 'groovy');
+  assert.deepEqual(getLanguage('ci/Jenkinsfile'), { style: 'slash' });
+  for (const path of ['Podfile.lock', 'Jenkinsfile.bak', 'MyBrewfile']) {
+    assert.equal(getLanguage(path), null, path);
   }
 });
 

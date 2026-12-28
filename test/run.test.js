@@ -479,6 +479,28 @@ test('a repository with no commits throws a readable error', (t) => {
   );
 });
 
+test('a submodule bump adds no files even when Git expands submodule diffs', (t) => {
+  const dir = makeRepo(t);
+  const lib = join(dir, 'lib');
+  mkdirSync(lib);
+  initRepo(lib);
+  commitFile(lib, 's.js', 'const x = 1;\n');
+  git(dir, 'submodule', 'add', '-q', './lib', 'lib');
+  git(dir, 'commit', '-q', '-m', 'chore: add lib');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(lib, 's.js', 'const x = 1;\ndebugger;\n');
+  git(dir, 'add', 'lib');
+
+  for (const format of ['diff', 'log']) {
+    git(dir, 'config', 'diff.submodule', format);
+    for (const mode of ['branch', 'staged']) {
+      const result = runCheck({ cwd: dir, mode });
+      assert.equal(result.files, 0, `${mode} with diff.submodule=${format}`);
+      assert.deepEqual(result.findings, []);
+    }
+  }
+});
+
 test('all mode skips tracked directories such as submodules or symlinks', (t) => {
   const dir = makeRepo(t);
   mkdirSync(join(dir, 'real'));

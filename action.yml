@@ -55,11 +55,11 @@ outputs:
   label:
     description: The label for the score, for example Mostly human.
   high:
-    description: The number of high findings.
+    description: The number of high findings, without rules set to warn.
   medium:
-    description: The number of medium findings.
+    description: The number of medium findings, without rules set to warn.
   low:
-    description: The number of low findings.
+    description: The number of low findings, without rules set to warn.
   passed:
     description: true or false, whether the run passed the max-score and fail-on gates.
 runs:

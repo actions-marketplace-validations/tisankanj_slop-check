@@ -41,7 +41,7 @@ function fakeFetch(responses) {
   const fetchFn = async (url, options = {}) => {
     calls.push({ url, signal: options.signal, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null });
     const next = responses.shift() || { status: 200, json: [] };
-    return { ok: next.status < 300, status: next.status, headers: { get: () => next.link || null }, json: async () => next.json };
+    return { ok: next.status < 300, status: next.status, headers: { get: (name) => next.headers?.[name] ?? (name === 'link' ? next.link || null : null) }, json: async () => next.json };
   };
   return { calls, fetchFn };
 }
@@ -321,6 +321,64 @@ test('a 403 on the comment warns and does not fail', async (t) => {
   assert.ok(lines.join('').includes('::warning::'));
 });
 
+test('comment HTTP failures explain authentication, permissions and rate limiting', async (t) => {
+  const cases = [
+    { status: 401, expected: /401.*invalid or expired.*github-token/ },
+    { status: 403, expected: /403.*pull-requests: write.*fork pull requests.*read-only/ },
+    { status: 403, headers: { 'retry-after': '30' }, expected: /403.*rate limit/ },
+    { status: 403, headers: { 'x-ratelimit-remaining': '0' }, expected: /403.*rate limit/ },
+    { status: 429, expected: /429.*rate limit/ },
+    { status: 500, expected: /500/ },
+  ];
+  for (const { status, headers, expected } of cases) {
+    for (const previous of [[], [{ status: 200, json: [] }]]) {
+      const { repo, env } = setup(t);
+      const { calls, fetchFn } = fakeFetch([...previous, { status, headers, json: { message: env['INPUT_GITHUB-TOKEN'] } }]);
+      const { output, result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+      const warning = output.split('\n').find((line) => line.startsWith('::warning::slop-check could not post'));
+      assert.match(warning, expected);
+      assert.doesNotMatch(warning, /test-token/);
+      if (headers || status === 429) assert.doesNotMatch(warning, /pull-requests: write/);
+      assert.equal(calls.length, previous.length + 1);
+      assert.equal(result.failed, false);
+      assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /Slop score: 25/);
+    }
+  }
+});
+
+test('comment network errors report a safe cause code without raw error text or token', async (t) => {
+  const { repo, env } = setup(t);
+  const fetchFn = async () => {
+    throw new TypeError('fetch failed: ' + env['INPUT_GITHUB-TOKEN'], {
+      cause: Object.assign(new Error('private connection details'), { code: 'ENOTFOUND' }),
+    });
+  };
+  const { output, result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.equal(result.failed, false);
+  assert.match(output, /::warning::.*ENOTFOUND.*proxy.*certificate/);
+  assert.doesNotMatch(output, /test-token|private connection details/);
+});
+
+test('does not put an unsafe network cause code in a workflow warning', async (t) => {
+  const { repo, env } = setup(t);
+  const fetchFn = async () => {
+    throw new Error('test-token', {
+      cause: { code: 'test-token\n::error::unexpected command' },
+    });
+  };
+  const { output } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.match(output, /::warning::.*network.*proxy.*certificate/);
+  assert.doesNotMatch(output, /test-token|unexpected command/);
+});
+
+test('a comment permission failure does not stop the configured score gate', async (t) => {
+  const { repo, env } = setup(t, { inputs: { 'INPUT_MAX-SCORE': '0' } });
+  const { fetchFn } = fakeFetch([{ status: 403, json: {} }]);
+  const { result, output } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.equal(result.failed, true);
+  assert.match(output, /::error::Slop score .* above max-score 0/);
+});
+
 test('a timed-out comment request warns and keeps the summary', async (t) => {
   const { repo, env } = setup(t);
   const fetchFn = async () => { throw new DOMException('Request timed out', 'AbortError'); };
@@ -582,7 +640,11 @@ test('long Action reports keep complete lines, the counts and the highest findin
   const { output } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
   const comment = calls.find((call) => call.method === 'POST').body.body;
 
-  assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), comment);
+  const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.ok(Buffer.byteLength(summary) < 1024 * 1024);
+  assert.match(summary, /1 high, 3000 medium, 0 low\./);
+  assert.equal((summary.match(/Debug output left behind\./g) || []).length, 3000);
+  assert.doesNotMatch(summary, /report cut short/);
   assert.ok(comment.length < 65536);
   assert.match(comment, /1 high, 3000 medium, 0 low\./);
   assert.match(comment, /^z-last\.js:3.*empty-catch/m);
@@ -1211,4 +1273,23 @@ test('one paths selection written in different ways keeps one comment', async (t
     markers.add(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8').split('\n')[0]);
   }
   assert.equal(markers.size, 1);
+});
+
+test('a rule set to "warn" emits ::notice and does not fail max-score or fail-on (#283)', async (t) => {
+  const { repo, env } = setup(t, {
+    inputs: { 'INPUT_MAX-SCORE': '0', 'INPUT_FAIL-ON': 'low', INPUT_COMMENT: 'false' },
+  });
+  git(repo, 'reset', '-q', '--hard', 'main');
+  commitFile(repo, '.slopcheckrc.json', '{"rules":{"empty-catch":"warn"}}');
+  commitFile(repo, 'old.js', 'try {\n  work();\n} catch (e) {}\n');
+
+  const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 0, failed: false });
+  assert.match(output, /^::notice file=old\.js,line=3,title=empty-catch::/m);
+  assert.doesNotMatch(output, /^::error file=old\.js/m);
+  assert.equal(
+    readFileSync(env.GITHUB_OUTPUT, 'utf8'),
+    'score=0\nfindings=1\nlabel=Hand-written\nhigh=0\nmedium=0\nlow=0\npassed=true\n',
+  );
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /\[warn\] Error swallowed/);
 });

@@ -5,7 +5,7 @@ import { isAbsolute, join, resolve, sep } from 'node:path';
 import { openBaseline, openRepoBaseline } from './baseline.js';
 import { checkCommit, checkFile, findUnusedIgnores, ignoredRulesForFile, markerContext, MAX_LINE_LENGTH } from './check.js';
 import { tracksMultilineStrings } from './comments.js';
-import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
+import { enabledRules, globMatches, isIgnored, loadConfig, warnRules } from './config.js';
 import { parseDiff } from './diff.js';
 import { hasGeneratedHeader, hasGoGeneratedHeader } from './generated.js';
 import { commitSha, defaultBaseRef, findBase, findBaseFromSha, findRepoRoot, getAllFiles, getBranchPaths, getCommentPrefix, getCommitFiles, getCommits, getDiffText, getStagedPaths, getUntrackedFiles, isOverSizeLimit, linguistIgnoredPaths, parseRange, readCommitMessage, readSourceLines, requireCommits, SlopCheckError } from './git.js';
@@ -15,6 +15,13 @@ import { scoreFindings } from './score.js';
 
 // Enough for a licence block and a `//go:build` line ahead of the marker.
 const HEADER_LINES = 40;
+
+function tagWarnings(findings, warned) {
+  if (warned.size === 0) {
+    return findings;
+  }
+  return findings.map((finding) => (warned.has(finding.rule) ? { ...finding, level: 'warn' } : finding));
+}
 
 // The added lines at the top of the file. A hunk further down says nothing about the header.
 function topLines(lines) {
@@ -58,9 +65,10 @@ function runCommitMessageCheck(options) {
     }
   }
   const enabled = enabledRules(config);
+  const warned = warnRules(config);
   const commentPrefix = getCommentPrefix(options.cwd);
   const message = readCommitMessage(resolve(options.cwd, options.commitMsg), options.commitMsg, commentPrefix);
-  const findings = checkCommit({ sha: 'message', message }, enabled);
+  const findings = tagWarnings(checkCommit({ sha: 'message', message }, enabled), warned);
   const addedLines = message.split('\n').filter((line) => line.trim() !== '').length;
   const score = scoreFindings(findings, addedLines);
   return {
@@ -254,6 +262,7 @@ export function runCheck(options) {
   });
 
   const hasOverrides = Boolean(config.overrides?.length);
+  const warned = warnRules(config);
   const unusedIgnores = options.reportUnusedIgnores ? [] : null;
   const collectUnusedIgnores = (path, parts) => {
     const rules = hasOverrides ? enabledRules(config, path) : enabled;
@@ -271,6 +280,7 @@ export function runCheck(options) {
         continue;
       }
       const fileEnabled = hasOverrides ? enabledRules(config, file.path) : enabled;
+      const fileWarned = hasOverrides ? warnRules(config, file.path) : warned;
       if (unusedIgnores) collectUnusedIgnores(file.path, notebook.files);
       const allLines = notebook.files.flatMap((cell) => cell.lines);
       // A file marker in one cell counts for the whole notebook, as it does for a source file.
@@ -285,7 +295,12 @@ export function runCheck(options) {
       checkedFiles.push({ path: file.path, lines: cells.flatMap((cell) => cell.lines) });
       for (const cell of cells) {
         for (const finding of checkFile(cell, cellEnabled, baseline, file.path)) {
-          findings.push({ ...finding, file: file.path, cell: cell.cell });
+          findings.push({
+            ...finding,
+            file: file.path,
+            cell: cell.cell,
+            ...(fileWarned.has(finding.rule) && { level: 'warn' }),
+          });
         }
       }
       continue;
@@ -306,8 +321,12 @@ export function runCheck(options) {
     }
     const sourceLines = tracksMultilineStrings(getRuleExtension(file.path)) ? wholeFile : null;
     const fileEnabled = hasOverrides ? enabledRules(config, file.path) : enabled;
+    const fileWarned = hasOverrides ? warnRules(config, file.path) : warned;
     checkedFiles.push(file);
-    findings.push(...checkFile({ ...file, sourceLines, markerLines: wholeFile, markerContext: markers, fenceKnown }, fileEnabled, baseline));
+    findings.push(...tagWarnings(
+      checkFile({ ...file, sourceLines, markerLines: wholeFile, markerContext: markers, fenceKnown }, fileEnabled, baseline),
+      fileWarned,
+    ));
   }
   // A commit outside the selected paths is not this package's business: its message is
   // scored only when it touched a selected file.
@@ -317,7 +336,7 @@ export function runCheck(options) {
     if (filesByCommit && !(filesByCommit.get(commit.sha) || []).some(inPaths)) {
       continue;
     }
-    findings.push(...checkCommit(commit, enabled));
+    findings.push(...tagWarnings(checkCommit(commit, enabled), warned));
   }
 
   const addedLines = countScannedLines(checkedFiles);
