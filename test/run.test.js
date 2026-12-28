@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, appendFileSync, mkdirSync, symlinkSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, symlinkSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { makePathFilter, runCheck } from '../src/run.js';
 import { git as runGit, SlopCheckError } from '../src/git.js';
 import { formatJson, formatText } from '../src/report.js';
-import { makeTempDir } from './helpers.js';
+import { initRepo, makeTempDir } from './helpers.js';
 
 function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -23,10 +23,7 @@ test('a wildcard --path does not backtrack on a long path', (t) => {
 
 function makeRepo(t) {
   const dir = makeTempDir(t, 'slop-check-run-');
-  git(dir, 'init', '-q', '-b', 'main');
-  git(dir, 'config', 'user.name', 'Test');
-  git(dir, 'config', 'user.email', 'test@example.com');
-  git(dir, 'config', 'commit.gpgsign', 'false');
+  initRepo(dir);
   writeFileSync(join(dir, 'clean.js'), 'const a = 1;\n');
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'chore: start');
@@ -475,7 +472,7 @@ test('outside a git repository it throws a readable error', (t) => {
 
 test('a repository with no commits throws a readable error', (t) => {
   const dir = makeTempDir(t, 'slop-check-empty-');
-  git(dir, 'init', '-q', '-b', 'main');
+  initRepo(dir);
   assert.throws(
     () => runCheck({ cwd: dir, mode: 'branch' }),
     (error) => error instanceof SlopCheckError && /no commits yet/.test(error.message),
@@ -559,7 +556,7 @@ test('a shallow clone gets a hint about fetching full history', (t) => {
 
 test('staged mode works in a repo with no commits yet', (t) => {
   const dir = makeTempDir(t, 'slop-check-first-');
-  git(dir, 'init', '-q', '-b', 'main');
+  initRepo(dir);
   writeFileSync(join(dir, 'a.js'), 'debugger;\n');
   git(dir, 'add', 'a.js');
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), ['debug-leftover']);
@@ -969,10 +966,7 @@ test('commit-msg mode detects non-# auto comment prefix without scissors', (t) =
 // see it. A file git ignores stays out, and --staged stays staged-only (#11).
 function makeUntrackedRepo(t, ignoreLine) {
   const dir = makeTempDir(t, 'slop-check-untracked-');
-  git(dir, 'init', '-q', '-b', 'main');
-  git(dir, 'config', 'user.name', 'Test');
-  git(dir, 'config', 'user.email', 'test@example.com');
-  git(dir, 'config', 'commit.gpgsign', 'false');
+  initRepo(dir);
   writeFileSync(join(dir, 'clean.js'), 'const a = 1;\n');
   if (ignoreLine) {
     writeFileSync(join(dir, '.gitignore'), `${ignoreLine}\n`);
@@ -1198,6 +1192,38 @@ test('--staged reads the generated header from the staged copy, not from disk', 
   git(dir, 'add', 'pet.ts');
   writeFileSync(join(dir, 'pet.ts'), '// @generated\nconst a = x as any;\n');
   assert.equal(runCheck({ cwd: dir, mode: 'staged' }).findings.length, 1);
+});
+
+test('all scans and baseline updates count a conflicted path once (#458)', (t) => {
+  const cwd = makeRepo(t);
+  git(cwd, 'checkout', '-q', '-b', 'other');
+  commitFile(cwd, 'clean.js', 'debugger;\n');
+  git(cwd, 'checkout', '-q', 'main');
+  commitFile(cwd, 'clean.js', 'const a = 2;\n');
+  assert.throws(() => git(cwd, 'merge', 'other'), { status: 1 });
+  assert.equal(git(cwd, 'ls-files', '-u').trim().split('\n').length, 3);
+
+  const file = join(cwd, 'clean.js');
+  const content = readFileSync(file, 'utf8');
+  const lines = content.trimEnd().split('\n');
+  const scan = (flags = {}) => runCheck({ cwd, mode: 'all', ...flags });
+  const result = scan();
+  assert.equal(result.files, 1);
+  assert.equal(result.addedLines, lines.length);
+  assert.deepEqual(result.findings.map(({ rule, file, line }) => [rule, file, line]), [
+    ['debug-leftover', 'clean.js', lines.findIndex(line => line.trim() === 'debugger;') + 1],
+  ]);
+
+  const baseline = 'conflict.json';
+  scan({ updateBaseline: baseline });
+  assert.equal(JSON.parse(readFileSync(join(cwd, baseline), 'utf8')).findings.length, 1);
+  assert.equal(scan({ baseline }).baselined, 1);
+  assert.equal(scan({ baseline }).score, 0);
+
+  appendFileSync(file, 'debugger;\n');
+  const newFinding = scan({ baseline });
+  assert.equal(newFinding.baselined, 1);
+  assert.equal(newFinding.findings.length, 1);
 });
 
 test('a baseline matches trimmed lines by rule and file, once per recorded copy', (t) => {
@@ -1442,4 +1468,28 @@ test('unused ignore markers in a notebook name the cell (#386)', (t) => {
     { file: 'a.ipynb', cell: 1, line: 1, marker: 'slop-check-ignore-file', rules: ['empty-catch'] },
     { file: 'a.ipynb', cell: 2, line: 2, marker: 'slop-check-ignore', rules: [] },
   ]);
+});
+
+test('a fenced file marker is an example in full and partial checks (#461)', (t) => {
+  const dir = makeRepo(t);
+  const doc = '```html\n<!-- slop-check-ignore-file -->\n```\n';
+  commitFile(dir, 'doc.md', doc);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'doc.md'), doc + 'Certainly! Here is the updated README:\n');
+  git(dir, 'add', 'doc.md');
+  for (const mode of ['all', 'staged', 'branch']) {
+    assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode })), ['chat-reply-markdown']);
+  }
+});
+
+test('unused ignores leave file and block examples alone (#461)', (t) => {
+  const doc = ['~~~', '<!-- slop-check-ignore-file -->', '<!-- slop-check-ignore-start -->', '~~~'];
+  assert.deepEqual(unusedIgnores(t, doc, { path: 'doc.mdx' }), []);
+});
+
+test('a real marker in a diff that starts inside a fence still works with --stdin (#461)', (t) => {
+  const dir = makeTempDir(t, 'slop-check-stdin-fence-');
+  const added = ['last sample line', '```', '<!-- slop-check-ignore-start -->', 'It is a game-changer.', '<!-- slop-check-ignore-end -->'];
+  const diffText = `--- a/doc.md\n+++ b/doc.md\n@@ -3,0 +4,5 @@\n${added.map((line) => `+${line}\n`).join('')}`;
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'stdin', diffText })), []);
 });

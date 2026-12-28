@@ -853,6 +853,42 @@ describe('Rust #[cfg(test)] items (#148)', () => {
   });
 });
 
+test('SQL checks block and line comments in the same migration (#463)', () => {
+  const findings = checkFile({
+    path: 'a.sql',
+    lines: lines(
+      '/*',
+      '  Let me add the index for this query',
+      '*/',
+      'SELECT id FROM users; /* ... rest of the code ... */',
+      '-- Let me check the join',
+    ).map(([number, text]) => ({ number, text })),
+  }, DEFAULT_RULES);
+  assert.deepEqual(findings.map((f) => [f.rule, f.line]), [
+    ['narration-comment', 2],
+    ['placeholder-code', 4],
+    ['narration-comment', 5],
+  ]);
+});
+
+test('SQL resumes scanning after quoted markers, hints and block comments', () => {
+  assert.deepEqual(ruleIds('a.sql', lines(
+    "SELECT '/* Let me explain */';",
+    "SELECT '/*';",
+    'SELECT /*+ INDEX(users idx) */ id FROM users; /*',
+    ' * Let me check the index',
+    ' */ SELECT 1; /* ... existing code ... */ -- Let me check the join',
+  )), ['narration-comment', 'placeholder-code', 'narration-comment']);
+});
+
+test('an apostrophe in SQL hides no comment on the lines below it (#463)', () => {
+  for (const line of ["INSERT INTO t VALUES ('it\\'s');", "# don't touch", "{# don't touch #}", "PROMPT Don't stop", "\\echo don't", "SELECT [it's] FROM t"]) {
+    assert.deepEqual(ruleIds('a.sql', lines(line, '-- Let me check the join')), ['narration-comment'], line);
+  }
+  assert.deepEqual(ruleIds('a.sql', lines('SELECT [a/*b] FROM t; -- Let me check the join')), ['narration-comment']);
+  assert.deepEqual(ruleIds('a.sql', lines('\\i jobs/*.sql', '-- Let me check the join')), ['narration-comment']);
+});
+
 describe('Zig, Solidity, PowerShell and Julia comments (#195)', () => {
   test('flags placeholder-code in Zig and Solidity files', () => {
     assert.deepEqual(
@@ -1108,4 +1144,48 @@ test('ignores catch examples inside PowerShell and Swift multiline strings', () 
     const added = fileLines.map(([number, text]) => ({ number, text }));
     assert.deepEqual(checkFile({ path: file, lines: added }, new Set(['empty-catch'])).map((f) => f.line), [4]);
   }
+});
+
+describe('Markdown ignore examples (#461)', () => {
+  const reply = 'Certainly! Here is the updated README:';
+
+  test('a file or block marker in an example cannot hide later prose', () => {
+    for (const path of ['README.md', 'page.mdx']) {
+      for (const marker of ['file', 'start']) {
+        const doc = lines('~~~html', `<!-- slop-check-ignore-${marker} -->`, '~~~', reply);
+        assert.deepEqual(ruleIds(path, doc), ['chat-reply-markdown']);
+      }
+    }
+  });
+
+  test('an end marker in an example cannot close a real block', () => {
+    const doc = lines(
+      '<!-- slop-check-ignore-start -->', '```md', '<!-- slop-check-ignore-end -->', '```',
+      reply, '<!-- slop-check-ignore-end -->', reply,
+    );
+    assert.deepEqual(ruleIds('README.md', doc), ['chat-reply-markdown']);
+  });
+
+  test('a fence mark that opens no fence leaves a real marker alone', () => {
+    const block = ['<!-- slop-check-ignore-start -->', 'It is a game-changer.', '<!-- slop-check-ignore-end -->'];
+    for (const before of [['> ```', '> a quote', ''], ['<!--', '```', '-->'], ['Write:', '', '    ```', ''], ['- <!--', '  ```', '  -->']]) {
+      assert.deepEqual(ruleIds('README.md', lines(...before, ...block)), []);
+    }
+  });
+
+  test('a fence in a list or a quote is still an example', () => {
+    const marker = '<!-- slop-check-ignore-file -->';
+    const list = ['- a step', '', '    ```', `    ${marker}`, '    ```', ''];
+    const quote = ['> ```', `> ${marker}`, '> ```', ''];
+    const tab = ['<Tab>', '    ```', `    ${marker}`, '    ```', '</Tab>'];
+    for (const example of [list, quote, tab]) {
+      assert.deepEqual(ruleIds('README.md', lines(...example, reply)), ['chat-reply-markdown']);
+    }
+  });
+
+  test('line and next-line markers still apply inside examples', () => {
+    const doc = lines('```', 'It is a game-changer.', '<!-- slop-check-ignore-next-line -->',
+      'It is a game-changer.', 'It is a game-changer. <!-- slop-check-ignore -->', '```');
+    assert.deepEqual(ruleIds('README.md', doc), ['buzzword']);
+  });
 });

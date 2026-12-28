@@ -3,7 +3,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { openBaseline, openRepoBaseline } from './baseline.js';
-import { checkCommit, checkFile, findUnusedIgnores, ignoredRulesForFile, MAX_LINE_LENGTH } from './check.js';
+import { checkCommit, checkFile, findUnusedIgnores, ignoredRulesForFile, markerContext, MAX_LINE_LENGTH } from './check.js';
 import { tracksMultilineStrings } from './comments.js';
 import { enabledRules, globMatches, isIgnored, loadConfig } from './config.js';
 import { parseDiff } from './diff.js';
@@ -297,16 +297,17 @@ export function runCheck(options) {
       wholeFile = revision ? readAtRevision(file.path) : readSourceLines(root, file.path);
     }
     if (unusedIgnores) collectUnusedIgnores(file.path, [{ ...file, fenceKnown: true }]);
-    if (ignoredRulesForFile(wholeFile || file.lines) === 'all') {
+    // Without the whole file (--stdin) a fence opened above the diff is unseen, so Markdown fences are unknown.
+    const fenceKnown = wholeFile !== null || options.mode === 'all';
+    const markers = markerContext(file.path, wholeFile || file.lines, fenceKnown);
+    if (ignoredRulesForFile(markers.lines) === 'all') {
       ignoredFiles += 1;
       continue;
     }
     const sourceLines = tracksMultilineStrings(getRuleExtension(file.path)) ? wholeFile : null;
     const fileEnabled = hasOverrides ? enabledRules(config, file.path) : enabled;
     checkedFiles.push(file);
-    // Without the whole file (--stdin) a fence opened above the diff is unseen, so Markdown fences are unknown.
-    const fenceKnown = wholeFile !== null || options.mode === 'all';
-    findings.push(...checkFile({ ...file, sourceLines, markerLines: wholeFile, fenceKnown }, fileEnabled, baseline));
+    findings.push(...checkFile({ ...file, sourceLines, markerLines: wholeFile, markerContext: markers, fenceKnown }, fileEnabled, baseline));
   }
   // A commit outside the selected paths is not this package's business: its message is
   // scored only when it touched a selected file.

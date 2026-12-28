@@ -479,6 +479,38 @@ describe('type-escape', () => {
     assertClean('type-escape', 'a.tsx', 'const t = y as unknown as T;');
     assertClean('type-escape', 'test/hooks.ts', 'parent.extend((options: any) => {');
   });
+  test('ignores JSX text and object values named any, while keeping real escapes (#481)', () => {
+    assertClean('type-escape', 'a.tsx', 'return <p>Use any value here: any option works</p>;');
+    assertClean('type-escape', 'a.tsx', 'return <p>Cast x as any in the docs</p>;');
+    assertClean('type-escape', 'a.ts', 'const schema = { data: any() };');
+    assertClean('type-escape', 'a.ts', 'const schema = { data: any.required() };');
+    assertClean('type-escape', 'a.ts', 'const schema = { data: any () };');
+
+    assertFlags('type-escape', 'a.tsx', 'return <p>{x as any}</p>;');
+    assertFlags('type-escape', 'a.ts', 'const user: any = load();');
+    assertFlags('type-escape', 'a.ts', 'const f = (value: any) => value;');
+    assertFlags('type-escape', 'a.ts', 'const items: any[] = [];');
+    assertFlags('type-escape', 'a.ts', 'const t = y as any as T;');
+    assertFlags('type-escape', 'a.ts', 'const t = y as any satisfies T;');
+    assertFlags('type-escape', 'a.ts', 'const known = key as any in map;');
+    assert.deepEqual(ruleIds('a.tsx', ['const a = <p>Hello</p>;', 'const f = <T,>(x: any) => x;', 'const b = x as any;']), ['type-escape', 'type-escape']);
+
+    const source = [
+      'export function Note() {',
+      '  return (',
+      '    <p>',
+      '      Value: any item is fine',
+      '    </p>',
+      '  );',
+      '}',
+    ];
+    const file = {
+      path: 'a.tsx',
+      lines: source.slice(3, 4).map((text, index) => ({ number: index + 4, text })),
+      sourceLines: source.map((text, index) => ({ number: index + 1, text })),
+    };
+    assert.deepEqual(checkFile(file, DEFAULT_RULES), []);
+  });
 });
 
 test('checks each Python suppression on a line once per rule (#257)', () => {
@@ -585,6 +617,7 @@ describe('change-history-comment', () => {
     assertFlags('change-history-comment', 'a.js', '// Updated to use the new API');
     assertFlags('change-history-comment', 'a.js', '// Changed from map to set');
     assertFlags('change-history-comment', 'a.js', '// Added error handling');
+    assertFlags('change-history-comment', 'a.js', '// Removed input logging');
     assertFlags('change-history-comment', 'a.py', '# Fixed the bug where');
     assertFlags('change-history-comment', 'a.js', '// New: retry');
     assertFlags('change-history-comment', 'a.js', '// Converted to use the shared clock');
@@ -596,6 +629,12 @@ describe('change-history-comment', () => {
     assertClean('change-history-comment', 'a.js', '// Added items stay in the queue until flush');
     assertClean('change-history-comment', 'a.js', '// Fixed / variable rates use the base price');
     assertClean('change-history-comment', 'a.js', '// Fixed string length for the id column');
+    assertFlags('change-history-comment', 'a.js', '// Added rate limiting');
+    assertFlags('change-history-comment', 'a.js', '// Added unit testing');
+    assertClean('change-history-comment', 'a.js', '// Fixed width string');
+    assertClean('change-history-comment', 'a.js', '// Fixed value referencing the table');
+    assertClean('change-history-comment', 'a.js', '// Modified UTF-8 encoding');
+    assertClean('change-history-comment', 'a.js', '// Updated audio mixing rule');
     assertClean('change-history-comment', 'a.js', '// Updated mapping table lives in the cache');
     assertClean('change-history-comment', 'a.js', "// Added to each user's roles; roles already there stay.");
     const continued = ruleIds('a.js', ['// The proxy check runs once the middleware is', '// added to the chain.']);
@@ -604,6 +643,17 @@ describe('change-history-comment', () => {
 });
 
 describe('narration-comment', () => {
+  test('reads every comment on a line that holds more than one (#494)', () => {
+    assertFlags('narration-comment', 'a.js', '/* a */ f(); // Let me 3');
+    assertFlags('narration-comment', 'a.js', '/* a */ // Let me 1');
+    assertFlags('narration-comment', 'a.js', 'f(); /* a */ g(); /* Let me 2 */');
+    assertFlags('narration-comment', 'a.js', '/* a */ /* Let me 4 */');
+    assertFlags('narration-comment', 'a.js', '/* a */ /* Let me 5 */ const s = `');
+    assertFlags('change-history-comment', 'a.js', ' * Added error handling for src/**/*.js and lib/**/*.ts');
+    assertFlags('narration-comment', 'a.css', 'a { color: red } /* x */ b { } /* Let me 5 */');
+    assertClean('narration-comment', 'a.js', 'const s = "/* Let me */";');
+  });
+
   test('flags the AI talking', () => {
     assertFlags('narration-comment', 'a.js', '// Let me check');
     assertFlags('narration-comment', 'cart.jsx', 'const A = <p>" <_Child>child</_Child> "</p>; // Let me check');
@@ -659,6 +709,29 @@ describe('disclaimer-comment', () => {
     assertClean('disclaimer-comment', 'a.js', '// You may want to call close() afterwards');
     assertClean('disclaimer-comment', 'a.js', '// This is a simple wrapper around fetch');
     assertClean('disclaimer-comment', 'a.test.js', '// This is a mock of the payment API');
+  });
+  test('only reads mock and placeholder disclaimers at the start or after a label (#490)', () => {
+    assertClean('disclaimer-comment', 'a.js', '// A null token means this is a mock tag');
+    assertClean('disclaimer-comment', 'a.js', '/** Returns true if this is a mock location. */');
+    assertClean('disclaimer-comment', 'a.js', '// -1 means this is a placeholder row');
+    assertFlags('disclaimer-comment', 'a.js', '// This is a placeholder');
+    assertFlags('disclaimer-comment', 'a.js', '// Note: this is a mock implementation');
+    assertFlags('disclaimer-comment', 'a.js', '// TODO(bob): this is a placeholder');
+    assertFlags('disclaimer-comment', 'a.js', '// FIXME - this is a placeholder');
+    assertFlags('disclaimer-comment', 'a.js', '// For now, this is a mock');
+    assertFlags('disclaimer-comment', 'a.js', '// TODO [bob]: for now this is a mock');
+    assertFlags('disclaimer-comment', 'a.js', '// @todo this is a mock');
+    assertFlags('disclaimer-comment', 'a.js', '// - (this is a placeholder)');
+    assertClean('disclaimer-comment', 'a.js', '// todo list: null means this is a mock tag');
+    assertClean('disclaimer-comment', 'a.test.js', '// Note: this is a mock implementation');
+  });
+  test('recognizes disclaimers after documentation markers', () => {
+    assertFlags('disclaimer-comment', 'lib.rs', '//! This is a mock implementation.');
+    assertFlags('disclaimer-comment', 'lib.rs', '/*! This is a placeholder implementation. */');
+    assertFlags('disclaimer-comment', 'a.cpp', '//! Note: this is a mock implementation');
+    assertFlags('disclaimer-comment', 'a.cpp', '/*! This is a placeholder. */');
+    assertClean('disclaimer-comment', 'lib.rs', '//! Returns true if this is a mock location.');
+    assertClean('disclaimer-comment', 'a.test.cpp', '/*! This is a placeholder. */');
   });
   test('leaves explanations alone (calibration)', () => {
     assertClean('disclaimer-comment', 'a.js', '// Without this you would need to');
@@ -785,7 +858,7 @@ describe('emoji-in-code', () => {
     assertClean('emoji-in-code', 'README.md', '## Done ✅');
     assertClean('emoji-in-code', 'a.js', '// Copyright © 2026');
   });
-  test('flags emoji in Python, Rust, C#, Java, Ruby and PHP log calls (#266)', () => {
+  test('flags emoji in Python, Rust, Go, C#, Java, Ruby and PHP log calls (#266, #492)', () => {
     assertFlags('emoji-in-code', 'app.py', 'logging.info("🚀 starting")');
     assertFlags('emoji-in-code', 'main.rs', 'println!("✅ ok");');
     assertFlags('emoji-in-code', 'main.rs', 'eprintln!("❌ failed");');
@@ -794,7 +867,18 @@ describe('emoji-in-code', () => {
     assertFlags('emoji-in-code', 'App.kt', 'Log.d("tag", "🔥 hot");');
     assertFlags('emoji-in-code', 'app.rb', 'puts "✅ done"');
     assertFlags('emoji-in-code', 'index.php', 'echo "🚀 hi";');
+    assertFlags('emoji-in-code', 'main.rs', 'tracing::info!("🚀 start");');
+    assertFlags('emoji-in-code', 'main.rs', 'warn!("🚀 slow");');
+    assertFlags('emoji-in-code', 'main.go', 'slog.Info("🚀 start")');
+    assertFlags('emoji-in-code', 'main.go', 'slog.InfoContext(ctx, "🚀 start")');
+    assertFlags('emoji-in-code', 'App.java', 'System.out.printf("🚀 %s", name);');
+    assertFlags('emoji-in-code', 'index.php', 'error_log("🚀 start");');
+    assertFlags('emoji-in-code', 'app.rb', 'logger.info "🚀 start"');
+    assertFlags('emoji-in-code', 'app.rb', "Rails.logger.warn '🚀 slow'");
     assertClean('emoji-in-code', 'app.py', 'logging.info("starting")');
+    assertClean('emoji-in-code', 'main.rs', 'let icon = "🚀";');
+    assertClean('emoji-in-code', 'main.go', 'icon := slog.String("icon", "🚀")');
+    assertClean('emoji-in-code', 'app.js', 'const text = "info!(🚀)";');
     assertClean('emoji-in-code', 'deploy.sh', 'echo "🚀 Deploying"');
     assertClean('emoji-in-code', 'Dockerfile', 'RUN echo "✅ ok"');
   });
@@ -1025,6 +1109,39 @@ describe('speed', () => {
 });
 
 describe('placeholder-test', () => {
+  test('finds a test below an element that opens and closes on one line', () => {
+    for (const element of ['<p>Hello</p>', '<p>{name}</p>', '<b>a</b><i>b</i>']) {
+      const lines = ["it('shows it', () => {", `  render(${element});`, '});', "it('works', () => {", '  expect(true).toBe(true);', '});'];
+      assert.deepEqual(ruleIds('a.test.tsx', lines), ['placeholder-test'], element);
+    }
+  });
+
+  test('a line that is too long for the rules still counts for the lines below it', () => {
+    const long = 'x'.repeat(1000);
+    const below = ["it('works', () => {", '  expect(true).toBe(true);', '});', '// Let me check the value'];
+    for (const line of [
+      `const a = <p>press \` ${long}</p>;`,
+      `const a = <p>files in src/* ${long}</p>;`,
+      `const r = /[/*]|${long}/;`,
+      `const a = <div>${'<i/>'.repeat(300)}</div>;`,
+    ]) {
+      assert.deepEqual(ruleIds('a.test.tsx', [line, ...below]), ['placeholder-test', 'narration-comment'], line.slice(0, 30));
+    }
+    const text = ['const a = (', `  <div>${'<i/>'.repeat(300)}<pre>`, '    expect(true).toBe(true);', '  </pre></div>', ');'];
+    assert.deepEqual(ruleIds('a.test.tsx', text), []);
+  });
+
+  test('reads long tag-like lines quickly', () => {
+    // Processor time, so other work on the machine cannot fail this test.
+    const start = process.cpuUsage();
+    for (const pattern of ['<a{(/[', '/><${a', '>/<a{', '/[', '<p>{', '=<a', '<a ', '{<a}', '<T,>(']) {
+      ruleIds('a.test.tsx', [`${pattern.repeat(20000).slice(0, 40000)}&>`]);
+    }
+    const { user, system } = process.cpuUsage(start);
+    const milliseconds = (user + system) / 1000;
+    assert.ok(milliseconds < 1500, `took ${milliseconds} ms`);
+  });
+
   test('flags a test that cannot fail (#186)', () => {
     assertFlags('placeholder-test', 'test/cart.test.js', '  expect(true).toBe(true);');
     assertFlags('placeholder-test', 'test/cart.test.ts', 'expect(true).toEqual(true)');
@@ -1039,6 +1156,26 @@ describe('placeholder-test', () => {
     assertFlags('placeholder-test', 'test/cart.test.js', '/* note */ expect(true).toBe(true);');
     assertClean('placeholder-test', 'test/cart.test.js', '/* note */ expect(result).toBe(true);');
     assertClean('placeholder-test', 'test/cart.test.js', '/* expect(true).toBe(true); */');
+  });
+
+  test('flags an empty test whose callback takes a parameter other than done (#487)', () => {
+    assertFlags('placeholder-test', 'test/a.test.ts', 'it("saves the order", async ({ page }) => {});');
+    assertFlags('placeholder-test', 'test/b.test.js', 'test("saves the order", t => {});');
+    assertFlags('placeholder-test', 'test/b.test.js', 'test("saves the order", (t) => {});');
+    assertClean('placeholder-test', 'test/b.test.js', 'it("x", (done) => {});');
+    assertClean('placeholder-test', 'test/b.test.js', 'it("x", (t, done) => {});');
+    assertClean('placeholder-test', 'test/b.test.js', 'it("x", cb => {});');
+    assertClean('placeholder-test', 'test/b.test.js', 'it("x", function (_done) {});');
+    assertFlags('placeholder-test', 'test/b.test.js', 'it("x", (isDone) => {});');
+    assertClean('placeholder-test', 'test/b.test.js', 'it("x", (t) => { t.plan(1); });');
+  });
+
+  test('reads a long run of spaces in a test callback quickly', () => {
+    const line = `it("x", (${' '.repeat(900)}`;
+    const start = process.cpuUsage();
+    for (let i = 0; i < 60; i += 1) assertClean('placeholder-test', 'test/b.test.js', line);
+    const { user, system } = process.cpuUsage(start);
+    assert.ok(user + system < 2_000_000, `took ${user + system} microseconds`);
   });
 
   test('flags a Python test whose whole body is assert True (#186)', () => {

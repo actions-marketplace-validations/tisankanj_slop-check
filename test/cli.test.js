@@ -9,7 +9,7 @@ import { loadConfig } from '../src/config.js';
 import { RULES } from '../src/rules.js';
 import { formatAnnotations } from '../src/report.js';
 import { runCheck } from '../src/run.js';
-import { commitFile, git, makeDirtyBranch, makeRepo, makeTempDir } from './helpers.js';
+import { commitFile, git, initRepo, makeDirtyBranch, makeRepo, makeTempDir } from './helpers.js';
 
 const BIN = fileURLToPath(new URL('../bin/slop-check.js', import.meta.url));
 
@@ -32,7 +32,7 @@ test('--version prints the package version', () => {
 test('--help lists every flag', () => {
   const { stdout, code } = run(tmpdir(), ['--help']);
   assert.equal(code, 0);
-  for (const flag of ['--staged', '--all', '--baseline', '--update-baseline', '--report-unused-ignores', '--stdin', '--commit-msg', '--quiet', '--stats', '--json', '--badge', '--format', '--output', '--max-score', '--fail-on', '--exit-zero', '--config', '--ignore', '--list-rules', '--init', '--explain', '--no-color', '--help', '--version']) {
+  for (const flag of ['--staged', '--all', '--baseline', '--update-baseline', '--report-unused-ignores', '--stdin', '--commit-msg', '--quiet', '--stats', '--json', '--badge', '--format', '--output', '--max-score', '--fail-on', '--exit-zero', '--config', '--ignore', '--list-rules', '--init', '--explain', '--no-color', '--help', '--version', '--rule']) {
     assert.ok(stdout.includes(flag), flag);
   }
 });
@@ -386,6 +386,37 @@ test('an unknown --format, or --format with --json or --badge, exits 2', (t) => 
   assert.equal(run(dir, ['--sarif']).code, 2);
 });
 
+test('positionals that are paths give a --path hint without changing base errors', (t) => {
+  const dir = makeRepo(t);
+  const src = join(dir, 'src');
+  mkdirSync(src);
+  writeFileSync(join(src, 'b.js'), 'const b = 2;\n');
+  for (const [cwd, args, message] of [
+    [dir, ['src/b.js'], /unknown base "src\/b.js"/],
+    [dir, ['--staged', 'src/b.js'], /a base only works/],
+    [dir, ['--all', 'src'], /a base only works/],
+    [dir, ['clean.js', 'src/b.js'], /give at most one base/],
+    [src, ['b.js'], /unknown base "b.js"/],
+    [src, ['../clean.js'], /invalid range "..\/clean.js"/],
+  ]) {
+    const { code, stderr, stdout } = run(cwd, args);
+    assert.equal(code, 2);
+    assert.equal(stdout, '');
+    assert.match(stderr, message);
+    assert.match(stderr, /--path/);
+  }
+
+  const typo = run(dir, ['missing-branch']);
+  assert.equal(typo.code, 2);
+  assert.equal(typo.stderr, 'slop-check: unknown base "missing-branch"\n');
+
+  assert.doesNotMatch(run(dir, ['..missing']).stderr, /--path/);
+
+  git(dir, 'branch', 'src');
+  assert.equal(run(dir, ['src']).code, 0);
+  assert.equal(run(dir, ['--all', 'src']).stderr, 'slop-check: a base only works without --staged or --all\n');
+});
+
 test('--staged and --all together exit 2', (t) => {
   assert.equal(run(makeDirtyBranch(t), ['--staged', '--all']).code, 2);
 });
@@ -561,12 +592,9 @@ test('other stdout write errors still exit 2 with the error', (t) => {
 
 test('warns on stderr and in text scope when no base branch is found', (t) => {
   const dir = makeTempDir(t, 'slop-check-trunk-');
-  const gitOpts = { cwd: dir, encoding: 'utf8' };
-  spawnSync('git', ['init', '-b', 'trunk'], gitOpts);
-  spawnSync('git', ['config', 'user.email', 'test@example.com'], gitOpts);
-  spawnSync('git', ['config', 'user.name', 'Test'], gitOpts);
+  initRepo(dir, 'trunk');
   commitFile(dir, 'base.js', 'export const ok = 1;\n');
-  spawnSync('git', ['checkout', '-b', 'feature'], gitOpts);
+  git(dir, 'checkout', '-b', 'feature');
   commitFile(dir, 'a.js', 'const a = 1;\n// ... existing code ...\n');
 
   const noBase = run(dir, []);
@@ -1170,6 +1198,31 @@ test('--path reads * and ** like ignore does', (t) => {
   assert.deepEqual(findingFiles(twoFolders), ['packages/api/src/a.js']);
 });
 
+test('--path keeps signed commit findings when log.showSignature is on', (t) => {
+  const repo = makeRepo(t);
+  const keys = makeTempDir(t, 'slop-check-keys-');
+  const key = join(keys, 'signing');
+  const generated = spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+  if (generated.error?.code === 'ENOENT') return t.skip('ssh-keygen is unavailable');
+  assert.equal(generated.status, 0);
+  const signers = join(keys, 'allowed_signers');
+  writeFileSync(signers, 'test@example.com ' + readFileSync(key + '.pub', 'utf8'));
+  git(repo, 'config', 'gpg.format', 'ssh');
+  git(repo, 'config', 'gpg.ssh.allowedSignersFile', signers);
+  git(repo, 'config', 'user.signingkey', key);
+  git(repo, 'config', 'commit.gpgsign', 'true');
+  git(repo, 'config', 'log.showSignature', 'true');
+  git(repo, 'checkout', '-q', '-b', 'feature');
+  commitFile(repo, 'a.js', 'const a = 2;\n', 'feat: supercharge api');
+  const sha = git(repo, 'rev-parse', 'HEAD').trim();
+
+  for (const args of [[], ['--path', 'a.js']]) {
+    const result = run(repo, ['--json', '--max-score', '0', ...args]);
+    assert.equal(result.code, 1);
+    assert.equal(JSON.parse(result.stdout).findings[0].commit, sha.slice(0, 7));
+  }
+});
+
 test('--path scores a commit that renamed a file out of the selected folder', (t) => {
   const repo = makeRepo(t);
   mkdirSync(join(repo, 'packages/api'), { recursive: true });
@@ -1227,6 +1280,19 @@ test('--format markdown prints the report with links to the docs of this version
   assert.match(stdout, /^### Slop score: 25\/100 \(Needs a once-over\)\n\n```text\n/);
   assert.ok(stdout.includes(`/blob/v${version}/docs/rules.md#empty-catch`));
   assert.doesNotMatch(stdout, /<!-- slop-check/);
+});
+
+test('--format markdown leaves out the badge hint; the text report keeps it (#491)', (t) => {
+  const dir = makeDirtyBranch(t);
+  const md = run(dir, ['--format', 'markdown']);
+  const text = run(dir, ['--no-color']);
+  assert.equal(md.code, 0);
+  assert.equal(text.code, 0);
+  assert.equal(md.stderr, '');
+  assert.equal(text.stderr, '');
+  assert.match(md.stdout, /^1 high, 0 medium, 0 low\.$/m);
+  assert.doesNotMatch(md.stdout, /Run with --badge/);
+  assert.match(text.stdout, /^1 high, 0 medium, 0 low\.  Run with --badge to add it to your README\.$/m);
 });
 
 test('--format markdown checks notebooks, and github, gitlab and sarif do not', (t) => {
@@ -1592,4 +1658,69 @@ test('extends in .slopcheckrc.json applies base maxScore and exits 2 on missing 
   const loop = run(dir, []);
   assert.equal(loop.code, 2);
   assert.match(loop.stderr, /a\.json -> b\.json -> a\.json/);
+});
+
+test('--rule runs only the selected rules and ignores config and overrides (#381)', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({
+    rules: { 'empty-catch': 'off', 'em-dash': 'off' },
+    overrides: [{ files: ['src/**'], rules: { 'empty-catch': 'off', 'em-dash': 'off' } }],
+  }));
+  mkdirSync(join(dir, 'src'), { recursive: true });
+  commitFile(dir, 'src/a.js', 'try {\n  run();\n} catch (e) {}\ndebugger;\n// hello — world\n');
+
+  const single = JSON.parse(run(dir, ['--all', '--json', '--rule', 'empty-catch']).stdout);
+  assert.deepEqual(single.findings.map((f) => f.rule), ['empty-catch']);
+  assert.equal(single.score, 25);
+
+  const repeated = JSON.parse(run(dir, ['--all', '--json', '--rule', 'empty-catch', '--rule', 'em-dash']).stdout);
+  assert.deepEqual(repeated.findings.map((f) => f.rule).sort(), ['em-dash', 'empty-catch']);
+  assert.equal(repeated.score, 30);
+});
+
+test('--rule works in branch, --staged, --stdin, --all and --commit-msg modes (#381)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'a.js', 'try {\n  run();\n} catch (e) {}\ndebugger;\n');
+  const diff = git(dir, 'diff', 'main');
+
+  const branch = JSON.parse(run(dir, ['main', '--json', '--rule', 'empty-catch']).stdout);
+  assert.deepEqual(branch.findings.map((f) => f.rule), ['empty-catch']);
+
+  const all = JSON.parse(run(dir, ['--all', '--json', '--rule', 'debug-leftover']).stdout);
+  assert.deepEqual(all.findings.map((f) => f.rule), ['debug-leftover']);
+
+  const stdin = JSON.parse(run(dir, ['--stdin', '--json', '--rule', 'empty-catch'], {}, diff).stdout);
+  assert.deepEqual(stdin.findings.map((f) => f.rule), ['empty-catch']);
+
+  writeFileSync(join(dir, 'b.js'), 'try {\n  work();\n} catch (e) {}\ndebugger;\n');
+  git(dir, 'add', 'b.js');
+  const staged = JSON.parse(run(dir, ['--staged', '--json', '--rule', 'debug-leftover']).stdout);
+  assert.deepEqual(staged.findings.map((f) => f.rule), ['debug-leftover']);
+
+  const msgFile = join(dir, 'COMMIT_EDITMSG');
+  writeFileSync(msgFile, 'feat: supercharge retries\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n');
+  const commitMsg = JSON.parse(run(dir, ['--commit-msg', msgFile, '--json', '--rule', 'ai-attribution']).stdout);
+  assert.deepEqual(commitMsg.findings.map((f) => f.rule), ['ai-attribution']);
+});
+
+test('--rule rejects unknown rule ids and --update-baseline with exit 2 (#381)', (t) => {
+  const dir = makeRepo(t);
+  const unknown = run(dir, ['--all', '--rule', 'nope']);
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.stderr, /^slop-check: unknown rule "nope"/);
+  assert.match(unknown.stderr, /empty-catch/);
+  assert.match(unknown.stderr, /ai-attribution/);
+
+  const conflict = run(dir, ['--all', '--rule', 'empty-catch', '--update-baseline', 'base.json']);
+  assert.equal(conflict.code, 2);
+  assert.match(conflict.stderr, /--rule cannot be used with --update-baseline/);
+
+  for (const args of [['--list-rules'], ['--explain', 'buzzword'], ['--init']]) {
+    const { code, stdout, stderr } = run(dir, [...args, '--rule', 'empty-catch']);
+    assert.equal(code, 2, args[0]);
+    assert.equal(stdout, '');
+    assert.match(stderr, /--rule only works with a check/);
+  }
+  assert.equal(run(dir, ['--all', '--report-unused-ignores', '--rule', 'empty-catch']).code, 2);
 });

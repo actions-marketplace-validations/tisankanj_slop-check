@@ -126,6 +126,22 @@ test('finds dash comments', () => {
   assert.equal(getComment('-- hi', 'dash'), 'hi');
 });
 
+test('SQL reads block and line comments outside strings and optimizer hints', () => {
+  const state = { quote: null, blockDepth: 0 };
+  const read = (text) => getComment(text, 'dash', 'sql', state);
+  assert.equal(read('SELECT id/* note */ FROM users;'), 'note');
+  assert.equal(read("SELECT 'it''s /* not a comment */';"), null);
+  assert.equal(read("SELECT '/*'; -- real comment"), 'real comment');
+  assert.equal(read('SELECT /*+ INDEX(users idx) */ id FROM users;'), null);
+  assert.equal(read('SELECT /*+ INDEX('), null);
+  assert.equal(read('users idx) */ id FROM users;-- note'), 'note');
+  assert.equal(read('-- /* line comment'), '/* line comment');
+  assert.equal(read('SELECT 1;'), null);
+  for (const extension of ['lua', 'hs']) {
+    assert.equal(getComment('/* not a comment */', 'dash', extension), null);
+  }
+});
+
 test('returns null when there is no comment', () => {
   assert.equal(getComment('const a = b - c;', 'slash'), null);
   assert.equal(getComment('a = b', 'hash'), null);

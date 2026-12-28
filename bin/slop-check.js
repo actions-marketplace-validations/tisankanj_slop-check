@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { constants, lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { constants, lstatSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CONFIG_FILE, enabledRules, loadConfig, loadConfigFile } from '../src/config.js';
-import { findRepoRoot, parseRange, SlopCheckError } from '../src/git.js';
+import { commitExists, findRepoRoot, parseRange, SlopCheckError } from '../src/git.js';
 import { formatAnnotations, formatGitlab, formatJson, formatMarkdown, formatSarif, formatText, formatUnusedIgnores } from '../src/report.js';
 import { RULES } from '../src/rules.js';
 import { runCheck } from '../src/run.js';
@@ -38,6 +38,7 @@ Options:
   --config <file>          read this config file, not .slopcheckrc.json in the root
   --ignore <glob>          skip paths matching glob (repeatable)
   --path <path>            check only this file or folder, or a glob (repeatable)
+  --rule <id>              run only this rule, ignoring config and overrides (repeatable)
   --list-rules             print every rule with its weight and status (supports --json)
   --init                   create a starter .slopcheckrc.json in the repository root
   --explain <rule>         explain a rule with examples
@@ -69,6 +70,7 @@ const OPTIONS = {
   config: { type: 'string' },
   ignore: { type: 'string', multiple: true },
   path: { type: 'string', multiple: true },
+  rule: { type: 'string', multiple: true },
   init: { type: 'boolean' },
   'list-rules': { type: 'boolean' },
   explain: { type: 'string' },
@@ -180,6 +182,23 @@ function explainRule(ruleId) {
   return `${section}\n`;
 }
 
+function parseRules(values) {
+  if (!values) {
+    return null;
+  }
+  const knownIds = RULES.map((rule) => rule.id);
+  const unique = [];
+  for (const ruleId of values) {
+    if (!knownIds.includes(ruleId)) {
+      throw new SlopCheckError(`unknown rule "${ruleId}". Valid rules: ${knownIds.join(', ')}`);
+    }
+    if (!unique.includes(ruleId)) {
+      unique.push(ruleId);
+    }
+  }
+  return unique;
+}
+
 function parseMaxScore(value) {
   if (value === undefined) {
     return null;
@@ -193,7 +212,7 @@ function parseMaxScore(value) {
   return number;
 }
 
-const VALUE_OPTIONS = new Set(['--max-score', '--config', '--ignore', '--fail-on', '--baseline', '--update-baseline', '--output']);
+const VALUE_OPTIONS = new Set(['--max-score', '--config', '--ignore', '--rule', '--fail-on', '--baseline', '--update-baseline', '--output']);
 
 // `--commit-msg` takes the file as a positional so pre-commit can run
 // `slop-check --commit-msg <user-args...> <file>`, while still allowing
@@ -308,6 +327,21 @@ function writeReport(file, report) {
   }
 }
 
+function withPathHint(message, positionals) {
+  const cwd = process.cwd();
+  const pathGiven = positionals.some((value) => {
+    let info;
+    try {
+      info = statSync(resolve(cwd, value), { throwIfNoEntry: false });
+    } catch {
+      return false;
+    }
+    return (info?.isFile() || info?.isDirectory()) && !commitExists(cwd, value);
+  });
+  if (!pathGiven) return message;
+  return `${message}${message.endsWith('.') ? '' : '.'} To check a file or folder, use --path (repeatable).`;
+}
+
 function main() {
   const { flags, positionals, inlineCommitMsg } = parseCliArgs(process.argv.slice(2));
 
@@ -319,7 +353,11 @@ function main() {
     process.stdout.write(`${readVersion()}\n`);
     return 0;
   }
-  if (flags.output !== undefined && (flags.init || flags['list-rules'] || flags.explain !== undefined)) {
+  const runsNoCheck = flags.init || flags['list-rules'] || flags.explain !== undefined;
+  if (flags.rule && runsNoCheck) {
+    throw new SlopCheckError('--rule only works with a check, not with --init, --list-rules or --explain');
+  }
+  if (flags.output !== undefined && runsNoCheck) {
     throw new SlopCheckError('--output only works with a check, not with --init, --list-rules or --explain');
   }
   // The report is written last, so it would replace the baseline this run reads or saves.
@@ -366,8 +404,14 @@ function main() {
     throw new SlopCheckError('use only one of --staged, --all or --commit-msg');
   }
   // A diff shows only some of the lines, so a marker that hides nothing in it may still be needed.
+  if (flags.rule && flags['report-unused-ignores']) {
+    throw new SlopCheckError('--rule cannot be used with --report-unused-ignores, which needs every rule');
+  }
   if (flags['report-unused-ignores'] && !flags.all) {
     throw new SlopCheckError('--report-unused-ignores only works with --all');
+  }
+  if (flags.rule && flags['update-baseline'] !== undefined) {
+    throw new SlopCheckError('--rule cannot be used with --update-baseline');
   }
   let commitMsgFile = null;
   if (flags['commit-msg']) {
@@ -380,11 +424,17 @@ function main() {
     }
     commitMsgFile = files[0];
   } else if ((flags.staged || flags.all) && positionals.length > 0) {
-    throw new SlopCheckError('a base only works without --staged or --all');
+    throw new SlopCheckError(withPathHint('a base only works without --staged or --all', positionals));
   } else if (positionals.length > 1) {
-    throw new SlopCheckError('give at most one base. Run slop-check --help.');
+    throw new SlopCheckError(withPathHint('give at most one base. Run slop-check --help.', positionals));
   } else if (positionals.length === 1) {
-    parseRange(positionals[0]);
+    try {
+      parseRange(positionals[0]);
+    } catch (error) {
+      // `../src` looks like a range with no base.
+      error.message = withPathHint(error.message, positionals);
+      throw error;
+    }
   }
   if (flags.format !== undefined && flags.format !== 'gitlab' && flags.format !== 'github' && flags.format !== 'sarif' && flags.format !== 'markdown') {
     throw new SlopCheckError(`unknown --format "${flags.format}". Use --format gitlab, --format github, --format sarif or --format markdown.`);
@@ -416,6 +466,10 @@ function main() {
   if (flags.ignore) {
     config.ignore = [...config.ignore, ...flags.ignore];
   }
+  const flagRules = parseRules(flags.rule);
+  if (flagRules) {
+    config.onlyRules = flagRules;
+  }
 
   let mode = 'branch';
   if (flags.stdin) {
@@ -428,12 +482,20 @@ function main() {
     mode = 'commit-msg';
   }
   const diffText = flags.stdin ? readFileSync(0, 'utf8') : undefined;
-  const result = runCheck({
-    baseline: flags.baseline, updateBaseline: flags['update-baseline'],
-    cwd: process.cwd(), mode, ref: positionals[0], commitMsg: commitMsgFile, config, diffText,
-    reportUnusedIgnores: flags['report-unused-ignores'], paths: flags.path, untracked: !flags['no-untracked'], output: flags.output,
-    notebooks: flags.format !== 'gitlab' && flags.format !== 'github' && flags.format !== 'sarif',
-  });
+  let result;
+  try {
+    result = runCheck({
+      baseline: flags.baseline, updateBaseline: flags['update-baseline'],
+      cwd: process.cwd(), mode, ref: positionals[0], commitMsg: commitMsgFile, config, diffText,
+      reportUnusedIgnores: flags['report-unused-ignores'], paths: flags.path, untracked: !flags['no-untracked'], output: flags.output,
+      notebooks: flags.format !== 'gitlab' && flags.format !== 'github' && flags.format !== 'sarif',
+    });
+  } catch (error) {
+    if (error instanceof SlopCheckError && error.message === `unknown base "${positionals[0]}"`) {
+      error.message = withPathHint(error.message, positionals);
+    }
+    throw error;
+  }
   for (const warning of result.notebookWarnings || []) {
     process.stderr.write(`slop-check: warning: ${warning}\n`);
   }

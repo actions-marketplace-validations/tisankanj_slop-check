@@ -18,7 +18,7 @@ import {
   summarizeResults,
 } from '../scripts/calibrate.js';
 import { EM_DASH, RULES } from '../src/rules.js';
-import { commitFile, git, makeRepo, makeTempDir } from './helpers.js';
+import { commitFile, git, initRepo, makeRepo, makeTempDir } from './helpers.js';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/calibrate.js', import.meta.url));
 
@@ -116,10 +116,7 @@ test('ensureRepo refuses unowned directories, user repos, and files without dele
   const repoCache = makeTempDir(t, 'slop-cal-user-git-');
   const userRepo = join(repoCache, 'sample');
   mkdirSync(userRepo, { recursive: true });
-  git(userRepo, 'init', '-q', '-b', 'main');
-  git(userRepo, 'config', 'user.name', 'Test');
-  git(userRepo, 'config', 'user.email', 'test@example.com');
-  git(userRepo, 'config', 'commit.gpgsign', 'false');
+  initRepo(userRepo);
   writeFileSync(join(userRepo, 'mine.js'), 'export const keep = 1;\n');
   git(userRepo, 'add', '.');
   git(userRepo, 'commit', '-q', '-m', 'chore: user commit');

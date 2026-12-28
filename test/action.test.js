@@ -213,6 +213,18 @@ test('creates a marked comment when none exists', async (t) => {
   assert.ok(calls[1].body.body.startsWith(MARKER));
 });
 
+test('the comment and job summary have no CLI badge hint (#491)', async (t) => {
+  const { repo, env } = setup(t);
+  const { calls, fetchFn } = fakeFetch([{ status: 200, json: [] }, { status: 201, json: {} }]);
+  await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+  const comment = calls.find((call) => call.method === 'POST').body.body;
+  const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.equal(summary, comment);
+  assert.match(comment, /^1 high, 0 medium, 0 low\.$/m);
+  assert.doesNotMatch(comment, /Run with --badge/);
+  assert.ok(comment.includes('![slop score]'));
+});
+
 test('on-findings creates a comment only for findings and refreshes a stale report', async (t) => {
   const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'on-findings' } });
   const first = fakeFetch([]);

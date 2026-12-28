@@ -164,7 +164,8 @@ export function formatText(result, options) {
   }
   const scoreText = paint(`Slop score: ${result.score}/100  ${result.label}`, SCORE_COLORS[result.color], useColor);
   const summary = result.findings.length === 0 ? 'No slop found.' : countBySeverity(result.findings);
-  out.push(scoreText, `${summary}  Run with --badge to add it to your README.`);
+  const badgeHint = options.badgeHint === false ? '' : '  Run with --badge to add it to your README.';
+  out.push(scoreText, summary + badgeHint);
   out.push(...baselineNote(result));
   if (result.skippedLarge > 0) {
     out.push(`${result.skippedLarge} ${result.skippedLarge === 1 ? 'file' : 'files'} skipped: over 1 MiB.`);
@@ -385,7 +386,7 @@ export function formatJson(result, options = {}) {
     baselined: result.baselined,
     unusedIgnores: result.unusedIgnores,
     addedLines: result.addedLines,
-    findings: result.findings,
+    findings: result.findings.map((finding) => ({ ...finding, severity: severityOf(finding) })),
     stats: options.stats ? summarize(result.findings) : undefined,
   };
   return `${JSON.stringify(output, null, 2)}\n`;
@@ -432,7 +433,7 @@ function ruleDocLinks(findings, docsUrl) {
 export function formatMarkdown(result, options = {}) {
   const version = options.version;
   const docsUrl = options.docsUrl ?? (version ? `${REPO_URL}/blob/v${version}/docs/rules.md` : `${REPO_URL}/blob/main/docs/rules.md`);
-  const fullText = formatText(result, { color: false, allHint: false });
+  const fullText = formatText(result, { color: false, allHint: false, badgeHint: false });
   const text = fullText.length > MAX_REPORT_LENGTH ? shortenReport(result, options.fullReport ?? 'in the text output') : fullText;
   const fence = codeFence(text);
   const lines = [];

@@ -5,8 +5,28 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- `placeholder-test` flags an empty test whose callback takes a parameter, such as
+  `it('saves', async ({ page }) => {})` or `test('saves', t => {})`. A test that waits for `done`, `cb` or
+  `callback` is still not flagged
+  ([#525](https://github.com/tisankanj/slop-check/pull/525), [@jay23606](https://github.com/jay23606)).
+- `disclaimer-comment` allows descriptions such as `Returns true if this is a mock location`. It still
+  flags `This is a mock` and `This is a placeholder` at the start of a comment, or after a label such
+  as `Note:` or `TODO`
+  ([#521](https://github.com/tisankanj/slop-check/pull/521), [@maxrodes74-dot](https://github.com/maxrodes74-dot)).
+- In Markdown and MDX, `slop-check-ignore-file`, `-start` and `-end` in a code fence are examples. They no
+  longer hide findings outside the fence, and `--report-unused-ignores` does not list them
+  ([#522](https://github.com/tisankanj/slop-check/pull/522), [@jayantkjais](https://github.com/jayantkjais)).
+
+## [1.10.0] - 2026-12-28
+
 ### Added
 
+- `--rule <id>` runs only that rule, whatever the config and `overrides` say. It can be repeated
+  ([#504](https://github.com/tisankanj/slop-check/pull/504), [@ui-gaurav](https://github.com/ui-gaurav)).
+- `--json` includes the severity of each file and commit finding alongside its weight
+  ([#478](https://github.com/tisankanj/slop-check/pull/478), [@senarais](https://github.com/senarais)).
 - `--output <file>` saves the selected report and keeps the text findings in the job log
   ([#444](https://github.com/tisankanj/slop-check/pull/444), [@stefanraito](https://github.com/stefanraito)).
 - `--stats` groups findings by rule and lists the ten files with the most points.
@@ -17,6 +37,40 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
   rule by rule, and `ignore` and `overrides` lists are joined. Missing or broken base files,
   paths outside the repository, and loops exit 2
   ([#440](https://github.com/tisankanj/slop-check/pull/440), [@monchorox](https://github.com/monchorox)).
+
+### Changed
+
+- `emoji-in-code` knows more log calls: Rust `trace!`, `debug!`, `info!`, `warn!` and `error!`, Go
+  `slog.Debug`, `Info`, `Warn` and `Error` (also with `Context`), Java `System.out.printf`, PHP `error_log`
+  and Ruby `logger.*` without parentheses
+  ([#505](https://github.com/tisankanj/slop-check/pull/505), [@handcraftedbygod](https://github.com/handcraftedbygod)).
+
+### Fixed
+
+- `placeholder-test` finds a test below a JSX element that opens and closes on one line.
+- A very long line of brackets and slashes in a JavaScript, TypeScript or C-style file no longer
+  slows the check down.
+- Signed commits keep their correct IDs and count toward `--path` checks when
+  Git's `log.showSignature` setting is on
+  ([#507](https://github.com/tisankanj/slop-check/pull/507), [@DonFazen](https://github.com/DonFazen)).
+- A line that starts with a `/* */` comment, or holds two of them, is read for every comment on it,
+  so a finding in the second or later comment is no longer missed
+  ([#506](https://github.com/tisankanj/slop-check/pull/506), [@jay23606](https://github.com/jay23606)).
+- `type-escape` no longer flags the word `any` in prose such as `any other day` in JSX text, or object
+  values such as `{ data: any() }` and `{ data: any.required() }`
+  ([#502](https://github.com/tisankanj/slop-check/pull/502), [@ui-gaurav](https://github.com/ui-gaurav)).
+- When a positional argument is an existing path rather than a Git base, errors suggest
+  the repeatable `--path` option while retaining exit code 2 and revision behavior
+  ([#501](https://github.com/tisankanj/slop-check/pull/501), [@shivam6392](https://github.com/shivam6392)).
+- Markdown reports omit the command-line badge hint while keeping the badge itself
+  ([#500](https://github.com/tisankanj/slop-check/pull/500), [@jinshanshan1237](https://github.com/jinshanshan1237)).
+- SQL files now check `/* ... */` comments across lines and after code, skipping quoted
+  markers and optimizer hints
+  ([#499](https://github.com/tisankanj/slop-check/pull/499), [@SpringYearn](https://github.com/SpringYearn)).
+- `change-history-comment` no longer flags descriptions such as `// Fixed width string`
+  ([#489](https://github.com/tisankanj/slop-check/pull/489), [@alarape64](https://github.com/alarape64)).
+- `--all` checks each tracked path once during merge conflicts, including when recording a baseline
+  ([#464](https://github.com/tisankanj/slop-check/pull/464), [@9jaDevo](https://github.com/9jaDevo)).
 
 ## [1.9.0] - 2026-12-27
 
@@ -799,7 +853,8 @@ for all three changes.
   configuration, and `slop-check-ignore` comments.
 - Published the dependency-free CLI as `@tisankan/slop-check` for Node.js 20 or later.
 
-[Unreleased]: https://github.com/tisankanj/slop-check/compare/v1.9.0...main
+[Unreleased]: https://github.com/tisankanj/slop-check/compare/v1.10.0...main
+[1.10.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.10.0
 [1.9.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.9.0
 [1.8.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.8.0
 [1.7.0]: https://github.com/tisankanj/slop-check/releases/tag/v1.7.0

@@ -203,7 +203,7 @@ invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 | `change-history-comment` | medium | `// Updated to use ...`, `// Added error handling` |
 | `narration-comment` | medium | `// Let me ...`, `// I've added ...`, `// As requested` |
 | `chat-reply-markdown` | medium | `Certainly! Here is the updated README:`, `I hope this helps!` in a Markdown line, outside code fences |
-| `disclaimer-comment` | medium | `// In a real application you would ...` |
+| `disclaimer-comment` | medium | `// In a real application you would ...`, `// This is a placeholder` outside tests |
 | `placeholder-value` | medium | `'your-api-key-here'`, `YOUR_API_KEY`, `REPLACE_ME`, and Markdown template blanks |
 | `secret-fallback` | medium | `process.env.JWT_SECRET \|\| 'secret'`, `os.environ.get('SECRET_KEY', 'x')`, `ENV.fetch('API_TOKEN', 'x')` in JS, TS, Python and Ruby |
 | `restating-comment` | low | `// get user by id` above `getUserById(id)` |
@@ -224,7 +224,7 @@ slop-check checks these languages and file types:
 | `/* */` | CSS |
 | `<!-- -->`, plus `<script>` and `<style>` blocks | HTML, Vue, Svelte |
 | `#` | Python, Ruby, Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform, R, Perl, Elixir, Julia, Dockerfile, Containerfile, Makefile (.mk) |
-| `--` | SQL, Lua, Haskell |
+| `--` | SQL (also `/* */`, except `/*+ */` hints), Lua, Haskell |
 | Text | Markdown, MDX and plain text (buzzwords, plus template placeholders and chat replies (`chat-reply-markdown`) in Markdown) |
 | Code cells | Jupyter notebooks (`.ipynb`, CLI only) |
 
@@ -286,7 +286,7 @@ Run `slop-check --init` to create a starter file in the repository root. It neve
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.9.0/schema/slopcheckrc.schema.json",
+  "$schema": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.10.0/schema/slopcheckrc.schema.json",
   "rules": { "em-dash": "on", "restating-comment": "off" },
   "ignore": ["docs/legacy/**", "**/*.generated.ts"],
   "overrides": [
@@ -320,7 +320,7 @@ On the command line, `--ignore <glob>` adds a pattern on top of this list. Repea
 it to add more: `npx @tisankan/slop-check --ignore docs --ignore "**/*.generated.ts"`.
 
 To share settings between config files in a repository, add `"extends": "./base.json"` or a list such as
-`"extends": ["./base.json", "./strict.json"]` (newer than v1.9.0). Paths are read relative to the config file and must
+`"extends": ["./base.json", "./strict.json"]` (needs v1.10.0 or later). Paths are read relative to the config file and must
 stay inside the repository. Later base files win over earlier ones, and the local file wins key by key. `rules` merge
 rule by rule, and `ignore` and `overrides` lists are joined. Warnings name the file they come from. A missing or
 broken base file, a path outside the repository, a loop, or more than 100 base files exits `2`.
@@ -338,6 +338,8 @@ In every other language a file is skipped when a `//`, `/* */` or `#` comment at
 Add `slop-check-ignore` anywhere on a line to skip that line, or list rule ids after it (`slop-check-ignore empty-catch` or `slop-check-ignore empty-catch, restating-comment`) to skip only those rules. Separate rule ids with commas or spaces. Any other text after the marker (such as `slop-check-ignore: test fixture`) still skips the whole line.
 Put `slop-check-ignore-next-line` on the line above to skip only the next line, or list rule ids after it (`slop-check-ignore-next-line empty-catch`) to skip only those rules on the next line.
 Add `slop-check-ignore-file` anywhere in a file to skip the whole file, or wrap a section in `slop-check-ignore-start` and `slop-check-ignore-end` to skip the lines between them. They all work in branch, `--staged` and `--all` mode, and the file and block markers read a rule list the same way: `slop-check-ignore-file empty-catch, debug-leftover` skips only those two rules in the file, and `slop-check-ignore-start empty-catch` skips only that rule down to the matching `slop-check-ignore-end`.
+In Markdown and MDX code fences, file and block markers are examples. A line or next-line marker still works inside the fence. An ignore block outside the fence covers the example too. With `--stdin` a fence can start above the diff, so every marker counts there.
+
 A next-line, file or block marker must start a line or follow a comment opener (`//`, `/*`, `*`, `#`, `--`, `<!--`), so prose that only names it does nothing, and `slop-check-ignore-startup` is not a marker. A longer string that holds a comment opener and then the marker still counts. Blocks do not nest: a second `-start` inside a block does nothing, and the first `-end` closes the block. A `-start` with no `-end` skips the rest of the file. The markers are read from the whole file, so a marker on an unchanged line counts; with `--stdin` only the diff's added lines are seen. When a file is skipped and nothing else is left to check, the report says how many files the marker skipped.
 
 A marker stays behind when the line it was for is fixed, and can hide a new finding one day. `slop-check --all --report-unused-ignores`
@@ -435,7 +437,7 @@ To use slop-check with the [pre-commit](https://pre-commit.com) framework, add t
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.9.0
+    rev: v1.10.0
     hooks:
       - id: slop-check
         args: [--max-score, '30']
@@ -463,7 +465,7 @@ findings without a score limit, set `verbose: true` on the hook:
 ```yaml
 repos:
   - repo: https://github.com/tisankanj/slop-check
-    rev: v1.9.0
+    rev: v1.10.0
     hooks:
       - id: slop-check
         verbose: true
@@ -593,6 +595,7 @@ slop-check <A>..<B>        check the commits from the merge base of A and B up t
   --config <file>          read this config file, not .slopcheckrc.json in the root
   --ignore <glob>          skip paths matching glob (repeatable)
   --path <path>            check only this file or folder, or a glob (repeatable)
+  --rule <id>              run only this rule, ignoring config and overrides (repeatable)
   --list-rules             print every rule with its weight and status (supports --json)
   --init                   create a starter .slopcheckrc.json in the repository root
   --explain <rule>         explain a rule with examples
@@ -620,6 +623,13 @@ folders. `*` and `**` work as in `ignore` (`--path 'packages/*/src'`). That give
 monorepo its own score and its own `--max-score`. When the paths select no file to check, for example a
 package the branch did not touch, slop-check says so on stderr and exits `0`.
 
+`--rule <id>` runs only that rule in branch, `--staged`, `--stdin`, `--all` and `--commit-msg` mode. Repeat it to
+run more than one. The rule runs even when it is off by default (such as `em-dash`) or turned off in
+`.slopcheckrc.json`, and `overrides` do not change that. The score counts only the rules that ran. An unknown
+rule id exits `2`, and so does `--rule` with `--update-baseline`, `--report-unused-ignores`, `--list-rules`,
+`--explain` or `--init`.
+Needs v1.10.0 or later.
+
 `--quiet` prints nothing when a run has no findings, for example in a Git hook. Findings print as usual, and
 warnings and errors stay on stderr. It cannot be combined with `--json`, `--badge` or `--format`.
 
@@ -632,7 +642,7 @@ or path order.
 The score, severity counts, exit codes and clean report stay the same. With `--stats --json`, you get the
 full `findings` list plus `stats.rules` (each with `rule`, `findings`, `files`) and `stats.files` (each with
 `file`, `findings`, `points`). Both arrays are empty on a clean run. Use `--stats` with text or JSON only.
-Newer than v1.9.0.
+Needs v1.10.0 or later.
 
 `--fail-on <level>` (or `failOn` in the config) fails the run when any finding
 is at or above `high`, `medium` or `low`, whatever the score. A large pull
@@ -651,8 +661,8 @@ limits failed, `passed` stays `false` in JSON, and errors still exit 2.
 `baselined`, the number of hidden findings, when a baseline is read, `unusedIgnores` with `--report-unused-ignores`, and `range` when you give one.
 `maxScore` is the active score limit (`number` or `null`), `failOn` is the active severity
 level (`"high"`, `"medium"`, `"low"` or `null`), and `passed` is `true` when the score does
-not exceed `maxScore` and no finding is at or above `failOn`. Each finding has `rule`, `weight`, `message`, and either `file`
-and `line` or `commit`.
+not exceed `maxScore` and no finding is at or above `failOn`. Each finding has `rule`, `weight`, `severity` (`"high"`, `"medium"` or `"low"`),
+`message`, and either `file` and `line` or `commit`. `severity` needs v1.10.0 or later.
 
 ## GitHub Actions annotations
 
@@ -671,7 +681,7 @@ Use `--output <file>` with `--format`, `--json` or `--badge` to save a report an
 in the job log. Without a format, the file gets plain text without color. The path is relative to the
 current folder. The parent folder must exist. The file is written even when the score fails a limit.
 The `gitlab`, `github` and `sarif` formats skip notebooks, so the job log and the exit code do not cover them either.
-Newer than v1.9.0.
+Needs v1.10.0 or later.
 
 ## GitLab Code Quality report
 
@@ -688,14 +698,13 @@ slop-check:
     # GitLab checks out only the pipeline's branch, so fetch the default branch and its history.
     - git fetch --quiet origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
     - git fetch --quiet --unshallow || true
-    - npx @tisankan/slop-check "origin/$CI_DEFAULT_BRANCH" --format gitlab > gl-code-quality-report.json
+    - npx @tisankan/slop-check "origin/$CI_DEFAULT_BRANCH" --format gitlab --output gl-code-quality-report.json
   artifacts:
     reports:
       codequality: gl-code-quality-report.json
 ```
 
-In a version newer than v1.9.0, `--output gl-code-quality-report.json` in place of `>` also shows the findings
-in the job log.
+`--output` also shows the findings in the job log. It needs v1.10.0 or later.
 
 Commit-level findings have no file and line, so they are not in the report. `--format` cannot be combined
 with `--json` or `--badge`; use one of them per run.
@@ -873,8 +882,19 @@ Thank you to everyone who has made slop-check better:
 [Blazze](https://github.com/blazze-dev),
 [Anay Shivhare](https://github.com/anaydev29),
 [ff66ccff](https://github.com/ff66ccff),
-[Amaan Shaikh](https://github.com/Amaann190) and
-[toraigon91412250-png](https://github.com/toraigon91412250-png).
+[Amaan Shaikh](https://github.com/Amaann190),
+[toraigon91412250-png](https://github.com/toraigon91412250-png),
+[Akinwumi Michael](https://github.com/9jaDevo),
+[alarape64](https://github.com/alarape64),
+[SpringYearn](https://github.com/SpringYearn),
+[jinshanshan1237](https://github.com/jinshanshan1237),
+[Shivam Dwivedi](https://github.com/shivam6392),
+[Gaurav Arya](https://github.com/ui-gaurav),
+[sama Pyb](https://github.com/Pybsama),
+[JP](https://github.com/handcraftedbygod),
+[Abdelazziz Fezani](https://github.com/DonFazen),
+[maxrodes74-dot](https://github.com/maxrodes74-dot) and
+[jayantkjais](https://github.com/jayantkjais).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.

@@ -474,6 +474,9 @@ function readConfigFile(path, name) {
 }
 
 export function enabledRules(config, path) {
+  if (config.onlyRules?.length) {
+    return new Set(config.onlyRules);
+  }
   const enabled = new Set();
   for (const rule of RULES) {
     const setting = config.rules[rule.id];

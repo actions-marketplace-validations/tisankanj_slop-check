@@ -13,12 +13,19 @@ export function makeTempDir(t, prefix) {
   return dir;
 }
 
-export function makeRepo(t) {
-  const dir = makeTempDir(t, 'slop-check-test-');
-  git(dir, 'init', '-q', '-b', 'main');
+export function initRepo(dir, branch = 'main') {
+  git(dir, 'init', '-q', '-b', branch);
+  // A background Git job can remove its lock file while a test copies the repository.
+  git(dir, 'config', 'maintenance.auto', 'false');
+  git(dir, 'config', 'gc.auto', '0');
   git(dir, 'config', 'user.name', 'Test');
   git(dir, 'config', 'user.email', 'test@example.com');
   git(dir, 'config', 'commit.gpgsign', 'false');
+}
+
+export function makeRepo(t) {
+  const dir = makeTempDir(t, 'slop-check-test-');
+  initRepo(dir);
   writeFileSync(join(dir, 'clean.js'), 'const a = 1;\n');
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'chore: start');

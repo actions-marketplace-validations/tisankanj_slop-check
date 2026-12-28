@@ -118,6 +118,29 @@ test('json report has the documented keys', () => {
   assert.equal(parsed.findings.length, 4);
 });
 
+test('json report adds severity without changing file or commit findings', () => {
+  const findings = [
+    { ...RESULT.findings[0], weight: 6 },
+    { ...RESULT.findings[0], weight: 5 },
+    { ...RESULT.findings[0], weight: 4, cell: 2 },
+    { ...RESULT.findings[1], weight: 3 },
+    { ...RESULT.findings[1], weight: 2 },
+    { ...RESULT.findings[1], weight: 1 },
+  ];
+  const before = structuredClone(findings);
+  const parsed = JSON.parse(formatJson({ ...RESULT, findings }));
+  assert.deepEqual(parsed.findings, [
+    { ...before[0], severity: 'high' },
+    { ...before[1], severity: 'high' },
+    { ...before[2], severity: 'medium' },
+    { ...before[3], severity: 'medium' },
+    { ...before[4], severity: 'low' },
+    { ...before[5], severity: 'low' },
+  ]);
+  assert.deepEqual(findings, before);
+  assert.deepEqual(JSON.parse(formatJson({ ...RESULT, findings: [] })).findings, []);
+});
+
 test('text report uses singular words for one file and one line', () => {
   const one = { ...RESULT, files: 1, addedLines: 1 };
   assert.match(formatText(one, { color: false }), /1 file, 1 added line\n/);
@@ -159,10 +182,26 @@ test('gitlab report is one entry per file finding with a stable fingerprint', ()
   assert.equal(report.find((item) => item.check_name === 'buzzword').severity, 'info');
 });
 
+test('only the text report suggests adding the badge (#491)', () => {
+  const clean = { ...RESULT, findings: [], score: 0, label: 'Hand-written', color: 'brightgreen' };
+  for (const result of [RESULT, clean]) {
+    const counts = result.findings.length ? '1 high, 0 medium, 3 low.' : 'No slop found.';
+    const textLine = counts + '  Run with --badge to add it to your README.';
+    assert.ok(formatText(result, { color: false }).split('\n').includes(textLine));
+
+    const md = formatMarkdown(result);
+    assert.ok(md.split('\n').includes(counts));
+    assert.doesNotMatch(md, /Run with --badge/);
+    assert.ok(md.includes('![slop score]'));
+  }
+});
+
 test('baseline count survives a shortened Markdown report', () => {
   const md = formatMarkdown({ ...RESULT, baselined: 2, findings: Array(2000).fill(RESULT.findings[0]) });
   assert.match(md, /report cut short/);
   assert.match(md, /Baseline hid 2 findings\./);
+  assert.doesNotMatch(md, /Run with --badge/);
+  assert.match(md, /2000 high, 0 medium, 0 low\./);
 });
 
 test('markdown report matches action summary structure and supports optional marker (#282)', () => {

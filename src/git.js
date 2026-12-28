@@ -206,7 +206,7 @@ export function getCommits(cwd, base, head = 'HEAD') {
   if (!base) {
     return [];
   }
-  const output = git(['log', '--no-merges', '--format=%H%x00%B%x1e', `${base}..${head}`], cwd);
+  const output = git(['log', '--no-show-signature', '--no-merges', '--format=%H%x00%B%x1e', `${base}..${head}`], cwd);
   const commits = [];
   for (const entry of output.split('\x1e')) {
     const [sha, message] = entry.trim().split('\x00');
@@ -300,7 +300,7 @@ export function readCommitMessage(filePath, label = filePath, commentPrefix = '#
 // touches nothing it selects. One git call for the branch, NUL-delimited so a quoted name stays
 // whole, and without rename detection so the old side of a rename counts too.
 export function getCommitFiles(cwd, base, head = 'HEAD') {
-  const output = git(['log', '--no-merges', '--no-renames', '--name-only', '-z', '--format=%x1e%H', `${base}..${head}`], cwd);
+  const output = git(['log', '--no-show-signature', '--no-merges', '--no-renames', '--name-only', '-z', '--format=%x1e%H', `${base}..${head}`], cwd);
   const filesBySha = new Map();
   for (const entry of output.split('\x1e')) {
     const end = entry.indexOf('\0');
@@ -387,7 +387,7 @@ export function isOverSizeLimit(cwd, path, revision = null) {
 
 // Reads tracked files from disk as if every line were added. `keep` filters paths first.
 export function getAllFiles(cwd, keep, stats = { skippedLarge: 0 }) {
-  const paths = git(['ls-files', '-z'], cwd).split('\0').filter(Boolean);
+  const paths = new Set(git(['ls-files', '-z'], cwd).split('\0').filter(Boolean));
   const files = [];
   for (const path of paths) {
     if (!keep(path)) {

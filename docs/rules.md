@@ -180,7 +180,9 @@ Catches a test whose body cannot fail:
 - an assertion on the literal `true`: `expect(true).toBe(true)`,
   `expect(true).toEqual(true)`, `expect(true).toBeTruthy()`;
 - an empty test body: `it('removes an item', () => {})`,
-  `test('adds', async () => {})`;
+  `test('adds', async () => {})`, or an empty callback that takes a parameter,
+  such as `it('saves', async ({ page }) => {})` or `test('saves', t => {})`. A
+  `done`, `cb` or `callback` parameter is not flagged, because the test waits for it;
 - Python: a `def test_...` whose only line is `assert True`, or a one-line
   `def test_total(): pass`. `assert True` in a helper, a fixture string or a test
   with more lines is not flagged, and a `pass` on its own line is not read.
@@ -370,6 +372,9 @@ we compare` describes the value.
 Why: the next reader needs to know what the code does, not what it used to do.
 That history belongs in the commit message.
 
+The rule recognizes edit phrases such as `// Added error handling`, while leaving
+descriptions such as `// Fixed width string` and `// Modified UTF-8 encoding` alone.
+
 ```js
 // Bad
 // Updated to use the new cache API
@@ -446,7 +451,13 @@ Catches comments such as `// In a real application you would ...`,
 `// For demonstration purposes`, `// This is a simplified version`,
 `// You may want to add ...`, `// In production you would ...`. `// You may want to
 call ...` without a word such as `add`, `harden` or `replace` is advice to the caller,
-and `// This is a mock ...` in a test file labels a fake, so neither is flagged.
+so the rule skips it.
+
+Outside test files, `This is a mock` and `This is a placeholder` count only at the
+start of a comment, after a one-word label such as `Note:` or `TODO(name):`, or after
+words such as `TODO`, `@todo`, `For now` or `Currently`. The rule flags
+`// Note: this is a mock implementation` and allows descriptions such as
+`// Returns true if this is a mock location`.
 
 Why: this is production code. If the thing matters, do it now or open an issue.
 
@@ -561,8 +572,10 @@ Low. On by default. Skips test files and YAML or TOML config.
 Catches an emoji at the start of a comment, or inside a logging call such as
 `console.log`/`info`/`warn`/`error`/`debug`, `logger.*`, `logging.*`, `log.*`
 (case-insensitive, e.g. `LOGGER.info` or `Log.d`), `print`, `println`,
-`fmt.Print*`, Rust `println!`/`eprintln!`, C# `Console.Write`/`Console.WriteLine`,
-Ruby `puts`, or PHP `echo` (with or without parentheses).
+`fmt.Print*`, Go `slog.Debug`/`Info`/`Warn`/`Error` (also with `Context`), Rust `println!`/`eprintln!` and
+`trace!`/`debug!`/`info!`/`warn!`/`error!` (also as `log::info!` or `tracing::info!`),
+C# `Console.Write`/`Console.WriteLine`, Java `System.out.printf`, Ruby `puts` and
+`logger.*`, or PHP `echo` (with or without parentheses) and `error_log`.
 
 Why: emoji in logs break log search and look out of place in production output.
 

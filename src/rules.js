@@ -1,6 +1,8 @@
 // Every rule slop-check knows. Each rule looks at one added line (or one line of a
 // commit message) and answers yes or no. Weights: high 5, medium 3, low 1.
 
+import { findStop, newLineMemory, skipJsxExpression } from './comments.js';
+
 export const EM_DASH = String.fromCharCode(0x2014);
 
 const HIGH = 5;
@@ -25,7 +27,10 @@ const PLACEHOLDER_TEST_ASSERTIONS = [
 // The tracked code view replaces string titles with `""`; a template title with `${...}`
 // keeps interpolation tokens after that placeholder until the closing `}`. Bound the
 // title scan so it cannot cross the separator into the test body (codex P2 on #199).
-const EMPTY_TEST_CALLBACK = /^\s*(?:async\s*)?(?:\(\s*\)\s*=>\s*\{\s*\}|function\s*\(\s*\)\s*\{\s*\})\s*,?\s*\)/;
+// A callback with a parameter is empty too (#487): `({ page }) => {}` and `t => {}` check
+// nothing. A `done` or `cb` parameter is the exception, because the test waits for it.
+const EMPTY_TEST_CALLBACK = /^\s*(?:async\s*)?(?:\(([^()]*)\)\s*=>|([A-Za-z_$][\w$]*)\s*=>|function\s*\(([^()]*)\))\s*\{\s*\}\s*,?\s*\)/;
+const DONE_PARAMETER = /\b_*(?:done|cb|callback)\b/;
 
 function hasPlaceholderTestCall(code) {
   for (const match of code.matchAll(/\b(?:it|test|specify)\s*\(\s*/g)) {
@@ -56,7 +61,8 @@ function hasPlaceholderTestCall(code) {
         break;
       }
     }
-    if (separator !== -1 && EMPTY_TEST_CALLBACK.test(code.slice(separator + 1))) {
+    const callback = separator === -1 ? null : EMPTY_TEST_CALLBACK.exec(code.slice(separator + 1));
+    if (callback && !DONE_PARAMETER.test(callback[1] ?? callback[2] ?? callback[3])) {
       return true;
     }
   }
@@ -173,7 +179,10 @@ const DEBUG_BY_EXTENSION = {
 // wrapper from one that is not (#31).
 const PHP_DEBUG_CALL = /(?<!\bfunction\s+)(?<![\w$>:])\b(var_dump|dd|dump)\s*\(/gi;
 
-const TYPESCRIPT_ESCAPES = [/\bas any\b/, /:\s*any\b(?![\w$])/];
+// `any` before a plain word is prose ("any other day"), unless that word can follow a type.
+const TYPESCRIPT_ESCAPES = [
+  /(?:\bas any\b|:\s*any\b(?![\w$.]|\s*\())(?!\s+(?!(?:as|extends|instanceof|satisfies)\b|in\s+[\w$.]+\s*(?:[;,)\]}[({&|?=]|$))[A-Za-z])/,
+];
 
 const LINT_ESCAPE_EXTENSIONS = [
   ...JAVASCRIPT_EXTENSIONS, 'py', 'go', 'java', 'kt', 'kts', 'cs', 'rb', 'swift', 'rs',
@@ -203,6 +212,7 @@ const HISTORY_NEXT_WORDS = [
   'the', 'a', 'an', 'this', 'that', 'support', 'proper', 'missing', 'new', 'unused', 'extra',
   'redundant', 'old',
 ];
+const HISTORY_ACTION_NOUNS = ['handling', 'logging', 'checking', 'caching', 'parsing', 'rendering', 'tracking', 'limiting', 'testing'];
 
 const NARRATION_PAST_VERBS = 'added|updated|fixed|removed|changed|implemented|created|refactored|modified|replaced|moved|adjusted|ensured|handled|wrapped|extracted|simplified|cleaned|restored|rewritten|switched|introduced|made|renamed|converted|included|optimized|corrected|improved';
 const NARRATION_FUTURE_VERBS = 'add|update|fix|remove|change|implement|create|refactor|modify|replace|move|adjust|ensure|handle|wrap|extract|simplify|clean|restore|rewrite|switch|introduce|make|rename|convert|include|optimize|correct|improve';
@@ -231,8 +241,11 @@ const DISCLAIMERS = [
   /\bin production,? you (?:would|should|might)\b/i,
 ];
 // A test file labels its fake with these words, which is why the rule skips them there.
-// The same words in production code are still a disclaimer.
-const TEST_DISCLAIMERS = [/\bthis is a (?:mock|placeholder)\b/i];
+// In the middle of a sentence they can describe real behavior, e.g. "if this is a mock location".
+// Rust and Doxygen documentation comments can retain the ! from //! or /*!.
+// "TODO(bob):", "@todo", "For now," and the like may come first.
+const NOTE_START = String.raw`(?:(?:@?[a-z]+(?: ?[([][^)\]]*[)\]])?:|@[a-z]+|(?:todo|fixme|hack|note|for now|currently)\b)[\s,:*)\]-]*)`;
+const TEST_DISCLAIMERS = [new RegExp(String.raw`^[\s!*([-]*${NOTE_START}{0,3}this is a (?:mock|placeholder)\b`, 'i')];
 
 const PLACEHOLDER_VALUES = [
   /your[-_ ]?(?:api[-_ ]?key|secret|token|password)[-_ ]?here/i,
@@ -375,12 +388,14 @@ function hasSecretFallback(ctx) {
 // The copyright, registered and trademark signs count as pictographic in Unicode.
 const EMOJI = /(?![©®™])\p{Extended_Pictographic}/u;
 const EMOJI_AT_START = /^(?![©®™])\p{Extended_Pictographic}/u;
-const LOG_CALL = /\b(?:console\.(?:log|info|warn|error|debug)\s*\(|(?:logger|logging|log)\.\w+\s*\(|Console\.Write(?:Line)?\s*\(|fmt\.Print\w*\s*\(|e?println!\s*\(|println\s*\(|print\s*\()/i;
+const LOG_CALL = /\b(?:console\.(?:log|info|warn|error|debug)\s*\(|(?:logger|logging|log)\.\w+\s*\(|Console\.Write(?:Line)?\s*\(|fmt\.Print\w*\s*\(|e?println!\s*\(|println\s*\(|print\s*\(|System\.out\.printf\s*\()/i;
 // Ruby and PHP print without parentheses. `echo` counts only in PHP: a shell script talks to the
 // person who runs it, and there an emoji is not a log line.
 const LOG_STATEMENT_BY_EXTENSION = {
-  rb: /\bputs(?:\s*\(|\s+['"`])/,
-  php: /\becho(?:\s*\(|\s+['"`])/i,
+  rb: /\b(?:puts(?:\s*\(|\s+['"`])|logger\.\w+\s+['"`])/,
+  php: /\b(?:echo(?:\s*\(|\s+['"`])|error_log\s*\()/i,
+  rs: /\b(?:trace|debug|info|warn|error)!\s*\(/,
+  go: /\bslog\.(?:Debug|Info|Warn|Error)(?:Context)?\s*\(/,
 };
 const CONFIG_EXTENSIONS = ['yml', 'yaml', 'toml'];
 
@@ -487,71 +502,14 @@ function withoutStrings(text) {
 const JSX_EXTENSIONS = ['jsx', 'tsx'];
 const JSX_TAG_START = /[A-Za-z/>]/;
 const JSX_NOT_A_TAG_CLOSER = new Set(['=', '-', '!', '<', '>']);
-const JSX_NOT_IN_A_TAG_BODY = new Set(['&', '|', '?', ';', '%']);
-
-// Finds the closing `}` of a `{...}` JSX expression, skipping strings, comments, and regexes.
-function skipJsxBraces(text, open) {
-  let depth = 0;
-  let quote = null;
-  for (let i = open; i < text.length; i += 1) {
-    const char = text[i];
-    if (quote) {
-      if (char === '\\') {
-        i += 1;
-      } else if (char === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (char === '/' && text[i + 1] === '*') {
-      const end = text.indexOf('*/', i + 2);
-      if (end === -1) {
-        return text.length;
-      }
-      i = end + 1;
-      continue;
-    }
-    if (char === '/' && text[i + 1] === '/') {
-      return text.length;
-    }
-    if (char === '/' && /[=(,:[!?;{]/.test(text.slice(0, i).trimEnd().slice(-1))) {
-      let inClass = false;
-      let end = -1;
-      for (let j = i + 1; j < text.length; j += 1) {
-        if (text[j] === '\\') {
-          j += 1;
-        } else if (text[j] === '[') {
-          inClass = true;
-        } else if (text[j] === ']') {
-          inClass = false;
-        } else if (text[j] === '/' && !inClass) {
-          end = j;
-          break;
-        }
-      }
-      if (end !== -1) {
-        i = end;
-        continue;
-      }
-    }
-    if (char === '"' || char === "'" || char === '`') {
-      quote = char;
-    } else if (char === '{') {
-      depth += 1;
-    } else if (char === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        return i + 1;
-      }
-    }
-  }
-  return text.length;
-}
+// The `>` that closes a tag, and the operators that no tag holds outside braces and quotes.
+const JSX_TAG_STOPS = new Set(['>', '&', '|', '?', ';', '%']);
 
 // Reads a JSX opening or closing tag at `open`; returns null for comparisons, type arguments,
 // and other `<` operators.
-function readJsxTag(text, open) {
-  if (text[open] !== '<') {
+function readJsxTag(line, open) {
+  const { text } = line;
+  if (text[open] !== '<' || open > line.lastTagEnd) {
     return null;
   }
   const next = text[open + 1] ?? '';
@@ -561,36 +519,11 @@ function readJsxTag(text, open) {
   if (next !== '/' && open > 0 && /[\w$]/.test(text[open - 1])) {
     return null;
   }
-  let quote = null;
-  for (let i = open + 1; i < text.length; i += 1) {
-    const char = text[i];
-    if (quote) {
-      if (char === '\\') {
-        i += 1;
-      } else if (char === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (char === '"' || char === "'" || char === '`') {
-      quote = char;
-      continue;
-    }
-    if (char === '{') {
-      i = skipJsxBraces(text, i) - 1;
-      continue;
-    }
-    if (char === '>') {
-      if (JSX_NOT_A_TAG_CLOSER.has(text[i - 1])) {
-        return null;
-      }
-      return { end: i, closing: next === '/', selfClosing: text[i - 1] === '/' };
-    }
-    if (JSX_NOT_IN_A_TAG_BODY.has(char)) {
-      return null;
-    }
+  const stop = findStop(line, open, JSX_TAG_STOPS, line.tagStops);
+  if (text[stop] !== '>' || JSX_NOT_A_TAG_CLOSER.has(text[stop - 1])) {
+    return null;
   }
-  return null;
+  return { end: stop, closing: next === '/', selfClosing: text[stop - 1] === '/' };
 }
 
 // JSX text renders to the user rather than executing, so a placeholder shown as text is
@@ -602,10 +535,11 @@ export function withoutJsxTextLines(codes, extension) {
   }
   let open = 0;
   return codes.map((code) => {
+    const line = newLineMemory(code);
     let out = '';
     let i = 0;
     while (i < code.length) {
-      const tag = readJsxTag(code, i);
+      const tag = readJsxTag(line, i);
       if (tag) {
         out += code.slice(i, tag.end + 1);
         i = tag.end + 1;
@@ -618,7 +552,7 @@ export function withoutJsxTextLines(codes, extension) {
       }
       if (open > 0) {
         if (code[i] === '{') {
-          const end = skipJsxBraces(code, i);
+          const end = skipJsxExpression(line, i);
           out += code.slice(i, end);
           i = end;
           continue;
@@ -681,7 +615,7 @@ function isHistoryComment(comment) {
   if (HISTORY_NEXT_WORDS.includes(nextWords[0])) {
     return true;
   }
-  return nextWords[1].endsWith('ing');
+  return HISTORY_ACTION_NOUNS.includes(nextWords[1]);
 }
 
 // True when only blank lines sit between `rescue` and `end`. A comment or any

@@ -627,3 +627,18 @@ test('extends reports one loop, also when letter case is ignored on disk (#286)'
     assert.deepEqual(loadConfig(dir).errors, ['config extends loop: base.json -> Base.json']);
   }
 });
+
+test('onlyRules limits enabledRules and ignores defaults, rules config, and overrides (#381)', () => {
+  const config = {
+    rules: { 'em-dash': 'off', 'empty-catch': 'off' },
+    overrides: [
+      { files: ['src/**'], rules: { 'em-dash': 'off', 'debug-leftover': 'on' } },
+    ],
+    onlyRules: ['em-dash'],
+  };
+  assert.deepEqual([...enabledRules(config)], ['em-dash']);
+  assert.deepEqual([...enabledRules(config, 'src/app.js')], ['em-dash']);
+
+  const multiple = { ...config, onlyRules: ['em-dash', 'empty-catch'] };
+  assert.deepEqual([...enabledRules(multiple, 'src/app.js')].sort(), ['em-dash', 'empty-catch']);
+});
