@@ -10,6 +10,22 @@
       "type": "string",
       "description": "URL or path to this JSON Schema."
     },
+    "extends": {
+      "description": "Path or list of paths to base config files, relative to this file and inside the repository.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
+      ]
+    },
     "rules": {
       "$ref": "#/$defs/rules",
       "description": "Enable or disable individual rules."

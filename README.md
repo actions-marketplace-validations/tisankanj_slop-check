@@ -280,7 +280,7 @@ also why AI credit lines in commits are off by default: many teams require them.
 
 ## Config
 
-Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A broken config (bad JSON, a non-object, or an invalid `baseline`, `maxScore` or `failOn`) is a usage error: slop-check exits `2` instead of running with defaults. Unknown keys, unknown rule names, and a wrong type for `rules`, `ignore` or `overrides` only give a warning.
+Optional `.slopcheckrc.json` in the repo root. Command line flags win over it. A broken config (bad JSON, a non-object, an invalid `baseline`, `maxScore` or `failOn`, or a missing, invalid, out-of-repo or looping `extends` file) is a usage error: slop-check exits `2` instead of running with defaults. Unknown keys, unknown rule names, and a wrong type for `rules`, `ignore` or `overrides` only give a warning.
 
 Run `slop-check --init` to create a starter file in the repository root. It never replaces an existing one.
 
@@ -318,6 +318,12 @@ matching entry wins over the top-level `rules`. Commit messages have no path, so
 
 On the command line, `--ignore <glob>` adds a pattern on top of this list. Repeat
 it to add more: `npx @tisankan/slop-check --ignore docs --ignore "**/*.generated.ts"`.
+
+To share settings between config files in a repository, add `"extends": "./base.json"` or a list such as
+`"extends": ["./base.json", "./strict.json"]` (newer than v1.9.0). Paths are read relative to the config file and must
+stay inside the repository. Later base files win over earlier ones, and the local file wins key by key. `rules` merge
+rule by rule, and `ignore` and `overrides` lists are joined. Warnings name the file they come from. A missing or
+broken base file, a path outside the repository, a loop, or more than 100 base files exits `2`.
 
 To use other settings for one run, name another file: `slop-check --all --config ci/strict.json`. The path is
 read from the folder you run the command in. The file is read in place of the `.slopcheckrc.json` in the root, and
@@ -576,9 +582,11 @@ slop-check <A>..<B>        check the commits from the merge base of A and B up t
   --no-untracked           skip untracked files in branch mode
   --stdin                  read a unified diff from standard input
   --quiet                  print nothing when there are no findings
+  --stats                  summarize findings by rule and top 10 files (also with --json)
   --json                   print JSON instead of text
   --badge                  print a README badge for this score
   --format <name>          print a report in gitlab, github, sarif or markdown format
+  --output <file>          save the selected report and print text on stdout
   --max-score <n>          exit 1 if the score is above n
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
   --exit-zero              report failed limits but exit 0
@@ -615,6 +623,17 @@ package the branch did not touch, slop-check says so on stderr and exits `0`.
 `--quiet` prints nothing when a run has no findings, for example in a Git hook. Findings print as usual, and
 warnings and errors stay on stderr. It cannot be combined with `--json`, `--badge` or `--format`.
 
+Use `slop-check --all --stats` to see where to start on a large codebase. In place of individual findings,
+the first table lists rules by finding count and shows how many distinct files each rule flagged.
+Commit findings count toward their rule only. The second table lists up to ten files by points, the sum of
+their finding weights before any scoring caps, and says how many files are left out. Ties go in rule name
+or path order.
+
+The score, severity counts, exit codes and clean report stay the same. With `--stats --json`, you get the
+full `findings` list plus `stats.rules` (each with `rule`, `findings`, `files`) and `stats.files` (each with
+`file`, `findings`, `points`). Both arrays are empty on a clean run. Use `--stats` with text or JSON only.
+Newer than v1.9.0.
+
 `--fail-on <level>` (or `failOn` in the config) fails the run when any finding
 is at or above `high`, `medium` or `low`, whatever the score. A large pull
 request can hold one empty `catch` and still score under any limit a team
@@ -648,6 +667,12 @@ High findings are errors, medium ones warnings and low ones notices. GitHub show
 at most 8 high, 10 medium and 10 low ones, and one line says how many were left out. Findings in commit messages and
 notebooks have no line in a file, so they are not in this output. With no file findings it prints nothing. Needs v1.9.0 or later.
 
+Use `--output <file>` with `--format`, `--json` or `--badge` to save a report and keep the text findings
+in the job log. Without a format, the file gets plain text without color. The path is relative to the
+current folder. The parent folder must exist. The file is written even when the score fails a limit.
+The `gitlab`, `github` and `sarif` formats skip notebooks, so the job log and the exit code do not cover them either.
+Newer than v1.9.0.
+
 ## GitLab Code Quality report
 
 `--format gitlab` prints a [Code Quality](https://docs.gitlab.com/ee/ci/testing/code_quality.html) report: one
@@ -668,6 +693,9 @@ slop-check:
     reports:
       codequality: gl-code-quality-report.json
 ```
+
+In a version newer than v1.9.0, `--output gl-code-quality-report.json` in place of `>` also shows the findings
+in the job log.
 
 Commit-level findings have no file and line, so they are not in the report. `--format` cannot be combined
 with `--json` or `--badge`; use one of them per run.
@@ -844,8 +872,9 @@ Thank you to everyone who has made slop-check better:
 [stefanraito](https://github.com/stefanraito),
 [Blazze](https://github.com/blazze-dev),
 [Anay Shivhare](https://github.com/anaydev29),
-[ff66ccff](https://github.com/ff66ccff) and
-[Amaan Shaikh](https://github.com/Amaann190).
+[ff66ccff](https://github.com/ff66ccff),
+[Amaan Shaikh](https://github.com/Amaann190) and
+[toraigon91412250-png](https://github.com/toraigon91412250-png).
 
 Want your name here? Pick up a [good first issue](https://github.com/tisankanj/slop-check/labels/good%20first%20issue).
 If you have already contributed, starring the repo also helps other developers find it.

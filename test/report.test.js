@@ -34,6 +34,61 @@ test('text report has the header, score and counts', () => {
   assert.match(text, /1 high, 0 medium, 3 low\./);
 });
 
+test('--stats counts each file once per rule and keeps commit findings out of file totals', () => {
+  const result = { ...RESULT, findings: [
+    ...RESULT.findings,
+    { ...RESULT.findings[2], line: 84 },
+    { ...RESULT.findings[2], file: 'src/new.js' },
+  ] };
+  const { stats, ...report } = JSON.parse(formatJson(result, { stats: true }));
+  assert.deepEqual(report, JSON.parse(formatJson(result)));
+  assert.deepEqual(stats.rules, [
+    { rule: 'restating-comment', findings: 3, files: 2 },
+    { rule: 'buzzword', findings: 1, files: 1 },
+    { rule: 'em-dash', findings: 1, files: 0 },
+    { rule: 'empty-catch', findings: 1, files: 1 },
+  ]);
+  assert.deepEqual(stats.files, [
+    { file: 'src/user.js', findings: 3, points: 7 },
+    { file: 'README.md', findings: 1, points: 1 },
+    { file: 'src/new.js', findings: 1, points: 1 },
+  ]);
+  const text = formatText(result, { stats: true });
+  assert.match(text, /^Rule +Findings +Files\nrestating-comment +3 +2$/m);
+  assert.match(text, /^em-dash +1 +0$/m);
+  assert.match(text, /^File +Findings +Points\nsrc\/user\.js +3 +7$/m);
+  assert.doesNotMatch(text, /Error swallowed|commit abc1234/);
+});
+
+test('--stats shows only the ten highest point totals, breaking ties by path', () => {
+  const findings = Array.from('kjihgfedcba', (file) => ({ ...RESULT.findings[2], file }));
+  findings.push({ ...RESULT.findings[0], file: 'z' });
+  const result = { ...RESULT, findings };
+  const { stats } = JSON.parse(formatJson(result, { stats: true }));
+  assert.deepEqual(stats.files.map((row) => row.file), [...'zabcdefghi']);
+  assert.deepEqual(stats.rules[0], { rule: 'restating-comment', findings: 11, files: 11 });
+  const text = formatText(result, { stats: true });
+  assert.match(text, /^z +1 +5\na +1 +1$/m);
+  assert.doesNotMatch(text, /^[jk] /m);
+  assert.match(text, /^2 more files with findings not shown\.$/m);
+  const eleven = formatText({ ...RESULT, findings: findings.slice(1) }, { stats: true });
+  assert.match(eleven, /^1 more file with findings not shown\.$/m);
+  const ten = formatText({ ...RESULT, findings: findings.slice(2) }, { stats: true });
+  assert.doesNotMatch(ten, /not shown/);
+});
+
+test('--stats skips the file table for a commit and leaves clean text alone', () => {
+  const commit = { ...RESULT, mode: 'commit-msg', files: 0, findings: [RESULT.findings[1]] };
+  const text = formatText(commit, { stats: true });
+  assert.match(text, /^em-dash +1 +0$/m);
+  assert.doesNotMatch(text, /^File /m);
+  for (const addedLines of [0, 10]) {
+    const clean = { ...RESULT, addedLines, findings: [], score: 0, label: 'Hand-written' };
+    assert.equal(formatText(clean, { stats: true }), formatText(clean, {}));
+    assert.deepEqual(JSON.parse(formatJson(clean, { stats: true })).stats, { rules: [], files: [] });
+  }
+});
+
 test('text report without colour has no escape codes', () => {
   assert.ok(!formatText(RESULT, { color: false }).includes('\x1b['));
   assert.ok(formatText(RESULT, { color: true }).includes('\x1b['));

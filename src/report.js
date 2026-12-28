@@ -84,6 +84,48 @@ export function formatUnusedIgnores(result) {
   return ['Unused slop-check-ignore markers and rule ids:', ...rows];
 }
 
+function summarize(findings) {
+  const rules = new Map();
+  const files = new Map();
+  for (const { rule, file, weight } of findings) {
+    if (!rules.has(rule)) rules.set(rule, { rule, findings: 0, files: new Set() });
+    const byRule = rules.get(rule);
+    byRule.findings += 1;
+    if (!file) continue;
+
+    byRule.files.add(file);
+    if (!files.has(file)) files.set(file, { file, findings: 0, points: 0 });
+    const byFile = files.get(file);
+    byFile.findings += 1;
+    byFile.points += weight;
+  }
+  return {
+    rules: [...rules.values()]
+      .map((row) => ({ rule: row.rule, findings: row.findings, files: row.files.size }))
+      .sort((a, b) => b.findings - a.findings || (a.rule < b.rule ? -1 : 1)),
+    files: [...files.values()]
+      .sort((a, b) => b.points - a.points || (a.file < b.file ? -1 : 1))
+      .slice(0, 10),
+  };
+}
+
+function formatStats(findings) {
+  const { rules, files } = summarize(findings);
+  const width = Math.max(RULE_COLUMN, ...files.map((row) => row.file.length), ...rules.map((row) => row.rule.length));
+  function row(name, count, total) {
+    return `${name.padEnd(width)}  ${String(count).padStart(8)}  ${String(total).padStart(6)}`;
+  }
+  const out = [row('Rule', 'Findings', 'Files')];
+  for (const rule of rules) out.push(row(rule.rule, rule.findings, rule.files));
+  if (files.length) {
+    out.push('', row('File', 'Findings', 'Points'));
+    for (const file of files) out.push(row(file.file, file.findings, file.points));
+    const hidden = new Set(findings.map((finding) => finding.file).filter(Boolean)).size - files.length;
+    if (hidden > 0) out.push(`${hidden} more ${hidden === 1 ? 'file' : 'files'} with findings not shown.`);
+  }
+  return out;
+}
+
 export function formatText(result, options) {
   const useColor = options.color;
   const fileWord = result.files === 1 ? 'file' : 'files';
@@ -112,36 +154,12 @@ export function formatText(result, options) {
     return out.join('\n');
   }
 
-  const fileFindings = result.findings.filter((finding) => finding.file);
-  fileFindings.sort(byFileThenLine);
-  let currentFile = null;
-  for (const finding of fileFindings) {
-    if (finding.file !== currentFile) {
-      if (currentFile !== null) {
-        out.push('');
-      }
-      out.push(paint(finding.file, 'bold', useColor));
-      currentFile = finding.file;
-    }
-    const location = finding.cell
-      ? `  cell ${finding.cell}, line ${finding.line}`
-      : String(finding.line).padStart(4);
-    out.push(findingRow(location, finding, useColor));
-  }
-
-  let currentCommit = null;
-  for (const finding of result.findings.filter((item) => item.commit)) {
-    if (finding.commit !== currentCommit) {
-      if (currentFile !== null || currentCommit !== null) {
-        out.push('');
-      }
-      out.push(paint(`commit ${finding.commit}`, 'bold', useColor));
-      currentCommit = finding.commit;
-    }
-    out.push(findingRow('    ', finding, useColor));
-  }
-
   if (result.findings.length > 0) {
+    if (options.stats) {
+      out.push(...formatStats(result.findings));
+    } else {
+      appendFindings(out, result.findings, useColor);
+    }
     out.push('');
   }
   const scoreText = paint(`Slop score: ${result.score}/100  ${result.label}`, SCORE_COLORS[result.color], useColor);
@@ -160,6 +178,37 @@ export function formatText(result, options) {
   out.push(...formatUnusedIgnores(result));
   out.push('');
   return out.join('\n');
+}
+
+function appendFindings(out, findings, useColor) {
+  const fileFindings = findings.filter((finding) => finding.file);
+  fileFindings.sort(byFileThenLine);
+  let currentFile = null;
+  for (const finding of fileFindings) {
+    if (finding.file !== currentFile) {
+      if (currentFile !== null) {
+        out.push('');
+      }
+      out.push(paint(finding.file, 'bold', useColor));
+      currentFile = finding.file;
+    }
+    const location = finding.cell
+      ? `  cell ${finding.cell}, line ${finding.line}`
+      : String(finding.line).padStart(4);
+    out.push(findingRow(location, finding, useColor));
+  }
+
+  let currentCommit = null;
+  for (const finding of findings.filter((item) => item.commit)) {
+    if (finding.commit !== currentCommit) {
+      if (currentFile !== null || currentCommit !== null) {
+        out.push('');
+      }
+      out.push(paint(`commit ${finding.commit}`, 'bold', useColor));
+      currentCommit = finding.commit;
+    }
+    out.push(findingRow('    ', finding, useColor));
+  }
 }
 
 // GitHub shows 10 annotations per level per step. Two errors are kept free, because the Action
@@ -337,6 +386,7 @@ export function formatJson(result, options = {}) {
     unusedIgnores: result.unusedIgnores,
     addedLines: result.addedLines,
     findings: result.findings,
+    stats: options.stats ? summarize(result.findings) : undefined,
   };
   return `${JSON.stringify(output, null, 2)}\n`;
 }

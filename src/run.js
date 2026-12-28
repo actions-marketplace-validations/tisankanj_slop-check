@@ -207,7 +207,10 @@ export function runCheck(options) {
     // workflow step, not written in the pull request. A range compares committed history only.
     if (options.untracked && !range) {
       const seen = new Set(files.map((file) => file.path));
-      files = [...files, ...getUntrackedFiles(root, isChecked, scanStats).filter((file) => !seen.has(file.path))];
+      // A report from the previous run must not change the score on the next one.
+      const output = options.output ? physicalPath(resolve(options.cwd, options.output)) : null;
+      const keep = (path) => !seen.has(path) && (!output || resolve(root, path) !== output) && isChecked(path);
+      files = [...files, ...getUntrackedFiles(root, keep, scanStats)];
     }
     commits = base ? getCommits(root, base.sha, head) : [];
   }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -32,8 +32,35 @@ test('--version prints the package version', () => {
 test('--help lists every flag', () => {
   const { stdout, code } = run(tmpdir(), ['--help']);
   assert.equal(code, 0);
-  for (const flag of ['--staged', '--all', '--baseline', '--update-baseline', '--report-unused-ignores', '--stdin', '--commit-msg', '--quiet', '--json', '--badge', '--format', '--max-score', '--fail-on', '--exit-zero', '--config', '--ignore', '--list-rules', '--init', '--explain', '--no-color', '--help', '--version']) {
+  for (const flag of ['--staged', '--all', '--baseline', '--update-baseline', '--report-unused-ignores', '--stdin', '--commit-msg', '--quiet', '--stats', '--json', '--badge', '--format', '--output', '--max-score', '--fail-on', '--exit-zero', '--config', '--ignore', '--list-rules', '--init', '--explain', '--no-color', '--help', '--version']) {
     assert.ok(stdout.includes(flag), flag);
+  }
+});
+
+test('--all --stats replaces the details and keeps the score, counts and gates', (t) => {
+  const dir = makeDirtyBranch(t);
+  const args = ['--all', '--max-score', '0', '--fail-on', 'high'];
+  const plain = run(dir, args);
+  const summary = run(dir, [...args, '--stats']);
+  assert.equal(summary.code, 1);
+  assert.equal(summary.stderr, plain.stderr);
+  assert.match(summary.stdout, /^empty-catch +1 +1$/m);
+  assert.match(summary.stdout, /^b\.js +1 +5$/m);
+  assert.equal(summary.stdout.split('Slop score:')[1], plain.stdout.split('Slop score:')[1]);
+
+  const json = run(dir, [...args, '--stats', '--json', '--exit-zero']);
+  assert.equal(json.code, 0);
+  const { stats, ...report } = JSON.parse(json.stdout);
+  assert.equal(report.passed, false);
+  assert.deepEqual(report, JSON.parse(run(dir, [...args, '--json']).stdout));
+  assert.deepEqual(stats.files, [{ file: 'b.js', findings: 1, points: 5 }]);
+});
+
+test('--stats rejects output formats without a stats report', () => {
+  for (const args of [['--badge'], ['--format', 'github']]) {
+    const result = run(tmpdir(), ['--stats', ...args]);
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /--stats cannot be combined/);
   }
 });
 
@@ -210,6 +237,85 @@ test('an unknown flag exits 2', () => {
   const { code, stderr } = run(tmpdir(), ['--nope']);
   assert.equal(code, 2);
   assert.match(stderr, /^slop-check: /);
+});
+
+test('--output writes SARIF in the current folder and keeps the text log on a failed limit', (t) => {
+  const dir = join(makeDirtyBranch(t), 'reports');
+  mkdirSync(dir);
+  const args = ['--max-score', '0'];
+  const plain = run(dir, args);
+  const result = run(dir, [...args, '--format', 'sarif', '--output', 'slop.sarif']);
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, plain.stdout);
+  assert.equal(result.stderr, plain.stderr);
+  const sarif = JSON.parse(readFileSync(join(dir, 'slop.sarif'), 'utf8'));
+  assert.ok(sarif.runs[0].results.length > 0);
+});
+
+test('--output saves the selected report and keeps color on the terminal only', (t) => {
+  const dir = makeDirtyBranch(t);
+  const file = join(makeTempDir(t, 'slop-check-reports-'), 'report.txt');
+  const forced = { FORCE_COLOR: '1' };
+  const log = run(dir, [], forced).stdout;
+  for (const args of [[], ['--json'], ['--badge'], ['--format', 'gitlab'], ['--format', 'github'], ['--format', 'markdown']]) {
+    const expected = run(dir, args).stdout;
+    const result = run(dir, [...args, `--output=${file}`], forced);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout, log);
+    assert.equal(readFileSync(file, 'utf8'), expected);
+  }
+});
+
+test('--output skips its previous untracked report but still checks other untracked files', (t) => {
+  const dir = makeDirtyBranch(t);
+  writeFileSync(join(dir, 'other.js'), 'try { run(); } catch (e) {}\n');
+  const args = ['--max-score', '0', '--output', 'report.txt'];
+  const first = run(dir, args);
+  assert.equal(first.code, 1);
+  assert.match(first.stdout, /other\.js/);
+  assert.deepEqual(run(dir, args), first);
+});
+
+test('--output reports a missing parent folder even with --exit-zero', (t) => {
+  const result = run(makeDirtyBranch(t), ['--output', 'missing/report', '--exit-zero']);
+  assert.equal(result.code, 2);
+  assert.match(result.stderr, /^slop-check: .*missing\/report/);
+  assert.doesNotMatch(result.stderr, /\n    at /);
+});
+
+test('--output is an error with a flag that runs no check', (t) => {
+  const dir = makeDirtyBranch(t);
+  for (const args of [['--list-rules', '--json'], ['--explain', 'buzzword'], ['--init']]) {
+    const { code, stdout, stderr } = run(dir, [...args, '--output', 'report.txt']);
+    assert.equal(code, 2, args[0]);
+    assert.equal(stdout, '');
+    assert.match(stderr, /--output only works with a check/);
+    assert.ok(!existsSync(join(dir, 'report.txt')));
+  }
+  assert.ok(!existsSync(join(dir, '.slopcheckrc.json')));
+});
+
+test('--output never replaces the baseline of the same run', (t) => {
+  const dir = makeDirtyBranch(t);
+  const saved = run(dir, ['--all', '--update-baseline', 'base.json']);
+  assert.equal(saved.code, 0, saved.stderr);
+  const before = readFileSync(join(dir, 'base.json'), 'utf8');
+  for (const flag of ['--baseline', '--update-baseline']) {
+    const { code, stderr } = run(dir, ['--all', flag, 'base.json', '--output', './base.json']);
+    assert.equal(code, 2, flag);
+    assert.match(stderr, /two different files/);
+    assert.equal(readFileSync(join(dir, 'base.json'), 'utf8'), before);
+  }
+});
+
+test('--output does not write through a link', { skip: process.platform === 'win32' }, (t) => {
+  const dir = makeDirtyBranch(t);
+  writeFileSync(join(dir, 'notes.txt'), 'keep me\n');
+  symlinkSync('notes.txt', join(dir, 'report.txt'));
+  const { code, stderr } = run(dir, ['--output', 'report.txt']);
+  assert.equal(code, 2);
+  assert.match(stderr, /must be a regular file/);
+  assert.equal(readFileSync(join(dir, 'notes.txt'), 'utf8'), 'keep me\n');
 });
 
 test('--format gitlab prints a GitLab Code Quality report', (t) => {
@@ -1463,4 +1569,27 @@ test('--report-unused-ignores needs --all (#386)', (t) => {
     assert.equal(code, 2);
     assert.match(stderr, /--report-unused-ignores only works with --all/);
   }
+});
+
+test('extends in .slopcheckrc.json applies base maxScore and exits 2 on missing or looping base (#286)', (t) => {
+  const dir = makeDirtyBranch(t);
+  writeFileSync(join(dir, 'base.json'), JSON.stringify({ maxScore: 10 }));
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({ extends: './base.json' }));
+
+  const failed = run(dir, []);
+  assert.equal(failed.code, 1);
+  assert.match(failed.stdout, /Score \d+ is above the limit of 10\./);
+  assert.doesNotMatch(failed.stderr, /unknown key "extends"/);
+
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({ extends: './missing.json' }));
+  const missing = run(dir, []);
+  assert.equal(missing.code, 2);
+  assert.match(missing.stderr, /could not read missing\.json/);
+
+  writeFileSync(join(dir, 'a.json'), JSON.stringify({ extends: './b.json' }));
+  writeFileSync(join(dir, 'b.json'), JSON.stringify({ extends: './a.json' }));
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({ extends: './a.json' }));
+  const loop = run(dir, []);
+  assert.equal(loop.code, 2);
+  assert.match(loop.stderr, /a\.json -> b\.json -> a\.json/);
 });
