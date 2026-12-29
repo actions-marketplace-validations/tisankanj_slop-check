@@ -2,15 +2,21 @@
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { createContext, Script } from 'node:vm';
 import { isBaselinePath } from './baseline.js';
-import { RULES } from './rules.js';
+import { findRepoRoot, SlopCheckError } from './git.js';
+import { codeWithoutComments, RULES } from './rules.js';
 
 export const CONFIG_FILE = '.slopcheckrc.json';
 
-export const KNOWN_KEYS = ['extends', 'rules', 'ignore', 'overrides', 'maxScore', 'failOn', 'baseline'];
+export const KNOWN_KEYS = ['extends', 'rules', 'customRules', 'ignore', 'overrides', 'maxScore', 'failOn', 'baseline', 'base'];
 // Allowed so a config can point at schema/slopcheckrc.schema.json for editor completion.
 export const ALLOWED_KEYS = ['$schema'];
 const OVERRIDE_KEYS = ['files', 'rules'];
+const CUSTOM_RULE_KEYS = ['id', 'pattern', 'message', 'weight', 'files', 'in'];
+const WEIGHT_VALUES = { high: 5, medium: 3, low: 1 };
+const CUSTOM_RULE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const CUSTOM_RULE_IN = new Set(['code', 'comment', 'commit']);
 const MAX_BASE_FILES = 100;
 // The native version gives the name on disk, so `A.json` and `a.json` are one file on a disk
 // that ignores letter case.
@@ -35,7 +41,9 @@ export const DEFAULT_IGNORE = [
   // Generated and committed by the toolchain, so their lines are not a change anyone wrote (#40).
   '*.pb.go',
   '*_pb2.py',
+  '*_pb2.pyi',
   '*_pb2_grpc.py',
+  '*_pb2_grpc.pyi',
   '*.g.dart',
   '*.freezed.dart',
   '*.pb.dart',
@@ -135,16 +143,17 @@ export function globMatches(pattern, path) {
 
 export function matchGlob(pattern, path) {
   const normalizedPattern = pattern.replace(/^\.?\//, '');
+  const anchored = normalizedPattern !== pattern;
 
   // A trailing slash names a folder: `tests/` at any depth, `/tests/` and `./tests/` only at the root.
   if (normalizedPattern.endsWith('/')) {
     const folder = normalizedPattern.slice(0, -1);
-    const anyDepth = !folder.includes('/') && normalizedPattern === pattern;
+    const anyDepth = !folder.includes('/') && !anchored;
     return globMatches(anyDepth ? `**/${folder}/**` : `${folder}/**`, path);
   }
 
-  // A plain name should match both files and folders at any depth.
-  if (!normalizedPattern.includes('/')) {
+  // A plain name should match both files and folders at any depth, unless anchored with `/` or `./`.
+  if (!normalizedPattern.includes('/') && !anchored) {
     const filePattern = `**/${normalizedPattern}`;
     const matchesFile = globMatches(filePattern, path);
 
@@ -155,7 +164,7 @@ export function matchGlob(pattern, path) {
     return matchesFile || matchesFolder;
   }
 
-  // A folder path such as `src/legacy` or `src/*` also matches every file under it.
+  // A folder path such as `src/legacy` or `src/*`, or a root-anchored name, also matches every file under it.
   return globMatches(normalizedPattern, path) || globMatches(`${normalizedPattern}/**`, path);
 }
 
@@ -192,12 +201,22 @@ function suggestKey(key, knownKeys = KNOWN_KEYS) {
   return best;
 }
 
-function readRules(rawRules, knownIds, warnings, location) {
+function readRules(rawRules, knownIds, warnings, location, deferUnknown = false) {
   const rules = {};
   for (const [id, value] of Object.entries(rawRules)) {
+    const validValue = value === 'on' || value === 'off' || value === 'warn';
     if (!knownIds.includes(id)) {
-      warnings.push(`unknown rule "${id}" in ${location}`);
-    } else if (value !== 'on' && value !== 'off' && value !== 'warn') {
+      if (deferUnknown) {
+        if (validValue) {
+          rules[id] = value;
+          warnings.push({ unknownRule: id, location, target: rules });
+        } else {
+          warnings.push({ unknownRule: id, location, badValue: value });
+        }
+      } else {
+        warnings.push(`unknown rule "${id}" in ${location}`);
+      }
+    } else if (!validValue) {
       warnings.push(`rule "${id}" in ${location} must be "on", "off" or "warn"`);
     } else {
       rules[id] = value;
@@ -217,7 +236,248 @@ function warnUnsupportedGlobs(patterns, warnings, location, allowNegation = fals
   }
 }
 
-function readOverrides(rawOverrides, knownIds, warnings, name) {
+function readQuantifier(pattern, index) {
+  const ch = pattern[index];
+  if (ch === '*' || ch === '+' || ch === '?') {
+    const next = pattern[index + 1];
+    const end = index + (next === '?' || next === '+' ? 2 : 1);
+    return { repeats: ch !== '?', end };
+  }
+  if (ch === '{') {
+    const match = /^\{(\d+)(?:,(\d*))?\}/.exec(pattern.slice(index));
+    if (!match) {
+      return null;
+    }
+    const min = Number(match[1]);
+    const max = match[2] === undefined ? min : (match[2] === '' ? Infinity : Number(match[2]));
+    let end = index + match[0].length;
+    if (pattern[end] === '?' || pattern[end] === '+') {
+      end += 1;
+    }
+    return { repeats: max > 1, end };
+  }
+  return null;
+}
+
+// Rejects patterns with a repeating quantifier inside another repeating group (e.g. `(a+)+$`),
+// since an untrusted pull-request config can otherwise stall a run on a long line.
+export function hasNestedRepeat(pattern) {
+  const groups = [];
+  let inClass = false;
+  let i = 0;
+
+  while (i < pattern.length) {
+    const ch = pattern[i];
+    if (inClass) {
+      if (ch === '\\' && i + 1 < pattern.length) {
+        i += 2;
+        continue;
+      }
+      if (ch === ']') {
+        inClass = false;
+        i += 1;
+        const q = readQuantifier(pattern, i);
+        if (q) {
+          if (q.repeats && groups.length > 0) {
+            groups[groups.length - 1].hasRepeat = true;
+          }
+          i = q.end;
+        }
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (ch === '\\') {
+      if (i + 1 >= pattern.length) {
+        break;
+      }
+      const esc = pattern[i + 1];
+      i += 2;
+      if ((esc === 'u' || esc === 'p' || esc === 'P') && pattern[i] === '{') {
+        const close = pattern.indexOf('}', i + 1);
+        if (close !== -1) {
+          i = close + 1;
+        }
+      }
+      const q = readQuantifier(pattern, i);
+      if (q) {
+        if (q.repeats && groups.length > 0) {
+          groups[groups.length - 1].hasRepeat = true;
+        }
+        i = q.end;
+      }
+      continue;
+    }
+
+    if (ch === '[') {
+      inClass = true;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '(') {
+      groups.push({ hasRepeat: false });
+      i += 1;
+      if (pattern[i] === '?') {
+        if (pattern[i + 1] === '<' && pattern[i + 2] !== '=' && pattern[i + 2] !== '!') {
+          const close = pattern.indexOf('>', i + 2);
+          i = close === -1 ? i + 2 : close + 1;
+        } else if (pattern.startsWith('?<=', i) || pattern.startsWith('?<!', i)) {
+          i += 3;
+        } else if (pattern[i + 1] === ':' || pattern[i + 1] === '=' || pattern[i + 1] === '!') {
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      continue;
+    }
+
+    if (ch === ')') {
+      const group = groups.pop();
+      if (!group) {
+        return false;
+      }
+      i += 1;
+      const q = readQuantifier(pattern, i);
+      if (q) {
+        if (q.repeats && group.hasRepeat) {
+          return true;
+        }
+        if (groups.length > 0 && (group.hasRepeat || q.repeats)) {
+          groups[groups.length - 1].hasRepeat = true;
+        }
+        i = q.end;
+      } else if (groups.length > 0 && group.hasRepeat) {
+        groups[groups.length - 1].hasRepeat = true;
+      }
+      continue;
+    }
+
+    if (ch === '|' || ch === '^' || ch === '$') {
+      i += 1;
+      continue;
+    }
+
+    i += 1;
+    const q = readQuantifier(pattern, i);
+    if (q) {
+      if (q.repeats && groups.length > 0) {
+        groups[groups.length - 1].hasRepeat = true;
+      }
+      i = q.end;
+    }
+  }
+  return false;
+}
+
+function readCustomRules(rawCustomRules, builtInIds, warnings, errors, name) {
+  if (rawCustomRules === undefined) {
+    return [];
+  }
+  if (!Array.isArray(rawCustomRules)) {
+    errors.push(`"customRules" in ${name} must be a list of custom rule entries`);
+    return [];
+  }
+
+  const customRules = [];
+  const seenIds = new Set();
+  for (let i = 0; i < rawCustomRules.length; i += 1) {
+    const entry = rawCustomRules[i];
+    const location = `customRules[${i}] of ${name}`;
+    if (!isPlainObject(entry)) {
+      errors.push(`${location} must be an object`);
+      continue;
+    }
+
+    for (const key of Object.keys(entry)) {
+      if (!CUSTOM_RULE_KEYS.includes(key)) {
+        const suggestion = suggestKey(key, CUSTOM_RULE_KEYS);
+        const hint = suggestion ? `. Did you mean "${suggestion}"?` : '';
+        warnings.push(`unknown key "${key}" in ${location}${hint}`);
+      }
+    }
+
+    let valid = true;
+    if (typeof entry.id !== 'string' || entry.id === '') {
+      errors.push(`"id" in ${location} must be a non-empty string`);
+      valid = false;
+    } else if (!CUSTOM_RULE_ID.test(entry.id) || entry.id === 'all') {
+      errors.push(`"id" "${entry.id}" in ${location} must use lowercase letters, digits and hyphens`);
+      valid = false;
+    } else if (builtInIds.includes(entry.id)) {
+      errors.push(`custom rule id "${entry.id}" in ${location} conflicts with a built-in rule`);
+      valid = false;
+    } else if (seenIds.has(entry.id)) {
+      errors.push(`duplicate custom rule id "${entry.id}" in ${location}`);
+      valid = false;
+    } else {
+      seenIds.add(entry.id);
+    }
+
+    if (typeof entry.pattern !== 'string' || entry.pattern === '') {
+      errors.push(`"pattern" in ${location} must be a non-empty string`);
+      valid = false;
+    } else if (hasNestedRepeat(entry.pattern)) {
+      errors.push(`"pattern" in ${location} has nested repeats, which can stall a run`);
+      valid = false;
+    } else {
+      try {
+        new RegExp(entry.pattern);
+      } catch (error) {
+        errors.push(`invalid "pattern" in ${location}: ${error.message}`);
+        valid = false;
+      }
+    }
+
+    // The message is printed in the log, where a line break could start a workflow command.
+    if (typeof entry.message !== 'string' || entry.message.trim() === '' || /\p{Cc}/u.test(entry.message)) {
+      errors.push(`"message" in ${location} must be a non-empty string on one line`);
+      valid = false;
+    }
+
+    const weight = entry.weight ?? 'medium';
+    if (entry.weight !== undefined && !Object.hasOwn(WEIGHT_VALUES, entry.weight)) {
+      errors.push(`"weight" in ${location} must be "high", "medium" or "low"`);
+      valid = false;
+    }
+
+    if (entry.files !== undefined) {
+      const hasFiles = Array.isArray(entry.files)
+        && entry.files.length > 0
+        && entry.files.every((item) => typeof item === 'string' && item !== '');
+      if (!hasFiles) {
+        errors.push(`"files" in ${location} must be a non-empty list of patterns`);
+        valid = false;
+      } else {
+        warnUnsupportedGlobs(entry.files, warnings, location);
+      }
+    }
+
+    if (entry.in !== undefined && !CUSTOM_RULE_IN.has(entry.in)) {
+      errors.push(`"in" in ${location} must be "code", "comment" or "commit"`);
+      valid = false;
+    } else if (entry.in === 'commit' && entry.files !== undefined) {
+      warnings.push(`"files" in ${location} has no effect when "in" is "commit"`);
+    }
+
+    if (valid) {
+      customRules.push({
+        id: entry.id,
+        pattern: entry.pattern,
+        message: entry.message,
+        weight,
+        ...(entry.files !== undefined && { files: [...entry.files] }),
+        ...(entry.in !== undefined && { in: entry.in }),
+      });
+    }
+  }
+  return customRules;
+}
+
+function readOverrides(rawOverrides, knownIds, warnings, name, deferUnknown = false) {
   if (rawOverrides === undefined) {
     return [];
   }
@@ -258,7 +518,7 @@ function readOverrides(rawOverrides, knownIds, warnings, name) {
     if (!isPlainObject(entry.rules)) {
       warnings.push(`"rules" in ${location} must be an object such as { "em-dash": "off" }`);
     } else {
-      rules = readRules(entry.rules, knownIds, warnings, location);
+      rules = readRules(entry.rules, knownIds, warnings, location, deferUnknown);
     }
 
     if (hasFiles && Object.keys(rules).length > 0) {
@@ -269,7 +529,7 @@ function readOverrides(rawOverrides, knownIds, warnings, name) {
 }
 
 function defaultConfig() {
-  return { rules: {}, ignore: [], overrides: [], maxScore: null, failOn: null, warnings: [], errors: [] };
+  return { rules: {}, ignore: [], overrides: [], maxScore: null, failOn: null, warnings: [], errors: [], files: [], parts: [] };
 }
 
 function isWithinRoot(rootPath, targetPath) {
@@ -297,21 +557,58 @@ function readExtendsList(rawExtends, name, errors) {
 
 function mergeConfigs(configs) {
   const merged = defaultConfig();
+  const customById = new Map();
   for (const part of configs) {
+    for (const rule of part.customRules || []) {
+      customById.set(rule.id, rule);
+    }
+  }
+  const knownIds = new Set([...RULES.map((rule) => rule.id), ...customById.keys()]);
+
+  for (const part of configs) {
+    for (const item of part.warnings) {
+      if (typeof item === 'string') {
+        merged.warnings.push(item);
+      } else if (knownIds.has(item.unknownRule)) {
+        if (item.badValue !== undefined) {
+          merged.warnings.push(`rule "${item.unknownRule}" in ${item.location} must be "on", "off" or "warn"`);
+        }
+      } else {
+        if (item.target) {
+          delete item.target[item.unknownRule];
+        }
+        merged.warnings.push(`unknown rule "${item.unknownRule}" in ${item.location}`);
+      }
+    }
+    const overrides = part.overrides.filter((override) => Object.keys(override.rules).length > 0);
     merged.rules = { ...merged.rules, ...part.rules };
     merged.ignore = merged.ignore.concat(part.ignore);
-    merged.overrides = merged.overrides.concat(part.overrides);
+    merged.overrides = merged.overrides.concat(overrides);
     if (part.maxScore !== null) {
       merged.maxScore = part.maxScore;
     }
     if (part.failOn !== null) {
       merged.failOn = part.failOn;
     }
+    if (part.base !== undefined) {
+      merged.base = part.base;
+    }
     if (part.baseline !== undefined) {
       merged.baseline = part.baseline;
     }
-    merged.warnings = merged.warnings.concat(part.warnings);
     merged.errors = merged.errors.concat(part.errors);
+    merged.files = merged.files.concat(part.files);
+    // Which file a setting came from, for `--print-config`.
+    merged.parts.push({
+      name: part.files[0],
+      rules: part.rules,
+      ignore: part.ignore,
+      overrides,
+      ...(part.customRules?.length && { customRules: part.customRules }),
+    });
+  }
+  if (customById.size > 0) {
+    merged.customRules = [...customById.values()];
   }
   return merged;
 }
@@ -319,6 +616,15 @@ function mergeConfigs(configs) {
 export function loadConfig(rootDir) {
   const path = join(rootDir, CONFIG_FILE);
   return existsSync(path) ? loadConfigFile(path, CONFIG_FILE, rootDir) : defaultConfig();
+}
+
+// Outside a repository there is no config file at a root, but a diff or `--list-rules` still works.
+export function loadConfigIfInRepo(cwd) {
+  try {
+    return loadConfig(findRepoRoot(cwd));
+  } catch {
+    return loadConfig(cwd);
+  }
 }
 
 // Reads one config file and the base files it extends. A missing file is an error here, since
@@ -405,6 +711,7 @@ function findBaseFile(entry, folder, name, root, errors) {
 // Reads and checks one file. The paths in its `extends` are returned, not followed.
 function readConfigFile(path, name) {
   const config = defaultConfig();
+  config.files = [name];
   let raw;
   try {
     const content = readFileSync(path, 'utf8');
@@ -426,12 +733,18 @@ function readConfigFile(path, name) {
     }
   }
 
-  const knownIds = RULES.map((rule) => rule.id);
+  const builtInIds = RULES.map((rule) => rule.id);
+  const customRules = readCustomRules(raw.customRules, builtInIds, config.warnings, config.errors, name);
+  if (customRules.length > 0) {
+    config.customRules = customRules;
+  }
+  const knownIds = [...builtInIds, ...customRules.map((rule) => rule.id)];
+  const deferUnknown = raw.extends !== undefined;
   if (raw.rules !== undefined) {
     if (!isPlainObject(raw.rules)) {
       config.warnings.push(`"rules" in ${name} must be an object such as { "em-dash": "on" }`);
     } else {
-      config.rules = readRules(raw.rules, knownIds, config.warnings, name);
+      config.rules = readRules(raw.rules, knownIds, config.warnings, name, deferUnknown);
     }
   }
 
@@ -445,7 +758,7 @@ function readConfigFile(path, name) {
     }
   }
 
-  config.overrides = readOverrides(raw.overrides, knownIds, config.warnings, name);
+  config.overrides = readOverrides(raw.overrides, knownIds, config.warnings, name, deferUnknown);
 
   if (raw.failOn !== undefined) {
     if (typeof raw.failOn === 'string' && ['high', 'medium', 'low'].includes(raw.failOn)) {
@@ -463,6 +776,14 @@ function readConfigFile(path, name) {
     }
   }
 
+  if (raw.base !== undefined) {
+    if (typeof raw.base === 'string' && raw.base.trim() !== '' && !raw.base.trim().startsWith('-')) {
+      config.base = raw.base.trim();
+    } else {
+      config.errors.push(`"base" in ${name} must be a non-empty git ref name`);
+    }
+  }
+
   if (raw.maxScore !== undefined) {
     if (Number.isInteger(raw.maxScore) && raw.maxScore >= 0 && raw.maxScore <= 100) {
       config.maxScore = raw.maxScore;
@@ -474,73 +795,142 @@ function readConfigFile(path, name) {
   return { config, extendPaths: readExtendsList(raw.extends, name, config.errors) };
 }
 
-export function enabledRules(config, path) {
-  if (config.onlyRules?.length) {
-    return new Set(config.onlyRules);
-  }
-  const enabled = new Set();
-  for (const rule of RULES) {
-    const setting = config.rules[rule.id];
-    if (setting === 'on' || setting === 'warn' || (setting === undefined && rule.defaultOn)) {
-      enabled.add(rule.id);
+const compiledCustomRules = new WeakMap();
+// A line this long is almost always generated. `checkFile()` skips it in files too.
+const MAX_CUSTOM_RULE_TEXT = 1000;
+const CUSTOM_RULE_TIMEOUT_MS = 1000;
+const RUN_PATTERN = new Script('regex.test(text)');
+let patternContext = null;
+
+// Without `|` and with at most one repeat, a pattern cannot take long on a line of this length.
+function isFastPattern(pattern) {
+  const withoutLiterals = pattern.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, '');
+  return !withoutLiterals.includes('|') && (withoutLiterals.match(/[*+?{]/g) || []).length <= 1;
+}
+
+// Patterns such as `(a|a)+$` or `a*a*a*a*$` have no nested repeat and can still run for hours. Only
+// a script with a timeout can stop a regular expression that has started.
+function testWithTimeLimit(regex, text, ruleId, place) {
+  patternContext ??= createContext({});
+  Object.assign(patternContext, { regex, text });
+  try {
+    return RUN_PATTERN.runInContext(patternContext, { timeout: CUSTOM_RULE_TIMEOUT_MS });
+  } catch (error) {
+    if (error.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') {
+      throw error;
     }
+    throw new SlopCheckError(`custom rule "${ruleId}" is too slow on a line of ${place}. Use a simpler "pattern".`);
   }
-  if (!path || !config.overrides?.length) {
-    return enabled;
+}
+
+function compileCustomRule(entry) {
+  let compiled = compiledCustomRules.get(entry);
+  if (compiled) {
+    return compiled;
   }
-  for (const override of config.overrides) {
+  const regex = new RegExp(entry.pattern);
+  const isFast = isFastPattern(entry.pattern);
+  const matches = (text, file) => text.length <= MAX_CUSTOM_RULE_TEXT
+    && (isFast ? regex.test(text) : testWithTimeLimit(regex, text, entry.id, file.path || 'a commit message or pull request text'));
+  const scope = entry.in === 'commit' ? 'commit' : 'line';
+  compiled = {
+    id: entry.id,
+    weight: WEIGHT_VALUES[entry.weight],
+    defaultOn: true,
+    custom: true,
+    scope,
+    message: entry.message,
+    appliesTo(file) {
+      if (scope === 'commit') return false;
+      if (file.path === '') return false;
+      if (entry.in === 'code' && file.style === 'text') return false;
+      // A notebook cell has the path of the notebook plus the extension of its language.
+      const path = file.path.replace(/(\.ipynb)\.[^/.]+$/i, '$1');
+      return !entry.files || entry.files.some((pattern) => matchGlob(pattern, path));
+    },
+    check(ctx) {
+      if (entry.in === 'comment') {
+        return ctx.comment !== null && matches(ctx.comment, ctx.file);
+      }
+      if (entry.in === 'code') {
+        if (ctx.isCommentLine || ctx.isDoc || ctx.isMarkup) {
+          return false;
+        }
+        const code = ctx.comment === null
+          ? ctx.text
+          : codeWithoutComments(ctx.text, ctx.file.style, ctx.startsInString);
+        return matches(code, ctx.file);
+      }
+      return matches(ctx.text, ctx.file);
+    },
+  };
+  compiledCustomRules.set(entry, compiled);
+  return compiled;
+}
+
+export function customRulesOf(config) {
+  return (config?.customRules || []).map(compileCustomRule);
+}
+
+export function allRules(config) {
+  const custom = customRulesOf(config);
+  return custom.length > 0 ? [...RULES, ...custom] : RULES;
+}
+
+// What each rule is set to for a path, and the part of the config that says so. `from` is null for
+// a rule that keeps its default.
+export function ruleSettings(config, path) {
+  const settings = new Map();
+  for (const rule of allRules(config)) {
+    if (config.onlyRules?.length) {
+      settings.set(rule.id, { value: config.onlyRules.includes(rule.id) ? 'on' : 'off', from: null });
+      continue;
+    }
+    const value = Object.hasOwn(config.rules, rule.id) ? config.rules[rule.id] : undefined;
+    settings.set(rule.id, value === undefined
+      ? { value: rule.defaultOn ? 'on' : 'off', from: rule.custom ? 'customRules' : null }
+      : { value, from: 'rules' });
+  }
+  if (!path || config.onlyRules?.length) {
+    return settings;
+  }
+  for (const override of config.overrides || []) {
     if (!override.files.some((pattern) => matchGlob(pattern, path))) {
       continue;
     }
     for (const [id, value] of Object.entries(override.rules)) {
-      if (value === 'on' || value === 'warn') {
-        enabled.add(id);
-      } else if (value === 'off') {
-        enabled.delete(id);
-      }
+      settings.set(id, { value, from: override });
     }
   }
-  return enabled;
+  return settings;
+}
+
+export function enabledRules(config, path) {
+  const settings = [...ruleSettings(config, path)];
+  return new Set(settings.filter(([, { value }]) => value !== 'off').map(([id]) => id));
 }
 
 export function warnRules(config, path) {
-  if (config.onlyRules?.length) {
-    return new Set();
-  }
-  const warned = new Set();
-  for (const rule of RULES) {
-    if (config.rules[rule.id] === 'warn') {
-      warned.add(rule.id);
-    }
-  }
-  if (!path || !config.overrides?.length) {
-    return warned;
-  }
-  for (const override of config.overrides) {
-    if (!override.files.some((pattern) => matchGlob(pattern, path))) {
-      continue;
-    }
-    for (const [id, value] of Object.entries(override.rules)) {
-      if (value === 'warn') {
-        warned.add(id);
-      } else if (value === 'on' || value === 'off') {
-        warned.delete(id);
+  const settings = [...ruleSettings(config, path)];
+  return new Set(settings.filter(([, { value }]) => value === 'warn').map(([id]) => id));
+}
+
+// The place in the built-in list plus `ignore` of the pattern that leaves a path out, or -1. A later
+// `!pattern` takes the path back in.
+export function findIgnorePattern(path, config) {
+  let found = -1;
+  [...DEFAULT_IGNORE, ...config.ignore].forEach((pattern, index) => {
+    if (pattern.startsWith('!') && pattern.length > 1 && !pattern.startsWith('!!')) {
+      if (matchGlob(pattern.slice(1), path)) {
+        found = -1;
       }
+    } else if (matchGlob(pattern, path)) {
+      found = index;
     }
-  }
-  return warned;
+  });
+  return found;
 }
 
 export function isIgnored(path, config) {
-  let ignored = false;
-  for (const pattern of [...DEFAULT_IGNORE, ...config.ignore]) {
-    if (pattern.startsWith('!') && pattern.length > 1 && !pattern.startsWith('!!')) {
-      if (matchGlob(pattern.slice(1), path)) {
-        ignored = false;
-      }
-    } else if (matchGlob(pattern, path)) {
-      ignored = true;
-    }
-  }
-  return ignored;
+  return findIgnorePattern(path, config) !== -1;
 }

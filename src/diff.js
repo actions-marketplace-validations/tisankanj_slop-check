@@ -44,7 +44,8 @@ function unquoteGitPath(quoted) {
 // A path as the diff writes it, still in quotes when git quoted it. A tab ends the name, because
 // git quotes a name that has one. `diff -u` writes a date after it.
 function readToken(headerLine) {
-  return headerLine.slice(4).replace(/\t.*$/, '');
+  const tab = headerLine.indexOf('\t');
+  return headerLine.slice(4, tab === -1 ? undefined : tab);
 }
 
 function unquote(token) {
@@ -119,7 +120,8 @@ export function parseDiff(text) {
       header = line;
       oldToken = null;
       renamedTo = null;
-    } else if (line === 'new file mode 120000' || line === 'new mode 120000' || /^index \S+ 120000$/.test(line)) {
+    } else if (/^(?:new file mode|new mode) (?:120000|160000)$/.test(line) || /^index \S+ (?:120000|160000)$/.test(line)) {
+      // A symlink target and a submodule pointer are not source lines, even when the path ends in .js.
       skipFile = true;
     } else if (line.startsWith('--- ')) {
       oldToken = readToken(line);

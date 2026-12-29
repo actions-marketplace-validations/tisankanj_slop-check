@@ -24,7 +24,7 @@ export function scoreFindings(findings, addedLines) {
       points += finding.weight;
       continue;
     }
-    const place = finding.file || `commit ${finding.commit}`;
+    const place = finding.file || finding.heading || `commit ${finding.commit}`;
     const used = emDashPointsByPlace.get(place) || 0;
     if (used < EM_DASH_CAP) {
       emDashPointsByPlace.set(place, used + finding.weight);

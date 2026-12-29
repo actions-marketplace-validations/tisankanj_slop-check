@@ -78,6 +78,12 @@ export function openBaseline({ cwd, mode, baseline, updateBaseline }) {
       this.hidden += 1;
       return true;
     },
+    // Recorded findings that this run did not see. A line that comes back would be hidden again.
+    countStale() {
+      let count = 0;
+      for (const left of remaining.values()) count += left;
+      return count;
+    },
     save(fileCount) {
       if (!updating) return;
       // A typo in `--path` would otherwise empty a good baseline.

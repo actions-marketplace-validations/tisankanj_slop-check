@@ -40,8 +40,9 @@ const RAW_TRIPLE_QUOTE_EXTENSIONS = new Set(['kt', 'kts', 'scala', 'cs', ...FSHA
 // `@"..."` runs over many lines, and a backslash in it is plain text.
 const VERBATIM_STRING_EXTENSIONS = new Set(['cs', ...FSHARP_EXTENSIONS]);
 const GROOVY_EXTENSIONS = new Set(['groovy', 'gradle']);
-const NESTED_COMMENT_EXTENSIONS = new Set(['rs', 'kt', 'kts', 'scala']);
-export const PHP_EXTENSIONS = new Set(['php', 'phtml']);
+const APOSTROPHE_EXTENSIONS = new Set(['yml', 'yaml', 'mk']);
+const NESTED_COMMENT_EXTENSIONS = new Set(['rs', 'kt', 'kts', 'scala', 'swift', 'dart']);
+export const PHP_EXTENSIONS = new Set(['php', 'phtml', 'blade.php']);
 const BACKTICK_EXTENSIONS = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'go']);
 
 function getHeredocSyntax(extension) {
@@ -99,7 +100,7 @@ export function scanSlashBlock(text, start, extension, depth = 1) {
 
 // Languages where a string or block can start on one line and end on a later one.
 const TRACKED_EXTENSIONS = new Set([
-  'py', 'gd', 'nim', 'fish', 'cmake', 'bicep', 'graphql', 'gql', 'toml', 'jl', 'sql', 'java', 'swift', 'rs',
+  'py', 'gd', 'star', 'nim', 'fish', 'cmake', 'lua', 'bicep', 'graphql', 'gql', 'toml', 'jl', 'sql', 'java', 'swift', 'rs',
   ...RAW_TRIPLE_QUOTE_EXTENSIONS, ...GROOVY_EXTENSIONS, ...POWERSHELL_EXTENSIONS, ...BACKTICK_EXTENSIONS,
   ...HEREDOC_EXTENSIONS, ...TERRAFORM_EXTENSIONS,
 ]);
@@ -110,14 +111,14 @@ export function tracksMultilineStrings(extension) {
 
 const QUOTES = ['"', "'", '`'];
 // CMake closes `[==[` with `]==]`.
-const CMAKE_BRACKET = /^\[(=*)\[/;
+const LONG_BRACKET = /^\[(=*)\[/;
 const GRAPHQL_EXTENSIONS = new Set(['graphql', 'gql']);
 // A plain string in these languages can run over several lines.
 const MULTILINE_STRING_EXTENSIONS = new Set([...SHELL_EXTENSIONS, 'fish', ...FSHARP_EXTENSIONS, 'cmake']);
 const ESCAPE_OUTSIDE_STRINGS = new Set(['fish', 'cmake']);
 const CHAR_LITERAL = /^'(?:\\[^']+|[^\\'])'/u;
 
-// F# and Nim write `'` in names and numbers too, as in `x'`, `'T` and `10'i32`.
+// F#, Haskell and Nim write `'` in names and numbers too, as in `x'`, `'T` and `10'i32`.
 function isQuoteInName(text, index) {
   return /\w/.test(text[index - 1] || '') || !CHAR_LITERAL.test(text.slice(index, index + 12));
 }
@@ -648,6 +649,7 @@ function readJsxText(text) {
 function findInlineMarker(text, marker, extension, state, code) {
   let quote = state?.quote ?? null;
   let rustRaw = state?.rustRaw ?? false;
+  let dartRaw = false;
   let verbatim = state?.verbatim ?? false;
   const line = newLineMemory(text);
   // A line without `<` holds no tag, so it holds no JSX text either.
@@ -656,6 +658,13 @@ function findInlineMarker(text, marker, extension, state, code) {
   // can start another expression before the outer one ends.
   const interpolation = state?.interpolation;
   let continuedQuote = false;
+  // A `[[` inside a Lua `--[==[` comment opens no string.
+  let luaCommentEnd = 0;
+  if (state?.luaComment) {
+    const close = text.indexOf(state.luaComment);
+    luaCommentEnd = close === -1 ? text.length : close + state.luaComment.length;
+    if (close !== -1) state.luaComment = null;
+  }
 
   for (let i = 0; i < text.length; i += 1) {
     const char = text[i];
@@ -663,7 +672,7 @@ function findInlineMarker(text, marker, extension, state, code) {
     if (quote) {
       // A backslash is plain text in a Go raw string and in shell single quotes.
       const literal = char === '\\' && ((extension === 'go' && quote === '`') || (quote === "'" && SHELL_EXTENSIONS.has(extension))
-        || quote === '*)' || (quote.startsWith('"""') && RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)) || (quote[0] === "'" && extension === 'toml') || (quote === "'''" && extension === 'bicep') || quote[0] === ']' || rustRaw || verbatim);
+        || quote === '*)' || (quote.startsWith('"""') && RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)) || (quote[0] === "'" && extension === 'toml') || (quote === "'''" && extension === 'bicep') || quote[0] === ']' || rustRaw || dartRaw || verbatim);
       if (char === '\\' && !literal) {
         continuedQuote = i === text.length - 1;
         i += 1;
@@ -678,6 +687,7 @@ function findInlineMarker(text, marker, extension, state, code) {
         }
         quote = null;
         rustRaw = false;
+        dartRaw = false;
         verbatim = false;
       } else if (interpolation && quote === '`' && BACKTICK_EXTENSIONS.has(extension) && extension !== 'go' && text.startsWith('${', i)) {
         interpolation.push(1);
@@ -738,7 +748,8 @@ function findInlineMarker(text, marker, extension, state, code) {
       }
     }
 
-    const bracket = state && extension === 'cmake' && char === '[' ? CMAKE_BRACKET.exec(text.slice(i)) : null;
+    const hasBrackets = extension === 'cmake' || (extension === 'lua' && i >= luaCommentEnd);
+    const bracket = state && hasBrackets && char === '[' ? LONG_BRACKET.exec(text.slice(i)) : null;
     if (bracket) {
       quote = `]${bracket[1]}]`;
       i += bracket[0].length - 1;
@@ -751,7 +762,12 @@ function findInlineMarker(text, marker, extension, state, code) {
       if (char === "'" && extension === 'rs' && isRustLifetime(text, i)) {
         continue;
       }
-      if (char === "'" && FSHARP_EXTENSIONS.includes(extension) && isQuoteInName(text, i)) {
+      if (char === "'" && (extension === 'hs' || FSHARP_EXTENSIONS.includes(extension)) && isQuoteInName(text, i)) {
+        continue;
+      }
+      // A shell option such as `cut -d'#'` in a `run: |` block or `$(shell ...)` still opens a string.
+      if (char === "'" && APOSTROPHE_EXTENSIONS.has(extension) && /[\p{L}\p{N}]/u.test(text[i - 1] || '')
+        && !/(?:^|\s)-[A-Za-z]$/.test(text.slice(Math.max(0, i - 3), i))) {
         continue;
       }
       if (char === '`' && state?.jsxBacktick) {
@@ -760,7 +776,7 @@ function findInlineMarker(text, marker, extension, state, code) {
       }
       const triple = char.repeat(3);
       const multilineText = (extension === 'java' || extension === 'swift') && char === '"' && /^[ \t\f]*$/.test(text.slice(i + 3));
-      const tripleQuoted = extension === 'py' || extension === 'gd' || extension === 'toml' || GROOVY_EXTENSIONS.has(extension) ? char !== '`'
+      const tripleQuoted = extension === 'py' || extension === 'gd' || extension === 'star' || extension === 'toml' || GROOVY_EXTENSIONS.has(extension) ? char !== '`'
         : extension === 'bicep' ? char === "'"
         : GRAPHQL_EXTENSIONS.has(extension) ? char === '"'
         : multilineText || (RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension) && char === '"');
@@ -771,6 +787,7 @@ function findInlineMarker(text, marker, extension, state, code) {
         i += quote.length - 1;
       } else {
         quote = char;
+        dartRaw = extension === 'dart' && (char === "'" || char === '"') && text[i - 1] === 'r' && !/\w/.test(text[i - 2] || '');
         verbatim = opensVerbatim;
         if (state) {
           state.jsxBacktick = false;
@@ -812,9 +829,15 @@ function findInlineMarker(text, marker, extension, state, code) {
         state.quote = null;
         if (extension === 'rs') state.rustRaw = false;
         state.verbatim = false;
-        // `#[[` opens a comment that ends at `]]`, also some lines below.
-        const block = extension === 'cmake' ? CMAKE_BRACKET.exec(text.slice(i + 1)) : null;
-        if (block && !text.includes(`]${block[1]}]`, i)) state.quote = `]${block[1]}]`;
+        // `#[[` in CMake and `--[[` in Lua open a comment that ends at `]]`, also some lines below.
+        // In Lua, a `--` line inside it is still read.
+        const block = extension === 'cmake' || (extension === 'lua' && i >= luaCommentEnd)
+          ? LONG_BRACKET.exec(text.slice(i + marker.length)) : null;
+        const close = block && `]${block[1]}]`;
+        if (block && !text.includes(close, i)) {
+          if (extension === 'lua') state.luaComment = close;
+          else state.quote = close;
+        }
         if (jsx && !jsx.openAtEnd) {
           state.jsxBacktick = false;
         }
@@ -1210,6 +1233,127 @@ export function trackAfterBlock(text, closeAt, extension, state) {
   findInlineMarker(rest, '//', extension, state);
 }
 
+const BLADE_PHP_OPEN = /<\?(?:php(?![\w])|=|(?=\s|$))/iy;
+
+// Reads Blade `{{-- ... --}}` comments on one line outside `<?php ... ?>` blocks.
+// `state` carries an open Blade comment or PHP block/string across lines.
+export function readBladeComments(text, state = {}) {
+  const comments = [];
+  const codeParts = [];
+  let sawBlade = false;
+  let i = 0;
+  let codeStart = 0;
+
+  if (state.inBladeComment) {
+    sawBlade = true;
+    const closeAt = text.indexOf('--}}');
+    if (closeAt === -1) {
+      const comment = text.trim();
+      return { comment, comments: [comment], codeText: '', isCommentLine: true, sawBlade: true };
+    }
+    const before = text.slice(0, closeAt).trim();
+    if (before !== '') {
+      comments.push(before);
+    }
+    state.inBladeComment = false;
+    i = closeAt + 4;
+    codeStart = i;
+  }
+
+  while (i < text.length) {
+    if (state.inPhpBlock) {
+      const closeAt = text.indexOf('*/', i);
+      if (closeAt === -1) {
+        break;
+      }
+      state.inPhpBlock = false;
+      i = closeAt + 2;
+      continue;
+    }
+    if (state.phpQuote) {
+      const char = text[i];
+      if (char === '\\') {
+        i += 2;
+      } else if (char === state.phpQuote) {
+        state.phpQuote = null;
+        i += 1;
+      } else {
+        i += 1;
+      }
+      continue;
+    }
+    if (state.inPhp) {
+      const char = text[i];
+      if (text.startsWith('?>', i)) {
+        state.inPhp = false;
+        i += 2;
+      } else if (text.startsWith('//', i) || (char === '#' && text[i + 1] !== '[')) {
+        const close = text.indexOf('?>', i);
+        if (close === -1) {
+          break;
+        }
+        state.inPhp = false;
+        i = close + 2;
+      } else if (text.startsWith('/*', i)) {
+        const close = text.indexOf('*/', i + 2);
+        if (close === -1) {
+          state.inPhpBlock = true;
+          break;
+        }
+        i = close + 2;
+      } else if (char === "'" || char === '"' || char === '`') {
+        state.phpQuote = char;
+        i += 1;
+      } else {
+        i += 1;
+      }
+      continue;
+    }
+
+    if (text.startsWith('{{--', i)) {
+      sawBlade = true;
+      codeParts.push(text.slice(codeStart, i));
+      const closeAt = text.indexOf('--}}', i + 4);
+      if (closeAt === -1) {
+        const inner = text.slice(i + 4).trim();
+        if (inner !== '') {
+          comments.push(inner);
+        }
+        state.inBladeComment = true;
+        codeStart = text.length;
+        break;
+      }
+      const inner = text.slice(i + 4, closeAt).trim();
+      if (inner !== '') {
+        comments.push(inner);
+      }
+      i = closeAt + 4;
+      codeStart = i;
+      continue;
+    }
+
+    if (text[i] === '<' && text[i + 1] === '?') {
+      BLADE_PHP_OPEN.lastIndex = i;
+      const open = BLADE_PHP_OPEN.exec(text);
+      if (open) {
+        state.inPhp = true;
+        i += open[0].length;
+        continue;
+      }
+    }
+    i += 1;
+  }
+
+  if (codeStart < text.length) {
+    codeParts.push(text.slice(codeStart));
+  }
+  const codeText = codeParts.join(' ').trim();
+  const hasCode = codeText !== '';
+  const comment = comments.length > 0 ? lastNonEmpty(comments) : (sawBlade && !hasCode ? '' : null);
+  const isCommentLine = sawBlade && !hasCode;
+  return { comment, comments, codeText, isCommentLine, sawBlade };
+}
+
 export function getComment(text, style, extension = '', state = null, info = {}) {
   // Make passes a tab-prefixed recipe line to the shell instead of parsing it as Make syntax.
   if (style === 'hash' && extension === 'mk' && text.startsWith('\t')) {
@@ -1219,6 +1363,16 @@ export function getComment(text, style, extension = '', state = null, info = {})
 
   if (style === 'html') {
     return readHtmlComments(text, state ?? {}).comments[0] ?? null;
+  }
+
+  if (extension === 'blade.php' && !state?.quote) {
+    const blade = readBladeComments(text, state ?? {});
+    if (blade.sawBlade) {
+      if (blade.isCommentLine) {
+        return blade.comment;
+      }
+      return getComment(blade.codeText, style, 'php', state, info) ?? blade.comment;
+    }
   }
 
   if ((style === 'slash' || style === 'css') && !state?.quote) {

@@ -102,6 +102,75 @@ test('skips symlink entries', () => {
   ]);
 });
 
+test('skips submodule entries whose path looks like a source file', () => {
+  const text = [
+    'diff --git a/lib/highlight.js b/lib/highlight.js',
+    'new file mode 160000',
+    'index 0000000..1111111',
+    '--- /dev/null',
+    '+++ b/lib/highlight.js',
+    '@@ -0,0 +1 @@',
+    '+Subproject commit 1111111111111111111111111111111111111111',
+    'diff --git a/lib/highlight.js b/lib/highlight.js',
+    'index 1111111..2222222 160000',
+    '--- a/lib/highlight.js',
+    '+++ b/lib/highlight.js',
+    '@@ -1 +1 @@',
+    '-Subproject commit 1111111111111111111111111111111111111111',
+    '+Subproject commit 2222222222222222222222222222222222222222',
+    'diff --git a/vendor/editor.js b/vendor/editor.js',
+    'old mode 100644',
+    'new mode 160000',
+    'index 3333333..4444444',
+    '--- a/vendor/editor.js',
+    '+++ b/vendor/editor.js',
+    '@@ -1 +1 @@',
+    '-const a = 1;',
+    '+Subproject commit 4444444444444444444444444444444444444444',
+    fileDiff('real.js', ['@@ -0,0 +1 @@', '+const a = 1;']),
+  ].join('\n');
+  assert.deepEqual(parseDiff(text), [
+    { path: 'real.js', lines: [{ number: 1, text: 'const a = 1;' }] },
+  ]);
+});
+
+test('keeps a source file that replaces a submodule', () => {
+  const text = [
+    'diff --git a/lib/highlight.js b/lib/highlight.js',
+    'deleted file mode 160000',
+    'index 1111111..0000000',
+    '--- a/lib/highlight.js',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-Subproject commit 1111111111111111111111111111111111111111',
+    'diff --git a/lib/highlight.js b/lib/highlight.js',
+    'new file mode 100644',
+    'index 0000000..2222222',
+    '--- /dev/null',
+    '+++ b/lib/highlight.js',
+    '@@ -0,0 +1 @@',
+    '+debugger;',
+  ].join('\n');
+  assert.deepEqual(parseDiff(text), [
+    { path: 'lib/highlight.js', lines: [{ number: 1, text: 'debugger;' }] },
+  ]);
+
+  const modeChange = [
+    'diff --git a/lib/highlight.js b/lib/highlight.js',
+    'old mode 160000',
+    'new mode 100644',
+    'index 1111111..2222222',
+    '--- a/lib/highlight.js',
+    '+++ b/lib/highlight.js',
+    '@@ -1 +1 @@',
+    '-Subproject commit 1111111111111111111111111111111111111111',
+    '+debugger;',
+  ].join('\n');
+  assert.deepEqual(parseDiff(modeChange), [
+    { path: 'lib/highlight.js', lines: [{ number: 1, text: 'debugger;' }] },
+  ]);
+});
+
 test('decodes UTF-8 octal escapes in quoted diff paths for added and edited files', () => {
   const added = [
     'diff --git "a/caf\\303\\251.js" "b/caf\\303\\251.js"',
@@ -204,4 +273,12 @@ test('keeps an emoji in a quoted path when git does not escape it', () => {
     '+x',
   ].join('\n');
   assert.deepEqual(parseDiff(diff).map((file) => file.path), ['q"\u{1F600}.js']);
+});
+
+test('a header line with many tabs stays fast', () => {
+  const diff = ['--- a/a.js', `+++ b/a.js${'\t'.repeat(80000)}\u2028x`, '@@ -0,0 +1 @@', '+x'].join('\n');
+  const start = performance.now();
+  assert.deepEqual(parseDiff(diff).map((file) => file.path), ['a.js']);
+  const time = performance.now() - start;
+  assert.ok(time < 500, `took ${time} ms`);
 });

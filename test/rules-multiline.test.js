@@ -2,6 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RULES } from '../src/rules.js';
 import { checkFile } from '../src/check.js';
+import { readStringBlocks } from '../src/string-blocks.js';
 
 const DEFAULT_RULES = new Set(RULES.filter((rule) => rule.defaultOn).map((rule) => rule.id));
 
@@ -16,6 +17,13 @@ function lines(...texts) {
 }
 
 describe('empty-catch', () => {
+  test('checks Python windowed scripts and stubs with Python rules', () => {
+    for (const path of ['app.pyw', 'api.pyi']) {
+      assert.ok(ruleIds(path, lines('except Exception:', '    pass')).includes('empty-catch'), path);
+      assert.ok(!ruleIds(path, lines('except ImportError:', '    pass')).includes('empty-catch'), path);
+    }
+  });
+
   test('flags swallowed errors', () => {
     assert.ok(ruleIds('a.js', lines('} catch (e) {}')).includes('empty-catch'));
     assert.ok(ruleIds('a.js', lines('} catch (err) {', '}')).includes('empty-catch'));
@@ -1262,6 +1270,13 @@ describe('block comments before multiline strings (#365)', () => {
     assert.deepEqual(placeholderLines('a.scala', '/* outer /* inner */', 'use """ for raw */', '// your code here'), [3]);
   });
 
+  test('ends a nested Swift or Dart comment at its own close marker (#618)', () => {
+    assert.deepEqual(placeholderLines('a.swift', '/* Old code /* with a note */', 'let page = """', '*/', '// your code here'), [4]);
+    for (const path of ['a.swift', 'a.dart']) {
+      assert.deepEqual(placeholderLines(path, '/* Old code /* with a note */', '// TODO: implement', '*/', '// your code here'), [4], path);
+    }
+  });
+
   test('does not read a backtick in the text after a JSX comment', () => {
     assert.deepEqual(placeholderLines('a.jsx', '<p>', '{/* a', 'b */} Press the ` key', '</p>', '// your code here'), [5]);
   });
@@ -1473,4 +1488,341 @@ describe('Groovy triple-quoted strings (#557)', () => {
     assert.deepEqual(onLine(3), []);
     assert.deepEqual(onLine(5), ['narration-comment:5']);
   });
+});
+
+describe('Lua long bracket strings (#617)', () => {
+  const findingsAt = (path, texts) =>
+    checkFile({ path, lines: texts.map((text, index) => ({ number: index + 1, text })) }, DEFAULT_RULES)
+      .map(({ rule, line }) => `${rule}:${line}`);
+
+  test('ignores -- lines inside [[ ... ]] and reports comments after closing brackets', () => {
+    assert.deepEqual(
+      findingsAt('help.lua', ['local help = [[', '-- Let me add this for you', ']]', 'print(help)']),
+      []
+    );
+    assert.deepEqual(
+      findingsAt('after.lua', ['local help = [[', '-- Let me add this for you', ']]', '-- Let me add this for you']),
+      ['narration-comment:4']
+    );
+  });
+
+  test('matches equal-sign count for [==[ ... ]==] and treats backslashes as plain text', () => {
+    assert.deepEqual(
+      findingsAt('page.lua', ['local page = [==[', 'path = "a\\]]', '-- Let me add this for you', ']==]']),
+      []
+    );
+    assert.deepEqual(
+      findingsAt('page-after.lua', ['local page = [==[', '-- Let me add this for you', ']==]', '-- Let me add this for you']),
+      ['narration-comment:4']
+    );
+  });
+
+  test('a [[ inside a --[==[ comment opens no string', () => {
+    const comment = ['--[==[ a note', 'open it with [[', '-- Let me add this for you', ']==]'];
+    const code = ['local s = [[', '-- Let me add this for you', ']]', '-- Let me add this for you'];
+    assert.deepEqual(findingsAt('note.lua', [...comment, ...code]), ['narration-comment:3', 'narration-comment:8']);
+    assert.deepEqual(
+      findingsAt('same-line.lua', ['--[==[ a', '[[ ]==] local s = [[', '-- Let me add this for you', ']]', '-- Let me add this for you']),
+      ['narration-comment:5']
+    );
+  });
+
+  test('keeps --[[ as a comment opener and does not let inline [[text]] hide lines below', () => {
+    assert.deepEqual(
+      findingsAt('comment.lua', ['--[[ note', '-- Let me add this for you']),
+      ['narration-comment:2']
+    );
+    assert.deepEqual(
+      findingsAt('inline.lua', ['local s = [[text]]', '-- Let me add this for you']),
+      ['narration-comment:2']
+    );
+  });
+});
+
+describe('commented-out-code (#24)', () => {
+  const rows = (path, ...texts) => checkFile(
+    { path, lines: texts.map((text, index) => ({ number: index + 1, text })) },
+    new Set(['commented-out-code']),
+  ).map((finding) => finding.line);
+
+  test('flags the first line of a block of code in each language', () => {
+    const blocks = {
+      'a.js': ['// const user = await db.users.find(id);', '// if (!user) return null;'],
+      'b.js': ['// if (options.force) {', '//   remove(path)', '// } else {', '//   keep(path)', '// }'],
+      'c.js': ['/*', 'const total = sum(items);', 'report(total);', '*/'],
+      'a.ts': ['// const seen: Set<string> = new Set();', '// seen.add(name);'],
+      'a.py': ['# for name in names:', '#     setattr(self, name, getattr(func, name))'],
+      'b.py': ['# data = reader.read()', '# result = json.loads(data)'],
+      'a.go': ['// if verbose {', '// \tlog.Printf("%v", err)', '// }'],
+      'a.rs': ['// let mut map = HashMap::new();', '// map.insert(key, value);'],
+      'A.java': ['// List<String> names = new ArrayList<>();', '// names.add(name);'],
+      'a.kt': ['// val user = repo.find(id)', '// user.save()'],
+      'a.swift': ['// let view = makeView()', '// view.show()'],
+      'a.dart': ['// final user = await load(id);', '// setState(user);'],
+      'a.cpp': ['// std::vector<int>* items = &state->items;', '// items->push_back(1);'],
+      'a.cs': ['// var user = await repo.Find(id);', '// user.Save();'],
+      'a.php': ['// $user = $repo->find($id);', '// $user->save();'],
+    };
+    for (const [path, block] of Object.entries(blocks)) {
+      const found = rows(path, 'start();', ...block, 'run();');
+      assert.deepEqual(found, [2], path);
+    }
+  });
+
+  test('counts a block with blank lines once', () => {
+    assert.deepEqual(rows('a.js', '// test("a", () => {', '//   run(1);', '', '//   run(2);', '//   stop(2);', '// });'), [1]);
+    assert.deepEqual(rows('a.js', '// run(1);', '// stop(1);', 'go();', '// run(2);', '// stop(2);'), [1, 4]);
+    // The first block is one line, or prose, so it has no finding of its own.
+    assert.deepEqual(rows('a.js', '// run(1);', '', '// run(2);', '// stop(2);'), [3]);
+    assert.deepEqual(rows('a.js', '// The colors are red, green,', '', '// run(2);', '// stop(2);'), [3]);
+  });
+
+  test('leaves other comments alone', () => {
+    const clean = {
+      'one line': ['// const user = find(id);', 'const user = get(id);'],
+      'an example with a sentence': ['// The caller can stop the timer:', '//   const stop = start();', '//   stop();'],
+      'a sentence below the code': ['// const stop = start();', '// stop();', '// Both calls are safe to repeat.'],
+      'a licence': ['// Copyright (c) 2026 The Authors (see AUTHORS).', '// Use of this source code is governed by a licence;', '// see the LICENSE file (MIT).'],
+      'a doc comment': ['/**', ' * run(first);', ' * stop(first);', ' */'],
+      'an example block': ['/**', ' * @example', ' * const a = run();', ' * a.stop();', ' */'],
+      'argument names': ['  /*width=*/get(1),', '  /*height=*/get(2));'],
+      'links to issues': ['// TODO(https://example.com/1)', '// TODO(https://example.com/2)'],
+      'a signature': ['// add(name, ..., value)', '// add(option, option, ..., value)'],
+      'math': ['// Division: q = sign(y) * floor(x / abs(y))', '// result = x - q * y    where  0 <= result < abs(y)'],
+      'lint directives': ['// eslint-disable-next-line no-console', '// @ts-expect-error (old types)'],
+      'a list': ['// - run the build', '// - copy the files (all of them)'],
+      'a label': ['// for example:', '// run(first);', '// stop(first);'],
+      'a sentence that ends in a comma': ['// To reset the cache after a deploy,', '// cache.clear();', '// cache.warm();'],
+      'a question': ['// ? why does this need both', '// open();', '// close();'],
+      'a sentence that ends in a semicolon': ['// return the cached value when fresh;', '// throw away the stale one;'],
+      directives: ['//@check(first, second)', '//@check(first, third)'],
+      'arrows between calls': ['// load(a) --> save(b)', '// save(b) --> done(c)'],
+      'cost notes': ['// O(n) time (amortized)', '// O(1) space (worst case)'],
+      'a sentence far below': [...Array(30).fill('// run(first);'), '// is what you would write in the old API'],
+    };
+    for (const [name, block] of Object.entries(clean)) {
+      assert.deepEqual(rows('a.js', ...block), [], name);
+    }
+    assert.deepEqual(rows('settings.py', '# DEBUG = True', '# CACHE_SECONDS = 60', "# HOST = 'localhost'"), []);
+    assert.deepEqual(rows('settings.py', '# CACHE_URL = env("CACHE_URL")', '# STATIC_ROOT = join(BASE, "static")'), []);
+    assert.deepEqual(rows('a.py', '# f(x) = max(0, x)', '# g(x) = tanh(x)'), []);
+    assert.deepEqual(rows('a.py', '# if you need a longer timeout:', '# client.connect(timeout=5)', '# client.run()'), []);
+    assert.deepEqual(rows('a.cpp', '// except that no value is valid, we would:', '// assert(this == that);', '// stop();'), []);
+    assert.deepEqual(rows('a.py', 'def run():', '    """', '    run(first)', '    stop(first)', '    """'), []);
+    assert.deepEqual(rows('a.rs', '/// run(first);', '/// stop(first);'), []);
+    assert.deepEqual(rows('a.php', '# fe_sq(t1, t0);', '# fe_mul(t1, z, t1);', '$t1 = self::sq($t0);'), []);
+    assert.deepEqual(rows('a.yml', '# run(first);', '# stop(first);'), []);
+    assert.deepEqual(rows('examples/a.js', '// run(first);', '// stop(first);'), []);
+  });
+
+  test('reads the unchanged lines around an added comment', () => {
+    const rowsOfChange = (texts, added) => {
+      const file = texts.map((text, index) => ({ number: index + 1, text }));
+      const lines = file.filter((line) => added.includes(line.number));
+      return checkFile({ path: 'a.js', lines, markerLines: file, sourceLines: file }, new Set(['commented-out-code'])).map((finding) => finding.line);
+    };
+    assert.deepEqual(rowsOfChange(['// The caller can stop the timer:', '// const stop = start();', '// stop();'], [2, 3]), []);
+    const calls = ['// a();', '// b();', '// c();', '// d();', '// e();'];
+    assert.deepEqual(rowsOfChange(calls, [3, 4]), [3]);
+    assert.deepEqual(rowsOfChange(calls, [1, 2, 4, 5]), [1]);
+    // Old dead code above a blank line has no finding, so the new block gets one.
+    const blocks = ['// a();', '// b();', '', '// c();', '// d();'];
+    assert.deepEqual(rowsOfChange(blocks, [4, 5]), [4]);
+    assert.deepEqual(rowsOfChange(blocks, [1, 2, 4, 5]), [1]);
+  });
+});
+
+describe('multi-line strings in Dart, C++, PHP, Elixir and Zig (#253)', () => {
+  const S = '// Let me add this for you';
+  const H = '# Let me add this for you';
+  const numbered = (texts) => texts.map((text, index) => ({ number: index + 1, text }));
+  const found = (path, texts) => checkFile({ path, lines: numbered(texts) }, DEFAULT_RULES)
+    .map(({ rule, line }) => `${rule}:${line}`);
+  const narration = (...numbers) => numbers.map((number) => `narration-comment:${number}`);
+
+  test('Dart triple quotes, plain and raw', () => {
+    for (const quote of ["'''", '"""']) {
+      assert.deepEqual(found('a.dart', [`var s = ${quote}`, S, `\\${quote}`, S, `${quote};`, S]), narration(6), quote);
+      assert.deepEqual(found('a.dart', [`var s = r${quote}`, S, `\\${quote}; ${S}`, S]), narration(3, 4), quote);
+    }
+  });
+
+  test('a Dart delimiter in a comment or in another string opens nothing', () => {
+    assert.deepEqual(found('a.dart', [
+      "var a = '''x'''; // it's '''", S, "/* ''' /* nested */ ''' */", "var b = \"'''\" + '\\'';",
+      "var c = r'\\'; var d = '${m[\"'''\"]}';", S, "var s = '''", S, "''';",
+    ]), narration(2, 6));
+  });
+
+  test('a Dart string inside ${...} does not end the string around it', () => {
+    assert.deepEqual(found('a.dart', [
+      "var s = '''", S, "${a ? '''", S, "  // no side''' : '''", S, "'''}", S, "${f({'k': \"'''\"})}", S, "''';", S,
+    ]), narration(12));
+  });
+
+  test('C++ raw strings, with and without a word or a prefix', () => {
+    for (const prefix of ['R', 'u8R', 'uR', 'UR', 'LR']) {
+      assert.deepEqual(found('a.cpp', [`auto s = ${prefix}"sql(`, S, ')"', S, `)sql"; ${S}`, S]), narration(5, 6), prefix);
+    }
+    assert.deepEqual(found('a.h', ['auto s = R"(', S, ')";', S]), narration(4));
+  });
+
+  test('C++ comments, strings, char literals and names ending in R open no raw string', () => {
+    assert.deepEqual(found('a.cpp', [
+      'auto a = R"(x)"; // R"(', S, '/* R"( */', 'auto b = "R\\"(" + FOOR"(";', "char c = '\"'; int n = 1'000'0;", S,
+      'auto s = R"(', S, ')";',
+    ]), narration(2, 6));
+  });
+
+  test('C has no raw strings', () => {
+    assert.deepEqual(found('a.c', ['char *s = R"(', S]), narration(2));
+    assert.deepEqual(found('a.cc', ['auto s = R"(', S]), []);
+  });
+
+  test('PHP heredocs and nowdocs, with an indented closing word', () => {
+    for (const opener of ['<<<TEXT', '<<<"TEXT"', "<<<'TEXT'", '<<< TEXT']) {
+      assert.deepEqual(found('a.php', ['<?php', `$s = ${opener}`, S, H, 'TEXT_2;', '    TEXT;', S]), narration(7), opener);
+    }
+    for (const closer of ['TEXT, 1);', 'TEXT);', 'TEXT . "a";']) {
+      assert.deepEqual(found('a.php', ['<?php', 'f(<<<TEXT', S, `${closer} ${S}`]), narration(4), closer);
+    }
+  });
+
+  test('a PHP opener in a comment, a string or the page opens nothing', () => {
+    assert.deepEqual(found('a.php', [
+      '<p>don\'t <<<TEXT', '<?php', '// <<<TEXT', '# <<<TEXT', '/* <<<TEXT', '*/', "$a = 'x", '<<<TEXT', "';",
+      '<<<<<<< HEAD', S, '?>', '<<<TEXT', '<?php', S, '$s = <<<TEXT', S, 'TEXT;',
+    ]).filter((finding) => finding.startsWith('narration')), narration(11, 15));
+  });
+
+  test('Elixir heredocs, also after a sigil and in @moduledoc', () => {
+    for (const opener of ['s = """', "s = '''", 's = ~S"""', '@moduledoc """', '@doc ~H"""']) {
+      const closer = opener.slice(-3);
+      assert.deepEqual(found('a.ex', [opener, H, `  a ${closer} b`, H, `  ${closer}`, H]), narration(6), opener);
+    }
+  });
+
+  test('an Elixir delimiter in a comment, a string, a sigil or a character opens nothing', () => {
+    assert.deepEqual(found('a.exs', [
+      '# """', 'a = "\\"""', 'b = ~r/"""/', 'c = ?"', 'd = [?\\", ~w(a #{x})]', 'e = """ <> "x"', H,
+      'f = "#{g("y")} z"', 'h = """', '"', H, '"""', H,
+    ]), narration(7, 13));
+  });
+
+  test('an Elixir quote in a sigil that runs over lines does not flip the heredocs below it', () => {
+    assert.deepEqual(found('a.ex', ['@msg ~s(', "  don't", ')', '@doc """', "it's fine", H, '"""', H]), narration(8));
+  });
+
+  test('an Elixir sigil between braces ends at its brace', () => {
+    assert.deepEqual(found('a.ex', ['f(~r{x}, """', H, '"""', H]), narration(4));
+  });
+
+  test('a delimiter or a comment sign in a comment or a string does not hide an opener', () => {
+    const cases = [
+      ['a.dart', 'var x = 1; // \'\'\'', 'var s = \'\'\'', S, '\'\'\';'],
+      ['a.dart', 'var x = 1; /* \'\'\' */', 'var s = \'\'\'', S, '\'\'\';'],
+      ['a.cpp', 'char c = \'"\'; auto s = R"(', S, ')";'],
+      ['a.cpp', 'auto u = "http://x"; auto s = R"(', S, ')";'],
+      ['a.ex', 'x = [?", """', H, '"""'],
+      ['a.ex', 'f(~r/#/, """', H, '"""'],
+    ];
+    for (const [path, ...texts] of cases) {
+      assert.deepEqual(found(path, texts), [], `${path}: ${texts[0]}`);
+    }
+  });
+
+  test('a Zig line that starts with two backslashes is string text', () => {
+    assert.deepEqual(found('a.zig', [
+      'const s =', `    \\\\${S}`, `    \\\\ a "quote`, `    \\\\ ${S}`, ';', S,
+      "const c = '\\\\'; const d = \"\\\\\\\\\"; " + S,
+    ]).filter((finding) => finding.startsWith('narration')), narration(6, 7));
+  });
+
+  test('code rules skip the lines of a string', () => {
+    const cases = [
+      ['a.dart', "var s = '''", '// } catch (e) {}', "print('here');", "''';"],
+      ['a.cpp', 'auto s = R"(', '// } catch (...) {}', 'std::cout << "here";', ')";'],
+      ['a.php', '<?php', '$s = <<<T', '# var_dump($x);', '// } catch (Exception $e) {}', 'T;'],
+      ['a.ex', 's = """', '# IO.inspect(x)', 'IO.puts("here")', '"""'],
+      ['a.zig', 'const s =', '    \\\\// std.debug.print("here", .{});', '    \\\\} catch {};', ';'],
+      ['b.dart', "var s = '''", '// } catch (e) { throw e; }', "''';"],
+      ['b.cpp', 'auto s = R"(', '// } catch (e) { throw e; }', ')";'],
+    ];
+    for (const [path, ...texts] of cases) {
+      assert.deepEqual(found(path, texts), [], path);
+    }
+  });
+
+  test('a plain PHP or Elixir string that runs over lines hides nothing below it', () => {
+    assert.deepEqual(found('a.php', [
+      '<?php', "$a = 'x", '/*', "';", '$s = <<<T', S, 'T;',
+    ]), []);
+    assert.deepEqual(found('a.ex', ['a = "x', '""', 'y"', 's = """', H, '"""', H]), narration(7));
+  });
+
+  test('a string that never closes hides only the lines below it, up to a gap', () => {
+    const lines = [[1, "var s = '''"], [2, S], [9, S]].map(([number, text]) => ({ number, text }));
+    assert.deepEqual(checkFile({ path: 'a.dart', lines }, DEFAULT_RULES).map(({ line }) => line), [9]);
+  });
+
+  const whole = [
+    ['a.dart', ["var s = '''", S, `'''; ${S}`, S]],
+    ['a.cpp', ['auto s = R"(', S, `)"; ${S}`, S]],
+    ['a.php', ['<?php', '$s = <<<T', S, `T; ${S}`, S]],
+    ['a.ex', ['s = """', H, `""" ${H}`, H]],
+  ];
+
+  test('a hunk that starts inside a string reads the lines above it', () => {
+    for (const [path, texts] of whole) {
+      const sourceLines = numbered(texts);
+      const result = checkFile({ path, sourceLines, lines: sourceLines.slice(-3) }, DEFAULT_RULES);
+      const last = texts.length;
+      assert.deepEqual(result.map(({ rule, line }) => `${rule}:${line}`), narration(last - 1, last), path);
+    }
+  });
+
+  test('a long line with many openers stays fast', () => {
+    const openers = {
+      'a.dart': ["'''", "'${", "x ''' ''' "],
+      'a.cpp': ['R"(', 'R"x()x" ', "'"],
+      'a.php': ['<<<', "'x' ", '<<<A '],
+      'a.ex': ['"""', '~r/', '"#{'],
+      'a.zig': ['\\\\', '"a" ', "'"],
+    };
+    for (const [path, pieces] of Object.entries(openers)) {
+      for (const piece of pieces) {
+        const text = piece.repeat(Math.ceil(60000 / piece.length));
+        const start = performance.now();
+        readStringBlocks(numbered(path === 'a.php' ? ['<?php', text] : [text]), path.split('.')[1]);
+        const time = performance.now() - start;
+        assert.ok(time < 100, `${path} ${piece}: ${time} ms`);
+      }
+    }
+  });
+});
+
+describe('type-escape multiline template literals', () => {
+  test('ignores any in template text while still flagging real escapes inside interpolations (#639)', () => {
+    assert.ok(!ruleIds('a.ts', lines(
+      'const help = `',
+      '  status: any',
+      '`;',
+    )).includes('type-escape'));
+
+    assert.ok(ruleIds('a.ts', lines(
+      'const msg = `',
+      '  value: ${x as any}',
+      '`;',
+    )).includes('type-escape'));
+  });
+});
+
+test('empty-catch recognizes broad names in Python exception tuples', () => {
+  const flags = (...body) => ruleIds('a.py', lines(...body)).includes('empty-catch');
+  assert.ok(flags('except (KeyError, Exception): pass'));
+  assert.ok(flags('except (BaseException, pkg.Error) as err:', '    pass'));
+  assert.ok(flags('except (Exception,): pass'));
+  assert.ok(!flags('except (KeyError, ValueError): pass'));
+  assert.ok(!flags('except (MyException, pkg.Exception): pass'));
+  assert.ok(!flags('except (KeyError, Exception):', '    raise'));
 });

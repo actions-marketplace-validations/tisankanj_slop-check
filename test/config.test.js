@@ -66,11 +66,38 @@ test('folder paths with a slash ignore the folder and its contents (#249)', () =
     assert.equal(matchGlob(anchored, 'tests/t.js'), true);
     assert.equal(matchGlob(anchored, 'packages/a/tests/t.js'), false);
   }
+  for (const anchored of ['/index.js', './index.js']) {
+    assert.equal(matchGlob(anchored, 'index.js'), true);
+    assert.equal(matchGlob(anchored, 'pkg/index.js'), false);
+  }
+  assert.equal(matchGlob('index.js', 'index.js'), true);
+  assert.equal(matchGlob('index.js', 'pkg/index.js'), true);
+  for (const anchored of ['/docs', './docs']) {
+    assert.equal(matchGlob(anchored, 'docs/a.js'), true);
+    assert.equal(matchGlob(anchored, 'pkg/docs/a.js'), false);
+  }
 });
 test('ignore skips a nested folder path (#249)', (t) => {
   const config = loadConfig(dirWithConfig(t, '{ "ignore": ["src/legacy"] }'));
   assert.equal(isIgnored('src/legacy/old.js', config), true);
   assert.equal(isIgnored('src/other/old.js', config), false);
+});
+test('anchored file names in ignore and overrides match only at the root (#676)', (t) => {
+  for (const pattern of ['/index.js', './index.js']) {
+    const config = loadConfig(dirWithConfig(t, JSON.stringify({ ignore: [pattern] })));
+    assert.equal(isIgnored('index.js', config), true, pattern);
+    assert.equal(isIgnored('pkg/index.js', config), false, pattern);
+
+    const overrideConfig = loadConfig(dirWithConfig(t, JSON.stringify({
+      overrides: [{ files: [pattern], rules: { 'empty-catch': 'off' } }],
+    })));
+    assert.equal(enabledRules(overrideConfig, 'index.js').has('empty-catch'), false, pattern);
+    assert.equal(enabledRules(overrideConfig, 'pkg/index.js').has('empty-catch'), true, pattern);
+  }
+
+  const unanchored = loadConfig(dirWithConfig(t, '{ "ignore": ["index.js"] }'));
+  assert.equal(isIgnored('index.js', unanchored), true);
+  assert.equal(isIgnored('pkg/index.js', unanchored), true);
 });
 test('existing ignore patterns continue to work', () => {
   assert.equal(matchGlob('*.generated.ts', 'src/app.generated.ts'), true);
@@ -91,7 +118,7 @@ test('dots and other characters are literal', () => {
 
 test('no config file gives defaults', (t) => {
   const config = loadConfig(dirWithConfig(t));
-  assert.deepEqual(config, { rules: {}, ignore: [], overrides: [], maxScore: null, failOn: null, warnings: [], errors: [] });
+  assert.deepEqual(config, { rules: {}, ignore: [], overrides: [], maxScore: null, failOn: null, warnings: [], errors: [], files: [], parts: [] });
   assert.ok(enabledRules(config).has('empty-catch'));
   assert.ok(!enabledRules(config).has('em-dash'));
   assert.ok(!enabledRules(config).has('ai-attribution'));
@@ -183,7 +210,8 @@ test('generated files are ignored by default', (t) => {
   assert.equal(isIgnored('src/api.generated.ts', config), true);
   // Toolchains commit these beside the code, so their lines are not a change anyone wrote (#40).
   const generated = [
-    'api/user.pb.go', 'api/user_pb2.py', 'api/user_pb2_grpc.py', 'lib/model.g.dart',
+    'api/user.pb.go', 'api/user_pb2.py', 'api/user_pb2_grpc.py', 'api/user_pb2.pyi',
+    'api/user_pb2_grpc.pyi', 'lib/model.g.dart',
     'lib/model.freezed.dart', 'lib/user.pb.dart', 'lib/user.pbenum.dart', 'lib/user.pbgrpc.dart',
     'lib/user.pbjson.dart',
   ];
@@ -419,6 +447,18 @@ test('the GitLab recipe in the README compares with the merge request target bra
   assert.ok(recipe.includes('CI_MERGE_REQUEST_TARGET_BRANCH_NAME'), 'the GitLab recipe does not compare with the merge request target branch');
   assert.ok(recipe.includes('merge_request_event'), 'the GitLab recipe does not run in merge request pipelines');
   assert.ok(recipe.includes('CI_COMMIT_REF_PROTECTED'), 'a release branch gets no report to compare with');
+});
+
+test('the code scanning recipe in the README checks out full history (#643)', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const start = readme.indexOf('## GitHub code scanning');
+  const section = readme.slice(start, readme.indexOf('## JUnit XML report'));
+  assert.ok(start > 0, 'the code scanning section is missing');
+  const yamlStart = section.indexOf('```yaml');
+  const recipe = section.slice(yamlStart, section.indexOf('```', yamlStart + 3));
+  assert.match(recipe, /uses: actions\/checkout@v\d+\n\s+with:\n\s+fetch-depth: 0/);
+  assert.match(recipe, /scope: all/);
+  assert.match(section, /base history/, 'the section does not explain why scope: all needs full history');
 });
 
 test('the README and the schema name one schema URL, for this version or the next', () => {
@@ -683,4 +723,107 @@ test('config accepts "warn" in rules and overrides without warnings (#283)', (t)
 
   assert.equal(enabledRules(config, 'docs/a.md').has('em-dash'), false);
   assert.deepEqual([...warnRules(config, 'docs/a.md')], ['empty-catch']);
+});
+
+test('config accepts "base", merges extends overrides, and rejects invalid values (#758)', (t) => {
+  const dir = dirWithConfig(t, JSON.stringify({ base: 'develop' }));
+  const config = loadConfig(dir);
+  assert.deepEqual(config.warnings, []);
+  assert.deepEqual(config.errors, []);
+  assert.equal(config.base, 'develop');
+
+  const extended = makeTempDir(t, 'slop-check-base-');
+  writeFileSync(join(extended, 'base.json'), JSON.stringify({ base: 'release' }));
+  writeFileSync(join(extended, '.slopcheckrc.json'), JSON.stringify({ extends: './base.json', base: 'develop' }));
+  assert.equal(loadConfig(extended).base, 'develop');
+
+  for (const bad of ['', '   ', 42, '-flag']) {
+    const badDir = dirWithConfig(t, JSON.stringify({ base: bad }));
+    assert.ok(loadConfig(badDir).errors.length > 0, `expected error for ${JSON.stringify(bad)}`);
+  }
+});
+
+test('config loads valid customRules and allows controlling them with rules, overrides and extends (#284)', (t) => {
+  const dir = dirWithConfig(t);
+  writeFileSync(join(dir, 'base.json'), JSON.stringify({
+    customRules: [
+      { id: 'no-fixme', pattern: 'FIXME', message: 'FIXME left' },
+      {
+        id: 'banned-helper',
+        pattern: '\\blegacyHelper\\s*\\(',
+        message: 'Use newHelper instead.',
+        weight: 'high',
+        files: ['src/**'],
+        in: 'code',
+      },
+    ],
+  }));
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({
+    extends: './base.json',
+    rules: { 'no-fixme': 'warn' },
+    overrides: [{ files: ['src/legacy/**'], rules: { 'banned-helper': 'off' } }],
+    customRules: [
+      { id: 'safe-classes', pattern: '(?:foo|bar)+|[+*]+|(\\+\\+)+|\\p{L}+', message: 'Matched', weight: 'low' },
+    ],
+  }));
+
+  const config = loadConfig(dir);
+  assert.deepEqual(config.errors, []);
+  assert.deepEqual(config.warnings, []);
+  assert.equal(config.customRules.length, 3);
+  assert.equal(config.customRules[0].weight, 'medium');
+  assert.deepEqual([...warnRules(config)], ['no-fixme']);
+  assert.equal(enabledRules(config, 'src/a.js').has('banned-helper'), true);
+  assert.equal(enabledRules(config, 'src/legacy/a.js').has('banned-helper'), false);
+});
+
+test('config rejects invalid customRules, clashing ids and bad regexes (#284)', (t) => {
+  const cases = [
+    [{ customRules: 'nope' }, /"customRules" in \.slopcheckrc\.json must be a list/],
+    [{ customRules: ['bad'] }, /customRules\[0\] of \.slopcheckrc\.json must be an object/],
+    [{ customRules: [{ id: '', pattern: 'x', message: 'm' }] }, /"id" in customRules\[0\]/],
+    [{ customRules: [{ id: 'Bad_Id', pattern: 'x', message: 'm' }] }, /lowercase letters, digits and hyphens/],
+    [{ customRules: [{ id: 'all', pattern: 'x', message: 'm' }] }, /lowercase letters, digits and hyphens/],
+    [{ customRules: [{ id: 'empty-catch', pattern: 'x', message: 'm' }] }, /conflicts with a built-in rule/],
+    [
+      {
+        customRules: [
+          { id: 'dup-rule', pattern: 'x', message: 'm' },
+          { id: 'dup-rule', pattern: 'y', message: 'm2' },
+        ],
+      },
+      /duplicate custom rule id "dup-rule"/,
+    ],
+    [{ customRules: [{ id: 'bad-re', pattern: '[unclosed', message: 'm' }] }, /invalid "pattern"/],
+    [{ customRules: [{ id: 'no-msg', pattern: 'x', message: '  ' }] }, /"message" in customRules\[0\]/],
+    [{ customRules: [{ id: 'two-lines', pattern: 'x', message: 'one\n::error::two' }] }, /on one line/],
+    [{ customRules: [{ id: 'bad-weight', pattern: 'x', message: 'm', weight: 'critical' }] }, /"weight" in customRules\[0\]/],
+    [{ customRules: [{ id: 'bad-files', pattern: 'x', message: 'm', files: [] }] }, /"files" in customRules\[0\]/],
+    [{ customRules: [{ id: 'bad-in', pattern: 'x', message: 'm', in: 'markdown' }] }, /"in" in customRules\[0\]/],
+  ];
+
+  for (const [raw, expected] of cases) {
+    const config = loadConfig(dirWithConfig(t, JSON.stringify(raw)));
+    assert.ok(config.errors.length > 0, JSON.stringify(raw));
+    assert.match(config.errors[0], expected);
+  }
+
+  const warnOnly = loadConfig(dirWithConfig(t, JSON.stringify({
+    customRules: [{ id: 'commit-only', pattern: 'WIP', message: 'Finish WIP', files: ['src/**'], in: 'commit', extra: 1 }],
+  })));
+  assert.deepEqual(warnOnly.errors, []);
+  assert.equal(warnOnly.warnings.length, 2);
+});
+
+test('config rejects customRules patterns with nested repeats so slow patterns fail fast (#284)', (t) => {
+  const slowPatterns = ['(a+)+$', '(a*)*$', '(?:a+)+$', '([a-z]+)+', '(a+){2,}', '(a+b?)+'];
+  for (const pattern of slowPatterns) {
+    const start = performance.now();
+    const config = loadConfig(dirWithConfig(t, JSON.stringify({
+      customRules: [{ id: 'slow-rule', pattern, message: 'Too slow' }],
+    })));
+    assert.ok(performance.now() - start < 1000, `${pattern} took too long`);
+    assert.equal(config.errors.length, 1, pattern);
+    assert.match(config.errors[0], /nested repeats/);
+  }
 });

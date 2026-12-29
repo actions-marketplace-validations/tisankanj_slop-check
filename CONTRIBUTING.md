@@ -34,15 +34,23 @@ way.
 | File | Job |
 | --- | --- |
 | `bin/slop-check.js` | Reads flags, prints the report, sets the exit code |
+| `src/index.js` | Exposes `check` and `SlopCheckError` to Node.js callers |
 | `src/run.js` | Runs the whole check; the CLI and the Action both call it |
 | `src/git.js` | Every git command: repo root, base, diff, commit messages |
 | `src/diff.js` | Turns `git diff` output into added lines per file |
+| `src/notebooks.js` | Reads notebook code cells and finds which ones changed |
+| `src/languages.js` | Chooses the comment style and identifies tests, fixtures and examples by path |
+| `src/generated.js` | Detects generated files by their header comments |
+| `src/string-blocks.js` | Masks multiline strings before checking code and comments |
 | `src/comments.js` | Finds the comment part of a line |
 | `src/check.js` | Runs the enabled rules over each file and commit |
 | `src/rules.js` | Every rule, one plain object each |
 | `src/score.js` | Score, label and badge |
+| `src/limits.js` | Checks the score and finding severity against `maxScore` and `failOn` |
 | `src/report.js` | Text and JSON output |
 | `src/config.js` | `.slopcheckrc.json` and ignore patterns |
+| `src/print-config.js` | Explains which settings apply to a file and why it is checked or skipped |
+| `src/baseline.js` | Reads and writes the baseline and hides known findings |
 | `src/action.js` | GitHub Action: summary, PR comment, pass or fail |
 | `src/action-main.js` | The file GitHub runs; it only starts `src/action.js` |
 | `scripts/calibrate.js` | Runs every rule on pinned human-written repos to check false positives |
@@ -51,6 +59,10 @@ way.
 
 1. Add or change the rule object in `src/rules.js`. Keep the message to one
    plain sentence that says what to do.
+   For a new rule, add its id to `$defs.rules.properties` in
+   [`schema/slopcheckrc.schema.json`](schema/slopcheckrc.schema.json). Follow an
+   existing entry for the `on`, `off` and `warn` values. Run
+   `node --test test/config.test.js` to check that the schema matches the rules.
 2. Add tests with two kinds of cases: lines it **flags**, and lines it **does
    not flag**. Every false positive you know about becomes a "does not flag" case.
 3. Check your rule on human code with the calibration script
@@ -85,12 +97,17 @@ way.
 ## Pull requests
 
 Keep each pull request to one change. CI runs the tests on Node 20, 24 and 26
-and runs slop-check on your diff with `max-score: 0`, so your change has to pass
-its own tool.
+and on Windows, and runs slop-check on your diff with `max-score: 0`, so your
+change has to pass its own tool. It also warns when a full scan gets over 20% slower.
+
+A new language needs a sample in `test/language-samples.js`: valid but odd code, with
+quotes and comment signs inside strings.
 
 ## Releases
 
 Add your change under [Unreleased](CHANGELOG.md#unreleased) in each pull request.
+The entry ends with a link to the pull request and your name. You get the number when
+you open it, and the `changelog` check then prints the exact text to paste.
 You do not need to add yourself to the README: after your pull request merges,
 a workflow adds your name to the contributors list.
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.10.0/schema/slopcheckrc.schema.json",
+  "$id": "https://raw.githubusercontent.com/tisankanj/slop-check/v1.11.0/schema/slopcheckrc.schema.json",
   "title": "slop-check configuration",
   "description": "Configuration file (.slopcheckrc.json) for @tisankan/slop-check.",
   "type": "object",
@@ -29,6 +29,57 @@
     "rules": {
       "$ref": "#/$defs/rules",
       "description": "Enable or disable individual rules."
+    },
+    "customRules": {
+      "type": "array",
+      "description": "Additional project-specific regular expression rules.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "pattern",
+          "message"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "pattern": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "weight": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "in": {
+            "type": "string",
+            "enum": [
+              "code",
+              "comment",
+              "commit"
+            ]
+          }
+        }
+      }
     },
     "ignore": {
       "type": "array",
@@ -62,6 +113,11 @@
           }
         }
       }
+    },
+    "base": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Default base branch or ref for branch mode when no base or range is passed on the command line. Falls back to origin/<base> when the local ref is missing."
     },
     "baseline": {
       "type": "string",
@@ -124,6 +180,15 @@
             "warn"
           ],
           "description": "Edit or conflict marker left in the file."
+        },
+        "source-code-fence": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "warn"
+          ],
+          "description": "Remove the Markdown code fence left in the source file."
         },
         "chat-citation": {
           "type": "string",
@@ -206,6 +271,15 @@
           ],
           "description": "A chat reply was pasted into the docs."
         },
+        "sandbox-path": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "warn"
+          ],
+          "description": "Link or path into a chat sandbox."
+        },
         "disclaimer-comment": {
           "type": "string",
           "enum": [
@@ -241,6 +315,15 @@
             "warn"
           ],
           "description": "Comment repeats the next line. Say why, or delete it."
+        },
+        "commented-out-code": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "warn"
+          ],
+          "description": "Commented-out code. Delete it, Git keeps the old version."
         },
         "emoji-in-code": {
           "type": "string",

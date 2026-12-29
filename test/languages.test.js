@@ -1,16 +1,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getLanguage, getRuleExtension, isTestFile, isExampleFile } from '../src/languages.js';
+import { getLanguage, getRuleExtension, isExtensionlessPath, isTestFile, isExampleFile, shebangExtension } from '../src/languages.js';
 
 test('getLanguage knows slash-comment languages', () => {
-  for (const path of ['a.ts', 'src/a.go', 'lib/a.dart', 'A.Java', 'widget.cxx', 'widget.hh', 'widget.hxx', 'build.gradle', 'view.phtml', 'main.zig', 'Cart.sol', 'src/Program.fs', 'src/Library.fsx', 'src/Signature.fsi', 'shaders/a.glsl', 'shaders/a.hlsl', 'api/a.proto', 'prisma/schema.prisma', 'infra/main.bicep']) {
+  for (const path of ['a.ts', 'src/a.go', 'lib/a.dart', 'A.Java', 'widget.cxx', 'widget.hh', 'widget.hxx', 'a.ipp', 'a.tpp', 'a.inl', 'a.cppm', 'a.ixx', 'a.c++', 'a.h++', 'a.ino', 'script.csx', 'build.gradle', 'view.phtml', 'main.zig', 'Cart.sol', 'src/Program.fs', 'src/Library.fsx', 'src/Signature.fsi', 'shaders/a.glsl', 'shaders/a.hlsl', 'api/a.proto', 'prisma/schema.prisma', 'infra/main.bicep']) {
     assert.deepEqual(getLanguage(path), { style: 'slash' }, path);
   }
 });
 
 test('getLanguage knows hash-comment languages and Dockerfiles', () => {
-  for (const path of ['a.py', '.github/ci.yml', 'Dockerfile', 'Dockerfile.dev', 'Dockerfile.prod', 'deploy/api.dockerfile', 'Foo.pm', 'tasks.rake', 'Rakefile', 'Gemfile', 'prod.tfvars', 'Cart.ps1', 'module.psm1', 'cart.jl', 'src/a.nim', 'src/a.cr', 'src/a.gd', 'scripts/a.fish', 'api/schema.graphql', 'api/schema.gql', 'infra/main.hcl', 'cmake/helpers.cmake']) {
+  for (const path of ['a.py', '.github/ci.yml', 'Dockerfile', 'Dockerfile.dev', 'Dockerfile.prod', 'deploy/api.dockerfile', 'Foo.pm', 'tasks.rake', 'Rakefile', 'Gemfile', 'prod.tfvars', 'Cart.ps1', 'module.psm1', 'manifest.psd1', 'a.ksh', '.bashrc', '.zshrc', '.zshenv', 'cart.jl', 'src/a.nim', 'src/a.cr', 'src/a.gd', 'scripts/a.fish', 'api/schema.graphql', 'api/schema.gql', 'infra/main.hcl', 'cmake/helpers.cmake', 'BUILD', 'BUILD.bazel', 'WORKSPACE', 'WORKSPACE.bazel', 'MODULE.bazel', 'defs.bzl', 'rules.star']) {
     assert.deepEqual(getLanguage(path), { style: 'hash' }, path);
+  }
+  for (const path of ['BUILD', 'BUILD.bazel', 'WORKSPACE', 'WORKSPACE.bazel', 'MODULE.bazel', 'defs.bzl', 'rules.star']) {
+    assert.equal(getRuleExtension(path), 'star', path);
+  }
+});
+
+test('maps additional extensions to their main rule extension (#761)', () => {
+  for (const path of ['a.ipp', 'a.tpp', 'a.inl', 'a.cppm', 'a.ixx', 'a.c++', 'a.h++', 'a.ino']) {
+    assert.equal(getRuleExtension(path), 'cpp', path);
+  }
+  assert.equal(getRuleExtension('script.csx'), 'cs');
+  assert.equal(getRuleExtension('manifest.psd1'), 'ps1');
+  assert.equal(getRuleExtension('README.markdown'), 'md');
+  assert.deepEqual(getLanguage('README.markdown'), { style: 'text' });
+  for (const path of ['a.ksh', '.bashrc', '.zshrc', '.zshenv']) {
+    assert.equal(getRuleExtension(path), 'sh', path);
   }
 });
 
@@ -140,6 +156,44 @@ test('isTestFile knows testdata, __fixtures__ and type test files', () => {
     assert.equal(isTestFile(path), true, path);
   }
   for (const path of ['testdata-tools/main.go', 'src/real.ts', 'src/contest-d.ts']) {
+    assert.equal(isTestFile(path), false, path);
+  }
+});
+
+test('detects extensionless scripts from shebang lines (#742)', () => {
+  const cases = [
+    ['#!/bin/sh', 'sh', 'hash'],
+    ['#!/usr/bin/env bash', 'sh', 'hash'],
+    ['#!/usr/bin/zsh', 'sh', 'hash'],
+    ['#!/usr/bin/env -S node --no-warnings', 'js', 'slash'],
+    ['#!/usr/bin/env FOO=bar python', 'py', 'hash'],
+    ['#!/usr/bin/env python3', 'py', 'hash'],
+    ['#!/usr/bin/env python3.12', 'py', 'hash'],
+    ['#!/usr/bin/ruby', 'rb', 'hash'],
+    ['#!/usr/bin/perl -w', 'pl', 'hash'],
+    ['#!/usr/bin/env fish', 'fish', 'hash'],
+    ['#!/usr/bin/env pwsh', 'ps1', 'hash'],
+  ];
+  for (const [line, ext, style] of cases) {
+    assert.equal(shebangExtension(line), ext, line);
+    assert.equal(getRuleExtension('bin/deploy', line), ext, line);
+    assert.deepEqual(getLanguage('bin/deploy', line), { style }, line);
+  }
+  assert.equal(shebangExtension('MIT License'), '');
+  assert.equal(getLanguage('LICENSE', 'MIT License'), null);
+  assert.equal(isExtensionlessPath('bin/deploy'), true);
+  assert.equal(isExtensionlessPath('Makefile'), false);
+  assert.equal(isExtensionlessPath('bin/deploy.sh'), false);
+});
+
+test('isTestFile knows Dart, C and C++, Deno, Elixir and Pester names (#692)', () => {
+  for (const path of ['cart_test.dart', 'cart_test.c', 'cart_test.cc', 'cart_test.cpp',
+    'cart_unittest.c', 'cart_unittest.cc', 'cart_unittest.cpp', 'mod_test.ts',
+    'mod_test.js', 'cart_test.exs', 'Cart.Tests.ps1']) {
+    assert.equal(isTestFile(path), true, path);
+  }
+  for (const path of ['latest.dart', 'contest.cc', 'ab_testing.ts', 'cart_test.rs',
+    'cart_unittest.ts', 'Cart.Testing.ps1', 'Cart.Tests.psm1']) {
     assert.equal(isTestFile(path), false, path);
   }
 });

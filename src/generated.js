@@ -1,5 +1,7 @@
 // Files a toolchain wrote, which no rule should read (#40, #152).
 
+import { getExtension, getLanguage } from './languages.js';
+
 // Go marks a generated file with a comment line rather than a name, so stringer, mockgen,
 // sqlc and protoc-gen-go are all covered by one check (go.dev/s/generatedcode).
 const GO_MARKER = /^\/\/ Code generated .* DO NOT EDIT\.$/;
@@ -74,4 +76,14 @@ export function hasGoGeneratedHeader(lines) {
     return false;
   }
   return false;
+}
+
+// `lines` starts at the top of the file. A Markdown heading starts with `#` too, and prose has no
+// generated-code marker.
+export function isGeneratedFile(path, lines) {
+  const style = getLanguage(path)?.style;
+  if (style === 'text') {
+    return false;
+  }
+  return getExtension(path) === 'go' ? hasGoGeneratedHeader(lines) : hasGeneratedHeader(lines, style);
 }

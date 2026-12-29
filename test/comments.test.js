@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getComment, readHtmlComments, readTestCode } from '../src/comments.js';
+import { getComment, readHtmlComments, readTestCode, scanSlashBlock } from '../src/comments.js';
+import { checkFile } from '../src/check.js';
+import { RULES } from '../src/rules.js';
 
 test('finds a slash comment at the start of a line', () => {
   assert.equal(getComment('// hi', 'slash'), 'hi');
@@ -140,6 +142,17 @@ test('SQL reads block and line comments outside strings and optimizer hints', ()
   for (const extension of ['lua', 'hs']) {
     assert.equal(getComment('/* not a comment */', 'dash', extension), null);
   }
+});
+
+test('Haskell primes and promoted constructors leave trailing comments visible (#661)', () => {
+  const read = line => getComment(line, 'dash', 'hs');
+  assert.equal(read("total = foldl' (+) 0 xs -- sum"), 'sum');
+  assert.equal(read("x'' = 1 -- value"), 'value');
+  assert.equal(read("type Example = 'Just Int -- promoted"), 'promoted');
+  assert.equal(read(`c = '"' -- quote`), 'quote');
+  assert.equal(read("c = '-' -- dash"), 'dash');
+  assert.equal(read(`text' = "a -- b"`), null);
+  assert.equal(read(`text' = "a -- b" -- outside`), 'outside');
 });
 
 test('Terraform reads #, // and /* */ comments outside strings (#473)', () => {
@@ -678,4 +691,273 @@ test('an apostrophe in a tag or an unquoted value does not hide the comments aft
     readHtmlComments(line, state);
     assert.deepEqual(readHtmlComments('<!-- note -->', state).comments, ['note'], line);
   }
+});
+
+test('nested block comments in Swift and Dart end only at the outer close', () => {
+  for (const ext of ['swift', 'dart']) {
+    const inner = scanSlashBlock('/* outer /* inner */ still inside', 2, ext);
+    assert.deepEqual(inner, { closeAt: -1, depth: 1 }, ext);
+    const outer = scanSlashBlock('still inside */ // after', 0, ext, inner.depth);
+    assert.equal(outer.depth, 0, ext);
+    assert.equal(outer.closeAt, 13, ext);
+  }
+});
+
+test('comments behind the closing */ of a multi-line block comment are read (#619)', () => {
+  const defaultRules = new Set(RULES.filter((rule) => rule.defaultOn).map((rule) => rule.id));
+  const check = (path, texts) =>
+    checkFile({ path, lines: texts.map((text, index) => ({ number: index + 1, text })) }, defaultRules);
+
+  const cases = [
+    ['add.c', ['/* Adds two', '   numbers. */ // Let me add this for you', 'int add(int a, int b);']],
+    ['add.js', ['/* Adds two', '   numbers. */ add(1, 2); // Let me add this for you']],
+    ['card.css', ['/* Card', '   styles */ .card { color: red; } /* Let me add this for you */']],
+  ];
+  for (const [path, texts] of cases) {
+    const findings = check(path, texts);
+    assert.equal(findings.length, 1, path);
+    assert.equal(findings[0].rule, 'narration-comment', path);
+    assert.equal(findings[0].line, 2, path);
+  }
+
+  // In C and CSS, a new block comment opening behind */ must be followed on subsequent lines.
+  for (const [path, texts] of [
+    ['follow.c', ['/* first', '   end */ /* second', '   Let me add this for you */']],
+    ['follow.css', ['/* first', '   end */ .a { color: red; } /* second', '   Let me add this for you */']],
+  ]) {
+    const findings = check(path, texts);
+    assert.equal(findings.length, 1, path);
+    assert.equal(findings[0].rule, 'narration-comment', path);
+    assert.equal(findings[0].line, 3, path);
+  }
+
+  // Comment markers inside a string behind */ stay text.
+  assert.deepEqual(
+    check('str.js', ['/* first', '*/ const s = "// Let me add this for you";']),
+    []
+  );
+});
+
+test('Starlark and Bazel files track triple-quoted strings (#756)', () => {
+  const defaultRules = new Set(RULES.filter((rule) => rule.defaultOn).map((rule) => rule.id));
+  const check = (path, texts) =>
+    checkFile({ path, lines: texts.map((text, index) => ({ number: index + 1, text })) }, defaultRules);
+
+  assert.deepEqual(
+    check('defs.bzl', ['DOC = """', '# Updated to use the new cache API', '"""', '# Updated to use the new cache API']).map((f) => [f.rule, f.line]),
+    [['change-history-comment', 4]]
+  );
+  assert.deepEqual(
+    check('BUILD', ['# Updated to use the new cache API']).map((f) => [f.rule, f.line]),
+    [['change-history-comment', 1]]
+  );
+});
+
+test('Dart raw strings treat backslashes as plain text (#674)', () => {
+  const defaultRules = new Set(RULES.filter((rule) => rule.defaultOn).map((rule) => rule.id));
+  const check = (texts) =>
+    checkFile({ path: 'a.dart', lines: texts.map((text, index) => ({ number: index + 1, text })) }, defaultRules);
+
+  const findings = check([
+    "final parts = path.split(r'\\'); // Updated to use the new cache API",
+    'final dir = r"C:\\"; // Updated to use the new cache API',
+    "final normal = 'it\\'s // Updated to use the new cache API';",
+    "final word = bar'\\' // Updated to use the new cache API';",
+  ]);
+  assert.deepEqual(
+    findings.map((finding) => [finding.rule, finding.line]),
+    [
+      ['change-history-comment', 1],
+      ['change-history-comment', 2],
+    ]
+  );
+});
+
+test('apostrophes in plain YAML and Makefile values do not hide comments (#668)', () => {
+  const defaultRules = new Set(RULES.filter((rule) => rule.defaultOn).map((rule) => rule.id));
+  const check = (path, texts) =>
+    checkFile({ path, lines: texts.map((text, index) => ({ number: index + 1, text })) }, defaultRules);
+
+  assert.deepEqual(
+    check('ci.yml', [
+      "- name: Don't skip tests # Updated to use the new cache API",
+      '- name: Do run tests # Updated to use the new cache API',
+    ]).map((f) => [f.rule, f.line]),
+    [
+      ['change-history-comment', 1],
+      ['change-history-comment', 2],
+    ]
+  );
+
+  assert.deepEqual(
+    check('Makefile', [
+      "MSG = can't stop # Updated to use the new cache API",
+      'OK = stop # Updated to use the new cache API',
+    ]).map((f) => [f.rule, f.line]),
+    [
+      ['change-history-comment', 1],
+      ['change-history-comment', 2],
+    ]
+  );
+
+  assert.deepEqual(
+    check('a.yaml', [
+      "a: 'x # Updated to use the new cache API'",
+      'b: ["a # Updated to use the new cache API"]',
+      'run: "echo a # Updated to use the new cache API"',
+      'run: |',
+      '  echo "Issue # Updated to use the new cache API"',
+      "  cut -d' # Updated to use the new cache API' file",
+    ]),
+    []
+  );
+
+  // The quote after a shell option opens a string, so the comment behind it is read.
+  assert.equal(check('ci.yml', ["  cut -d'#' -f1 file # Updated to use the new cache API"]).length, 1);
+  assert.equal(check('Makefile', ["A = $(shell cut -d'#' -f1 file) # Updated to use the new cache API"]).length, 1);
+});
+
+test('Blade {{-- --}} comments are read in *.blade.php files only (#741)', () => {
+  assert.equal(getComment('{{-- ... existing code ... --}}', 'slash', 'blade.php'), '... existing code ...');
+  assert.equal(getComment('<p>ok</p> {{-- your code here --}}', 'slash', 'blade.php'), 'your code here');
+  assert.equal(getComment('<p>ok</p>{{-- your code here --}}', 'slash', 'blade.php'), 'your code here');
+  assert.equal(getComment("<p>It's ok</p> {{-- your code here --}}", 'slash', 'blade.php'), 'your code here');
+  assert.equal(getComment('{{ $name }}', 'slash', 'blade.php'), null);
+  assert.equal(getComment('{{ --$count }}', 'slash', 'blade.php'), null);
+  assert.equal(getComment('{!! $html !!}', 'slash', 'blade.php'), null);
+  assert.equal(getComment('{{-- ... existing code ... --}}', 'slash', 'php'), null);
+  assert.equal(getComment('{{-- ... existing code ... --}}', 'slash', 'phtml'), null);
+
+  const state = {};
+  assert.equal(getComment('{{-- first', 'slash', 'blade.php', state), 'first');
+  assert.equal(getComment('  ... existing code ...', 'slash', 'blade.php', state), '... existing code ...');
+  assert.equal(getComment('  end --}}', 'slash', 'blade.php', state), 'end');
+  assert.equal(getComment('{{ $name }}', 'slash', 'blade.php', state), null);
+});
+
+test('checkFile flags comment rules inside Blade {{-- --}} blocks without changing PHP files (#741)', () => {
+  const defaultRules = new Set(RULES.filter((rule) => rule.defaultOn).map((rule) => rule.id));
+  const check = (path, texts) =>
+    checkFile({ path, lines: texts.map((text, index) => ({ number: index + 1, text })) }, defaultRules);
+
+  assert.deepEqual(
+    check('resources/views/a.blade.php', [
+      '<div>',
+      '{{-- ... existing code ... --}}',
+      '<p>ok</p> {{-- your code here --}}',
+      '</div>',
+    ]).map((f) => [f.rule, f.line]),
+    [
+      ['placeholder-code', 2],
+      ['placeholder-code', 3],
+    ],
+  );
+
+  assert.deepEqual(
+    check('resources/views/multi.blade.php', [
+      '<div>',
+      '{{--',
+      '  ... existing code ...',
+      '  TODO: implement',
+      '--}}',
+      '<p>ok</p> {{-- note --}} {{-- your code here --}}',
+      "<p>It's ok</p> {{-- start",
+      '  your code here --}} <p>after</p>',
+      '{{ $name }}',
+      '{{ --$count }}',
+      '{{-- dd($user) --}}',
+      '<p>ok</p> {{-- var_dump($x); --}}',
+      '</div>',
+    ]).map((f) => [f.rule, f.line]),
+    [
+      ['placeholder-code', 3],
+      ['placeholder-code', 4],
+      ['placeholder-code', 6],
+      ['placeholder-code', 8],
+    ],
+  );
+
+  // PHP comments still work in Blade, and {{-- inside PHP strings or comments opens no Blade block.
+  assert.deepEqual(
+    check('resources/views/mixed.blade.php', [
+      '<?php',
+      '$open = "{{--";',
+      '// Blade uses {{-- for comments',
+      '$count = 1;',
+      '// Updated to use the new cache API',
+      '?>',
+      '{{-- your code here --}}',
+      '{{-- slop-check-ignore-next-line placeholder-code --}}',
+      '{{-- ... existing code ... --}}',
+    ]).map((f) => [f.rule, f.line]),
+    [
+      ['change-history-comment', 5],
+      ['placeholder-code', 7],
+    ],
+  );
+
+  // A diff hunk touching only an interior line of a multi-line Blade comment still flags via sourceLines.
+  const whole = ['<div>', '{{--', '  ... existing code ...', '--}}', '</div>'].map((text, index) => ({ number: index + 1, text }));
+  assert.deepEqual(
+    checkFile({ path: 'resources/views/partial.blade.php', lines: [whole[2]], sourceLines: whole }, defaultRules).map((f) => [f.rule, f.line]),
+    [['placeholder-code', 3]],
+  );
+
+  // Case-insensitive .BLADE.PHP works, while plain .php and .phtml stay unchanged.
+  assert.deepEqual(
+    check('resources/views/A.BLADE.PHP', ['{{-- ... existing code ... --}}']).map((f) => [f.rule, f.line]),
+    [['placeholder-code', 1]],
+  );
+  for (const path of ['app/view.php', 'app/view.phtml']) {
+    assert.deepEqual(
+      check(path, [
+        '<div>',
+        '{{-- ... existing code ... --}}',
+        '<p>ok</p> {{-- your code here --}}',
+        '</div>',
+      ]),
+      [],
+      path,
+    );
+  }
+});
+
+test('reads Blade {{-- --}} comments in .blade.php files without changing plain PHP (#741)', () => {
+  const defaultRules = new Set(RULES.filter((rule) => rule.defaultOn).map((rule) => rule.id));
+  const check = (path, texts) =>
+    checkFile({ path, lines: texts.map((text, index) => ({ number: index + 1, text })) }, defaultRules);
+
+  assert.deepEqual(
+    check('resources/views/a.blade.php', [
+      '<div>',
+      '{{-- ... existing code ... --}}',
+      '<p>{{ $name }}</p> {{-- your code here --}}',
+      '{{--',
+      '  ... existing code ...',
+      '--}}',
+      '</div>',
+    ]).map((f) => [f.rule, f.line]),
+    [
+      ['placeholder-code', 2],
+      ['placeholder-code', 3],
+      ['placeholder-code', 5],
+    ]
+  );
+
+  assert.deepEqual(
+    check('resources/views/a.blade.php', [
+      '<p>{{ $name }}</p>',
+      '{{-- clean comment --}}',
+      '{{-- ok --}} <p>x</p> {{-- your code here --}}',
+    ]).map((f) => [f.rule, f.line]),
+    [['placeholder-code', 3]]
+  );
+
+  assert.deepEqual(
+    check('app/Http/Controllers/UserController.php', [
+      '<?php',
+      '$x = "{{-- ... existing code ... --}}";',
+    ]),
+    []
+  );
 });

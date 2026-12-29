@@ -1,29 +1,39 @@
 // Everything slop-check asks git: where the repo is, what the base is, what changed.
 
 import { execFileSync } from 'node:child_process';
-import { lstatSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 
 const BASE_CANDIDATES = ['origin/main', 'origin/master', 'main', 'master'];
 const MAX_FILE_BYTES = 1024 * 1024;
+// The most file text one git call returns, so a very large change does not fill the memory.
+const MAX_BATCH_BYTES = 64 * 1024 * 1024;
+// The most text one Git call may print.
+const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
+// Room for the line `cat-file` prints ahead of a file.
+export const MAX_READ_BYTES = MAX_OUTPUT_BYTES - 1024;
 
+// A fixed limit, or a low diff.renameLimit turns moved files into new ones. It is the limit Git uses
+// for merges. With no limit, a change that moves tens of thousands of files takes minutes.
+const RENAME_OPTIONS = ['--find-renames', '-l7000'];
 // The exact diff format slop-check parses, whatever the user's git config says.
 const DIFF_OPTIONS = [
-  '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames',
+  '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv', ...RENAME_OPTIONS,
   '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/',
 ];
 const SHALLOW_HINT = 'this is a shallow clone, so the base commit is missing. Use actions/checkout with fetch-depth: 0, or run git fetch --unshallow.';
 
 export class SlopCheckError extends Error {}
 
-export function git(args, cwd, input) {
+export function git(args, cwd, input, encoding = 'utf8') {
   try {
     return execFileSync('git', ['-c', 'core.quotePath=false', ...args], {
       cwd,
-      encoding: 'utf8',
+      encoding,
       stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-      input,
-      maxBuffer: 256 * 1024 * 1024,
+      // Node encodes a string with `encoding`, and 'buffer' is no text encoding.
+      input: input === undefined ? undefined : Buffer.from(input),
+      maxBuffer: MAX_OUTPUT_BYTES,
     });
   } catch (error) {
     const stderr = String(error.stderr ?? '').trim();
@@ -39,7 +49,7 @@ export function git(args, cwd, input) {
   }
 }
 
-function refExists(cwd, ref) {
+export function refExists(cwd, ref) {
   try {
     git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], cwd);
     return true;
@@ -49,8 +59,9 @@ function refExists(cwd, ref) {
   }
 }
 
+// The paths Git attributes mark as generated or vendored, each with the attribute.
 export function linguistIgnoredPaths(root, paths, revision) {
-  const skipped = new Set();
+  const skipped = new Map();
   if (!paths.length) return skipped;
   const from = revision === ':0' ? ['--cached'] : revision ? [`--source=${revision}`] : [];
   let fields;
@@ -63,7 +74,7 @@ export function linguistIgnoredPaths(root, paths, revision) {
     throw error;
   }
   for (let i = 0; i + 2 < fields.length; i += 3) {
-    if (fields[i + 2] === 'set' || fields[i + 2] === 'true') skipped.add(fields[i]);
+    if (fields[i + 2] === 'set' || fields[i + 2] === 'true') skipped.set(fields[i], fields[i + 1]);
   }
   return skipped;
 }
@@ -209,6 +220,10 @@ export function getDiffText(cwd, options) {
   return git(['diff', ...revisions, ...DIFF_OPTIONS], cwd);
 }
 
+export function changedPaths(cwd, base, head = 'HEAD') {
+  return git(['diff', '--name-only', '--no-renames', '-z', base, head], cwd).split('\0').filter(Boolean);
+}
+
 export function getCommits(cwd, base, head = 'HEAD') {
   if (!base) {
     return [];
@@ -325,46 +340,90 @@ function isBinary(buffer) {
   return buffer.subarray(0, 8000).includes(0);
 }
 
-// Reads a whole file, or null when there is nothing to read. With a revision (`HEAD`, or `:0`
-// for the staged copy) it reads that copy, not the one on disk. A file that exists but cannot
-// be read is an error, so `--all` never leaves it out of the score without a word.
-export function readSourceLines(cwd, path, revision = null, maxBytes = MAX_FILE_BYTES) {
-  let text;
-  if (revision) {
-    try {
-      text = git(['show', `${revision}:${path}`], cwd);
-    } catch {
-      // Only context for the changed lines: without it they are read on their own.
-      return null;
-    }
-    if (Buffer.byteLength(text) > maxBytes || text.slice(0, 8000).includes('\0')) {
-      return null;
-    }
-  } else {
-    const fullPath = join(cwd, path);
-    let stats;
-    try {
-      stats = lstatSync(fullPath);
-    } catch {
-      // Tracked but deleted in the working tree: nothing to read.
-      return null;
-    }
-    if (!stats.isFile() || stats.size > maxBytes) {
-      return null;
-    }
-    const buffer = readFileSync(fullPath);
-    if (isBinary(buffer)) {
-      return null;
-    }
-    text = buffer.toString('utf8');
+function toLines(buffer) {
+  return buffer.toString('utf8').split('\n').map((line, index) => ({ number: index + 1, text: line.replace(/\r$/, '') }));
+}
+
+// Reads a whole file from disk, or null when there is nothing to read. A file that exists but
+// cannot be read is an error, so `--all` never leaves it out of the score without a word.
+export function readSourceLines(cwd, path) {
+  const fullPath = join(cwd, path);
+  let stats;
+  try {
+    stats = lstatSync(fullPath);
+  } catch {
+    // Tracked but deleted in the working tree: nothing to read.
+    return null;
   }
-  return text.split('\n').map((line, index) => ({ number: index + 1, text: line.replace(/\r$/, '') }));
+  if (!stats.isFile() || stats.size > MAX_FILE_BYTES) {
+    return null;
+  }
+  const buffer = readFileSync(fullPath);
+  return isBinary(buffer) ? null : toLines(buffer);
+}
+
+// `cat-file` reads one name per line. A file name can hold a line break too, and then the id of
+// the file is the only name that works.
+function objectNames(cwd, revision, paths) {
+  return paths.map((path) => {
+    const name = `${revision}:${path}`;
+    if (!path.includes('\n')) return name;
+    try {
+      return git(['rev-parse', '--verify', '--quiet', name], cwd).trim();
+    } catch {
+      return 'missing';
+    }
+  });
+}
+
+// The size of each object, or null for a name that is missing or is not a file.
+function objectSizes(cwd, names) {
+  const rows = git(['cat-file', '--batch-check=%(objecttype) %(objectsize)'], cwd, `${names.join('\n')}\n`).split('\n');
+  return names.map((name, index) => {
+    const match = /^blob (\d+)$/.exec(rows[index]);
+    return match ? Number(match[1]) : null;
+  });
+}
+
+// Reads the copies of many files in one revision (`HEAD`, or `:0` for the staged copy), because a git
+// process per file took seconds on a large change (#465). A file that is missing there, is binary or
+// is over the limit is not in the result. `read` turns the lines of one file into what the caller
+// keeps, so the text of a large file can go before the next one is read.
+export function readFilesAtRevision(cwd, revision, paths, { maxBytes = MAX_FILE_BYTES, stats = { skippedLarge: 0 }, read = (path, lines) => lines } = {}) {
+  const files = new Map();
+  if (paths.length === 0) return files;
+  const names = objectNames(cwd, revision, paths);
+  const sizes = objectSizes(cwd, names);
+  stats.skippedLarge += sizes.filter((size) => size > maxBytes).length;
+  const wanted = paths.map((path, index) => ({ path, name: names[index], size: sizes[index] }))
+    .filter(({ size }) => size !== null && size <= maxBytes);
+  let start = 0;
+  while (start < wanted.length) {
+    let end = start;
+    let bytes = 0;
+    while (end < wanted.length && (end === start || bytes + wanted[end].size <= MAX_BATCH_BYTES)) {
+      bytes += wanted[end].size;
+      end += 1;
+    }
+    const batch = wanted.slice(start, end);
+    const output = git(['cat-file', '--batch'], cwd, `${batch.map(({ name }) => name).join('\n')}\n`, 'buffer');
+    let offset = 0;
+    for (const { path, size } of batch) {
+      // Each file is a line with its id, type and size, then the text and a line break.
+      const from = output.indexOf('\n', offset) + 1;
+      const text = output.subarray(from, from + size);
+      if (!isBinary(text)) files.set(path, read(path, toLines(text)));
+      offset = from + size + 1;
+    }
+    start = end;
+  }
+  return files;
 }
 
 // The files a branch added or changed, each with the path it had at the base (null for a new file).
 export function getBranchPaths(cwd, base, revision) {
   const revisions = revision ? [base || revision, revision] : [base || 'HEAD'];
-  const fields = git(['diff', ...revisions, '--name-status', '--find-renames', '--diff-filter=AMR', '-z'], cwd).split('\0');
+  const fields = git(['diff', ...revisions, '--name-status', ...RENAME_OPTIONS, '--diff-filter=AMR', '-z'], cwd).split('\0');
   const files = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const status = fields[i][0];
@@ -380,11 +439,18 @@ export function getStagedPaths(cwd) {
   return git(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], cwd).split('\0').filter(Boolean);
 }
 
-export function isOverSizeLimit(cwd, path, revision = null) {
+// A tracked file is never ignored, also when a pattern in `.gitignore` matches it.
+export function isGitIgnored(cwd, path) {
   try {
-    if (revision) {
-      return Number(git(['cat-file', '-s', `${revision}:${path}`], cwd)) > MAX_FILE_BYTES;
-    }
+    git(['check-ignore', '-q', '--', path], cwd);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isOverSizeLimit(cwd, path) {
+  try {
     const stats = lstatSync(join(cwd, path));
     return stats.isFile() && stats.size > MAX_FILE_BYTES;
   } catch {
@@ -405,6 +471,9 @@ export function getAllFiles(cwd, keep, stats = { skippedLarge: 0 }) {
       files.push({ path, lines });
     } else if (isOverSizeLimit(cwd, path)) {
       stats.skippedLarge += 1;
+    } else if (!existsSync(join(cwd, path))) {
+      // Deleted without a commit, or left out by a sparse checkout.
+      stats.missing = (stats.missing || 0) + 1;
     }
   }
   return files;
@@ -428,4 +497,43 @@ export function getUntrackedFiles(cwd, keep, stats = { skippedLarge: 0 }) {
     }
   }
   return files;
+}
+
+export function readFirstLine(cwd, path) {
+  let fd;
+  try {
+    fd = openSync(join(cwd, path), 'r');
+    const buf = Buffer.alloc(256);
+    const bytes = readSync(fd, buf, 0, buf.length, 0);
+    if (bytes === 0) return '';
+    const slice = buf.subarray(0, bytes);
+    if (slice.includes(0)) return '';
+    return slice.toString('utf8').split(/\r?\n/, 1)[0];
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore close errors on a read-only descriptor.
+      }
+    }
+  }
+}
+
+export function readFirstLineAtRevision(cwd, revision, path) {
+  try {
+    const out = execFileSync('git', ['-c', 'core.quotePath=false', 'show', `${revision}:${path}`], {
+      cwd,
+      encoding: 'buffer',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: MAX_FILE_BYTES,
+    });
+    const slice = out.subarray(0, 256);
+    if (slice.includes(0)) return '';
+    return slice.toString('utf8').split(/\r?\n/, 1)[0];
+  } catch {
+    return '';
+  }
 }

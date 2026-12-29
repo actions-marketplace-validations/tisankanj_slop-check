@@ -159,7 +159,7 @@ function isOwnedCacheRepo(repoDir, repoName) {
       return false;
     }
     const top = runGit(['rev-parse', '--show-toplevel'], repoDir).trim();
-    return realpathSync(top) === realpathSync(repoDir);
+    return realpathSync.native(top) === realpathSync.native(repoDir);
   } catch {
     return false;
   }

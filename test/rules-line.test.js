@@ -102,6 +102,16 @@ describe('placeholder-code', () => {
     assertClean('placeholder-code', 'a.js', 'const rest = code.slice(1)');
     assertClean('placeholder-code', 'a.js', '// rest of the list is sorted below');
     assertClean('placeholder-code', 'a.js', '// The rest of the code runs after login.');
+    assertClean('placeholder-code', 'a.js', '// ... other props are passed through');
+    assertClean('placeholder-code', 'a.js', '// ... existing users are migrated later');
+    assertClean('placeholder-code', 'a.js', '// ... previous value is kept');
+    assertClean('placeholder-code', 'a.js', '// ... existing code paths are kept for old clients');
+    assertFlags('placeholder-code', 'a.js', '// ... other methods');
+    for (const stub of ['unchanged ...', '(unchanged)', 'existing code here', 'existing code remains the same', 'existing code, unchanged',
+      'other methods remain unchanged', 'existing user code ...', 'other fields and methods ...']) {
+      assertFlags('placeholder-code', 'a.js', `// ... ${stub}`);
+    }
+    assertFlags('placeholder-code', 'a.js', '// ... (rest of the code)');
     assertClean('placeholder-code', 'a.js', '// keep the rest of the queue as is for retries');
     assertClean('placeholder-code', 'a.js', '// [existing users] are migrated in step 2');
     assertClean('placeholder-code', 'a.js', '// Rest of the request stays the same size, see #12');
@@ -131,6 +141,24 @@ describe('placeholder-code', () => {
     assertClean('placeholder-code', 'src/CartTests.cs', 'throw new NotImplementedException();');
     assertClean('placeholder-code', 'Cart.Tests/Fake.cs', 'throw new NotImplementedException();');
     assertClean('placeholder-code', 'src/commonTest/kotlin/Fake.kt', 'override fun load(): Cart = TODO()');
+  });
+  test('flags Go panic("implement me") stubs (#652)', () => {
+    assertFlags('placeholder-code', 'src/store.go', '\tpanic("implement me")');
+    assertFlags('placeholder-code', 'src/store.go', 'panic("TODO: implement")');
+    assertFlags('placeholder-code', 'src/store.go', 'panic("Implement Me")');
+    assertFlags('placeholder-code', 'src/store.go', 'panic(`implement me`)');
+    assertFlags('placeholder-code', 'src/store.go', 'if ready { panic("implement me") }');
+  });
+  test('leaves deliberate Go panics, comments, strings and tests alone (#652)', () => {
+    assertClean('placeholder-code', 'src/store.go', 'panic("unimplemented")');
+    assertClean('placeholder-code', 'src/store.go', 'panic("not implemented")');
+    assertClean('placeholder-code', 'src/store.go', 'panic("implement me later")');
+    assertClean('placeholder-code', 'src/store.go', '// panic("implement me")');
+    assertClean('placeholder-code', 'src/store.go', 'ready := true // panic("implement me")');
+    assertClean('placeholder-code', 'src/store.go', 'msg := "panic(\\"implement me\\")"');
+    assertClean('placeholder-code', 'src/store.go', 'msg := `panic("implement me")`');
+    assertClean('placeholder-code', 'src/store.go', 'helper.panic("implement me")');
+    assertClean('placeholder-code', 'src/store_test.go', 'panic("implement me")');
   });
   test('leaves Kotlin declarations and annotations named TODO alone (#188)', () => {
     assertClean('placeholder-code', 'src/Marker.kt', 'class TODO(val x: Int)');
@@ -174,6 +202,9 @@ describe('chat-citation', () => {
       '// Retries are capped at 5 【4†source】',
       '# see turn0search3',
       'see turn1view0 and turn2file1',
+      'Node 20 is supported citeturn0search1.',
+      'see fileciteturn1view0 and navlistturn2file1',
+      'Two sources in one marker citeturn0search1turn0search2.',
       'oaicite',
     ]) {
       assertFlags('chat-citation', 'src/a.js', line);
@@ -183,7 +214,7 @@ describe('chat-citation', () => {
   });
 
   test('leaves ordinary words, tests, fixtures and HTML page text alone', () => {
-    for (const line of ['turn2', 'return0', 'turn0search']) {
+    for (const line of ['turn2', 'return0', 'return0news1', 'reciteturn0search1', 'turn0search']) {
       assertClean('chat-citation', 'src/a.js', line);
     }
     assertClean('chat-citation', 'test/a.js', ':contentReference[oaicite:2]');
@@ -193,7 +224,93 @@ describe('chat-citation', () => {
   });
 });
 
+describe('sandbox-path', () => {
+  test('flags sandbox links and quoted sandbox paths in code, Markdown and text files', () => {
+    for (const line of [
+      'Download the [report](sandbox:/mnt/data/report.csv).',
+      'sandbox:/mnt/user-data/outputs/chart.png',
+      'sandbox:///mnt/data/report.csv',
+      "df.to_csv('/mnt/data/report.csv')",
+      'df.to_csv("/mnt/data/report.csv")',
+      'const path = `/mnt/data/${name}.csv`;',
+      "f'/mnt/data/{name}.csv'",
+      'r"/mnt/data/report.csv"',
+      "os.path.join('/mnt/data/', filename)",
+      "out = '/mnt/user-data/outputs/summary.pdf'",
+      'out = "/mnt/user-data/outputs/"',
+      '"""/mnt/data/report.csv"""',
+      'See `/mnt/data/report.csv` for details.',
+      "# Don't read '/mnt/data/report.csv' in production",
+      `exec("cat '/mnt/data/report.csv'")`,
+    ]) {
+      assertFlags('sandbox-path', 'src/a.py', line);
+      assertFlags('sandbox-path', 'README.md', line);
+      assertFlags('sandbox-path', 'notes.txt', line);
+    }
+    assert.deepEqual(ruleIds('README.md', ['Download the [report](sandbox:/mnt/data/report.csv).'], DEFAULT_RULES), ['sandbox-path']);
+    assert.deepEqual(ruleIds('a.py', ["df.to_csv('/mnt/data/report.csv')"], DEFAULT_RULES), ['sandbox-path']);
+    assert.deepEqual(ruleIds('a.html', ['<!-- sandbox:/mnt/data/report.csv -->'], DEFAULT_RULES), ['sandbox-path']);
+    assert.deepEqual(ruleIds('a.vue', ['<script>', "const p = '/mnt/data/report.csv';", '</script>'], DEFAULT_RULES), ['sandbox-path']);
+  });
+
+  test('does not flag other /mnt paths, the word sandbox, unquoted paths, tests, fixtures or HTML page text', () => {
+    for (const line of [
+      "df.to_csv('/mnt/nfs/report.csv')",
+      "df.to_csv('/mnt/data_backup/report.csv')",
+      "df.to_csv('/mnt/data')",
+      "df.to_csv('/mnt/user-data/uploads/report.csv')",
+      "df.to_csv('/mnt/user-data/outputs')",
+      "const p = '/var/mnt/data/report.csv';",
+      "const url = 'https://example.com/mnt/data/report.csv';",
+      'A container sandbox: see the docs.',
+      'mysandbox:/mnt/data/report.csv',
+      'sandbox:/tmp/report.csv',
+      'sandbox: /mnt/data/report.csv',
+      'Mount the drive at /mnt/data/ on the host.',
+      'cp "$ROOT"/mnt/data/report.csv "$DEST"',
+      "cp '$ROOT'/mnt/data/report.csv '$DEST'",
+      'msg = "See /mnt/data/report.csv for details"',
+      '- "/mnt/data/pg:/var/lib/postgresql/data"',
+    ]) {
+      assertClean('sandbox-path', 'src/a.py', line);
+      assertClean('sandbox-path', 'README.md', line);
+    }
+    assertClean('sandbox-path', 'test/a.py', "df.to_csv('/mnt/data/report.csv')");
+    assertClean('sandbox-path', 'src/a.test.js', 'Download the [report](sandbox:/mnt/data/report.csv).');
+    assertClean('sandbox-path', 'test/fixtures/a.py', "df.to_csv('/mnt/data/report.csv')");
+    assertClean('sandbox-path', 'fixtures/report.md', 'Download the [report](sandbox:/mnt/data/report.csv).');
+    assertClean('sandbox-path', 'src/a.html', '<a href="sandbox:/mnt/data/report.csv">report</a>');
+    assertClean('sandbox-path', 'src/a.vue', '<a href="sandbox:/mnt/data/report.csv">report</a>');
+  });
+});
+
 describe('focused-test', () => {
+  test('flags the { only: true } option on JS/TS and Deno test calls (#766)', () => {
+    for (const [path, line] of [
+      ['a.test.js', "test('adds', { only: true }, () => {});"],
+      ['a.test.ts', "it('adds', { only: true }, () => {});"],
+      ['a.test.ts', "describe('math', { only: true }, () => {});"],
+      ['a.test.ts', "suite('math', { only: true }, () => {});"],
+      ['cart.test.ts', "Deno.test({ name: 'adds', only: true, fn() {} });"],
+      ['a.test.js', "test('adds', { skip: true, only: true }, () => {});"],
+      ['cart.test.ts', "Deno.test('adds', { only: true }, () => {});"],
+      ['a.test.js', 'test(`adds`, { only: true }, () => {});'],
+      ['a.test.js', 'test(name, { only: true }, () => {});'],
+    ]) {
+      assertFlags('focused-test', path, line);
+    }
+    for (const line of [
+      "test('adds', () => { const opt = { only: true }; });",
+      "test('adds', function () { const opt = { only: true }; });",
+      "test('adds', { only: false }, () => {});",
+      "otherFn({ only: true });",
+      "menu.test('adds', { only: true });",
+      "test('adds', () => run({ only: true }));",
+      "Deno.test({ name: 'adds', fn() { const opt = { only: true }; } });",
+    ]) {
+      assertClean('focused-test', 'a.test.ts', line);
+    }
+  });
   test('flags focused RSpec blocks and metadata', () => {
     for (const line of [
       "fit 'adds an item' do", '  fdescribe Cart do', "fcontext('empty') {", 'fspecify do', 'fexample { add }',
@@ -466,6 +583,11 @@ describe('debug-leftover', () => {
       rb: ['puts "here"', 'puts "debug: #{user}"', "p('testing')", 'puts "here" # remove later'],
       rs: ['    println!("here");', '    eprintln!("debug {}", user);', '    print!("here\\n");'],
       php: ['echo "here";', 'error_log("debug");', "echo 'debug: ' . $user;"],
+      swift: ['print("here")', 'debugPrint("debug: \\(user)")', 'NSLog("testing")'],
+      dart: ["debugPrint('here');", 'print("debug: $user");'],
+      scala: ['println("here")', 'println("debug: " + user)', 'println(s"debug: $user")', 'println(f"debug: $count%.2f")'],
+      ps1: ['Write-Host "here"', "Write-Debug 'debug: test'", 'Write-Host "here" # remove later'],
+      psm1: ['Write-Host "here"'],
     };
     for (const [extension, lines] of Object.entries(cases)) {
       for (const line of lines) {
@@ -483,6 +605,13 @@ describe('debug-leftover', () => {
     assertClean('debug-leftover', 'a.cs', 'Console.WriteLine("Debug mode is on");');
     assertClean('debug-leftover', 'a.kt', 'println("Testing connection to $host")');
     assertClean('debug-leftover', 'a.rb', 'puts "Here are the results:"');
+    assertClean('debug-leftover', 'src/a.swift', 'print("Saved")');
+    assertClean('debug-leftover', 'src/a.swift', 'print("Run the test suite here")');
+    assertClean('debug-leftover', 'src/a.dart', "debugPrint('Saved');");
+    assertClean('debug-leftover', 'src/a.scala', 'println("Saved")');
+    assertClean('debug-leftover', 'src/a.scala', 'println(s"Saved $count files")');
+    assertClean('debug-leftover', 'src/a.ps1', 'Write-Host "Saved"');
+    assertClean('debug-leftover', 'src/a.ps1', '$x = 1 # Write-Host "here"');
     assertClean('debug-leftover', 'a.rb', 'output.puts "here"');
     assertClean('debug-leftover', 'a.rs', 'println!("{}", value);');
     // Test runners print these as real output.
@@ -597,6 +726,51 @@ describe('debug-leftover', () => {
 });
 
 describe('type-escape', () => {
+  test('flags @ts-nocheck, a double cast and any as a type argument (#39)', () => {
+    for (const line of [
+      '// @ts-nocheck',
+      '/* @ts-nocheck */',
+      'const user = value as unknown as User;',
+      'let pending: Promise<any>;',
+      'const map: Record<string, any> = {};',
+      'const list: Array<any> = [];',
+      'const groups: Map<string, Array<any>> = new Map();',
+      'const [rows, setRows] = useState<any[]>([]);',
+      'let value: Foo<any | null>;',
+      'const user = <any>value;',
+      'const Panel: React.FC<{}, any> = render;',
+      'const [state] = useReducer<{ a: string }, any>(reduce);',
+      'const [value] = useState<null | any>(null);',
+    ]) {
+      assertFlags('type-escape', 'a.ts', line);
+    }
+    for (const line of [
+      'let value: unknown;',
+      'const value = input as unknown;',
+      'const company = getCompany();',
+      '// Promise<any> is what the old API returned',
+      "const label = 'Promise<any>';",
+      'if (count < any) stop();',
+      'if (count < any && ready) stop();',
+      'if (count < any || ready) stop();',
+      'run(first, any, last);',
+      'export function parse<T extends Schema<any>>(schema: T): T;',
+      'type Item<T> = T extends Array<any> ? 1 : 2;',
+      '// @ts-nocheckers',
+    ]) {
+      assertClean('type-escape', 'a.ts', line);
+    }
+    assertClean('type-escape', 'a.js', '// @ts-nocheck');
+  });
+
+
+  test('ignores trailing comments while still flagging real any annotations (#639)', () => {
+    assertClean('type-escape', 'a.ts', 'setMode(1); // default: any');
+    assertClean('type-escape', 'a.ts', 'const m = 2; /* match: any | all */');
+    assertFlags('type-escape', 'a.ts', 'const x: any = y; // note');
+    assertFlags('type-escape', 'a.ts', 'setMode(1); // @ts-ignore');
+  });
+
   test('flags silenced types', () => {
     assertFlags('type-escape', 'a.ts', 'const x = y as any;');
     assertFlags('type-escape', 'a.ts', 'const f = (a: any) => a;');
@@ -608,7 +782,6 @@ describe('type-escape', () => {
     assertClean('type-escape', 'a.js', 'const x = y as any;');
     assertClean('type-escape', 'a.ts', 'const company = getCompany();');
     assertClean('type-escape', 'a.ts', "const label = 'pick: any';");
-    assertClean('type-escape', 'a.tsx', 'const t = y as unknown as T;');
     assertClean('type-escape', 'test/hooks.ts', 'parent.extend((options: any) => {');
   });
   test('ignores JSX text and object values named any, while keeping real escapes (#481)', () => {
@@ -667,6 +840,24 @@ test('checks each Python suppression on a line once per rule (#257)', () => {
 });
 
 describe('lint-escape', () => {
+  for (const tool of ['flake8', 'ruff']) {
+    test(`flags a bare file-wide ${tool} suppression (#765)`, () => {
+      assertFlags('lint-escape', 'a.py', `# ${tool}: noqa`);
+      assertFlags('lint-escape', 'a.py', `  # ${tool}: NOQA  `);
+    });
+
+    test(`leaves named ${tool} codes, examples and test files alone`, () => {
+      const directive = `# ${tool}: noqa`;
+      assertClean('lint-escape', 'a.py', `${directive}: F401, E501`);
+      assertClean('lint-escape', 'a.py', `import os  ${directive}`);
+      assertClean('lint-escape', 'a.py', `# Avoid ${directive}`);
+      assertClean('lint-escape', 'a.py', `example = "${directive}"`);
+      assert.deepEqual(ruleIds('a.py', ['"""', directive, '"""']), []);
+      assertClean('lint-escape', 'test/a.py', directive);
+      assertClean('lint-escape', 'a.rb', directive);
+    });
+  }
+
   test('flags blanket RuboCop, SwiftLint, mypy and Rust suppressions (#402)', () => {
     for (const [path, text] of [
       ['a.rb', '# rubocop:disable all'],
@@ -812,6 +1003,13 @@ describe('narration-comment', () => {
     assertFlags('narration-comment', 'a.js', '// Feel free to modify this as needed');
     assertFlags('narration-comment', 'a.js', "// I'll now add the retry");
   });
+  test('flags the AI talking after a label such as Note: (#708)', () => {
+    assertFlags('narration-comment', 'a.js', "// Note: I've added error handling");
+    assertFlags('narration-comment', 'a.js', '// NOTE: As requested, the cache is off');
+    assertFlags('narration-comment', 'a.js', "// I've added error handling");
+    assertClean('narration-comment', 'a.js', '// Note: I have no idea why this works');
+    assertClean('narration-comment', 'a.js', "// Warning: I've added error handling");
+  });
   test('leaves normal comments alone', () => {
     assertClean('narration-comment', 'a.js', '// lets the caller retry');
     assertClean('narration-comment', 'a.js', '// I have to parse this by hand because the library drops the sign');
@@ -848,6 +1046,12 @@ describe('disclaimer-comment', () => {
     assertClean('disclaimer-comment', 'a.js', '// You may want to call close() afterwards');
     assertClean('disclaimer-comment', 'a.js', '// This is a simple wrapper around fetch');
     assertClean('disclaimer-comment', 'a.test.js', '// This is a mock of the payment API');
+  });
+  test('flags "in a production app" and "in a production environment" disclaimers (#724)', () => {
+    assertFlags('disclaimer-comment', 'a.js', '// In a production app, you should hash this');
+    assertFlags('disclaimer-comment', 'a.js', '// In a production environment, you would use a database');
+    assertFlags('disclaimer-comment', 'a.js', '// In production, you would use a database');
+    assertClean('disclaimer-comment', 'a.js', '// Also set in a production environment');
   });
   test('only reads mock and placeholder disclaimers at the start or after a label (#490)', () => {
     assertClean('disclaimer-comment', 'a.js', '// A null token means this is a mock tag');
@@ -900,6 +1104,25 @@ describe('placeholder-value', () => {
     assertFlags('placeholder-value', 'a.sh', 'curl -H "Authorization: Bearer YOUR_API_TOKEN" https://api.example.com');
     assertFlags('placeholder-value', 'a.js', "  return 'changeme';");
     assertFlags('placeholder-value', 'a.py', 'PASSWORD = os.environ.get("DB_PASSWORD") or "changeme"');
+  });
+  test('flags plain YAML mapping placeholders without catching longer values (#735)', () => {
+    for (const path of ['deploy.yml', 'deploy.yaml']) {
+      assertFlags('placeholder-value', path, 'password: changeme');
+      assertFlags('placeholder-value', path, '  token: <your-token> # replace at deployment');
+      assertFlags('placeholder-value', path, '    - password: changeme');
+      assertFlags('placeholder-value', path, '  "api-key": <your-api-key>');
+      assertFlags('placeholder-value', path, '  password : CHANGEme  # deployment');
+      assertClean('placeholder-value', path, 'description: changeme is the old default');
+      assertClean('placeholder-value', path, 'description: <your-token> is the old default');
+      assertClean('placeholder-value', path, 'password: changeme#suffix');
+      assertClean('placeholder-value', path, 'password: <your-token>#suffix');
+      assertClean('placeholder-value', path, 'password: actual # changeme');
+      assertClean('placeholder-value', path, '# password: changeme');
+      assertClean('placeholder-value', path, 'description: "password: changeme"');
+    }
+    assertClean('placeholder-value', 'examples/deploy.yaml', 'password: changeme');
+    assertClean('placeholder-value', 'deploy.sample.yml', 'token: <your-token>');
+    assertClean('placeholder-value', 'a.js', 'const options = { password: changeme };');
   });
   test('leaves names that only contain YOUR_ in the middle alone (#459)', () => {
     assertClean('placeholder-value', 'a.js', 'const title = t("CHANGE_YOUR_PASSWORD");');
@@ -992,6 +1215,14 @@ describe('placeholder-value', () => {
 });
 
 describe('emoji-in-code', () => {
+  test('distinguishes text symbols from emoji presentation in comments and logs', () => {
+    assertClean('emoji-in-code', 'a.go', '// ↔ both directions');
+    assertClean('emoji-in-code', 'a.java', '// ▶ start of the request path');
+    assertClean('emoji-in-code', 'a.dart', "print('♦ copying assets');");
+    assertClean('emoji-in-code', 'a.js', '// ⚠ warning');
+    assertFlags('emoji-in-code', 'a.js', '// ⚠\uFE0F warning');
+    assertFlags('emoji-in-code', 'a.dart', "print('♦\uFE0F copying assets');");
+  });
   test('flags emoji in code', () => {
     assertFlags('emoji-in-code', 'a.js', 'console.log("✅ done")');
     assertFlags('emoji-in-code', 'a.js', "logger.info('🚀 started', { port })");
@@ -1008,6 +1239,25 @@ describe('emoji-in-code', () => {
   test('leaves markdown and copyright signs alone', () => {
     assertClean('emoji-in-code', 'README.md', '## Done ✅');
     assertClean('emoji-in-code', 'a.js', '// Copyright © 2026');
+  });
+  test('leaves plain text symbols alone in comments and logs (#680)', () => {
+    assertClean('emoji-in-code', 'a.go', '// ↔ both directions');
+    assertClean('emoji-in-code', 'a.java', '// ▶ start of the request path');
+    assertClean('emoji-in-code', 'a.dart', "print('♦ copying assets');");
+    assertClean('emoji-in-code', 'a.js', '// ⚠ plain text warning');
+    assertClean('emoji-in-code', 'a.js', '// ↙ down and left');
+    assertClean('emoji-in-code', 'a.js', '// ® registered mark');
+    assertClean('emoji-in-code', 'a.js', '// ™ trademark');
+  });
+  test('flags emoji presentation and explicit emoji variation selectors (#680)', () => {
+    assertFlags('emoji-in-code', 'a.js', '// ✅ done');
+    assertFlags('emoji-in-code', 'a.go', '// 🚀 launch');
+    assertFlags('emoji-in-code', 'a.js', '// ↔️ both directions');
+    assertFlags('emoji-in-code', 'a.java', '// ▶️ start of the request path');
+    assertFlags('emoji-in-code', 'a.dart', "print('♦️ copying assets');");
+    assertFlags('emoji-in-code', 'a.js', '// ⚠️ warning');
+    assertFlags('emoji-in-code', 'a.js', '// ©️ copyright emoji');
+    assertFlags('emoji-in-code', 'a.js', '// 1️⃣ keycap');
   });
   test('flags emoji in Python, Rust, Go, C#, Java, Ruby and PHP log calls (#266, #492)', () => {
     assertFlags('emoji-in-code', 'app.py', 'logging.info("🚀 starting")');
@@ -1073,6 +1323,20 @@ describe('every line', () => {
   test('skips lines marked slop-check-ignore', () => {
     assert.deepEqual(ruleIds('a.js', ['debugger; // slop-check-ignore']), []);
     assert.deepEqual(ruleIds('a.js', ['debugger; // slop-check-ignore: test fixture']), []);
+  });
+  test('treats a trailing comment after an empty catch brace as an explanation (#673)', () => {
+    assert.deepEqual(ruleIds('a.java', ['try { close(); } catch (Exception e) {} // already closed, nothing to do']), []);
+    assert.deepEqual(ruleIds('a.dart', ['try { close(); } catch (e) {} // ignore: empty_catches']), []);
+    assert.deepEqual(ruleIds('a.dart', ['} catch (e) {', '} // ignore: empty_catches']), []);
+    assert.deepEqual(ruleIds('a.java', ['catch (Exception e)', '{', '} // intentional']), []);
+    assert.deepEqual(ruleIds('a.java', ['try { close(); } catch (Exception e) {}']), ['empty-catch']);
+    assert.deepEqual(ruleIds('a.dart', ['try { close(); } catch (e) {}']), ['empty-catch']);
+    assert.deepEqual(ruleIds('a.dart', ['} catch (e) {', '}']), ['empty-catch']);
+    assert.deepEqual(ruleIds('a.java', ['catch (Exception e)', '{', '}']), ['empty-catch']);
+    assert.deepEqual(ruleIds('a.js', ['try { console.debug(1); } catch (e) {} // slop-check-ignore debug-leftover']), ['empty-catch']);
+    // These comments are about other code, not about the ignored error.
+    assert.deepEqual(ruleIds('a.java', ['} catch (Exception e) {', '} finally { // close the file']), ['empty-catch']);
+    assert.deepEqual(ruleIds('a.java', ['try { close(); /* flush */ } catch (Exception e) {}']), ['empty-catch']);
   });
   test('skips comma- or space-separated rule ids after slop-check-ignore', () => {
     assert.deepEqual(
@@ -1260,6 +1524,26 @@ describe('speed', () => {
 });
 
 describe('placeholder-test', () => {
+  test('flags assert.ok(true), toStrictEqual(true) and Chai literal true assertions (#748)', () => {
+    for (const line of [
+      "test('a', () => { assert.ok(true); });",
+      "test('b', () => { assert(true); });",
+      "test('c', () => { assert.isTrue(true); });",
+      "test('d', () => { expect(true).toStrictEqual(true); });",
+      "test('e', () => { expect(true).to.be.true; });",
+      "test('f', () => { expect(true).to.equal(true); });",
+    ]) {
+      assert.deepEqual(ruleIds('a.test.js', [line]), ['placeholder-test'], line);
+      assert.deepEqual(ruleIds('a.js', [line]), [], `non-test: ${line}`);
+    }
+    for (const line of [
+      "test('ok', () => { assert.ok(value); });",
+      "test('reached', () => { assert(true, 'reached'); });",
+      "test('prop', () => { expect(true).to.be.trueValue; });",
+    ]) {
+      assert.deepEqual(ruleIds('a.test.js', [line]), [], line);
+    }
+  });
   test('finds a test below an element that opens and closes on one line', () => {
     for (const element of ['<p>Hello</p>', '<p>{name}</p>', '<b>a</b><i>b</i>']) {
       const lines = ["it('shows it', () => {", `  render(${element});`, '});', "it('works', () => {", '  expect(true).toBe(true);', '});'];
@@ -1741,6 +2025,35 @@ describe('secret-fallback', () => {
     assertClean('secret-fallback', 'd.py', "k = os.getenv('SECRET_KEY', b'')");
     assertClean('secret-fallback', 'd.py', "k = os.getenv('PASSWORD_MIN_LENGTH', b'8')");
   });
+  test('flags Deno.env.get, Bun.env and non-VITE import.meta.env fallbacks (#760)', () => {
+    assertFlags('secret-fallback', 'a.ts', 'const a = Deno.env.get("JWT_SECRET") ?? "dev-secret";');
+    assertFlags('secret-fallback', 'a.ts', 'const b = Bun.env.JWT_SECRET || "dev-secret";');
+    assertFlags('secret-fallback', 'a.ts', 'const c = import.meta.env.JWT_SECRET || "dev-secret";');
+    assertFlags('secret-fallback', 'a.ts', 'const d = process.env.JWT_SECRET || "dev-secret";');
+    assertClean('secret-fallback', 'a.ts', 'const e = import.meta.env.VITE_API_KEY || "public-key";');
+    assertClean('secret-fallback', 'a.ts', 'const e = import.meta.env.PUBLIC_API_KEY || "public-key";');
+    assertClean('secret-fallback', 'a.ts', 'const e = import.meta.env["VITE_API_KEY"] || "public-key";');
+    assertFlags('secret-fallback', 'a.ts', 'const { JWT_SECRET = "dev-secret" } = Bun.env;');
+    assertClean('secret-fallback', 'a.ts', 'const f = Deno.env.get("PORT") ?? "3000";');
+    assertClean('secret-fallback', 'a.ts', 'const g = Bun.env.NODE_ENV || "development";');
+    assertClean('secret-fallback', 'a.ts', 'const h = import.meta.env.MODE || "development";');
+  });
+  test('flags django-environ and python-decouple default= secret fallbacks (#754)', () => {
+    assertFlags('secret-fallback', 'settings.py', 'SECRET_KEY = env("SECRET_KEY", default="django-insecure-abc")');
+    assertFlags('secret-fallback', 'settings.py', "API_KEY = env.str('API_KEY', default='dev-key')");
+    assertFlags('secret-fallback', 'settings.py', 'SECRET_KEY = config("SECRET_KEY", default="django-insecure-abc")');
+    assertFlags('secret-fallback', 'settings.py', 'API_TOKEN = config("API_TOKEN", cast=str, default="abc")');
+    assertClean('secret-fallback', 'settings.py', 'TOKEN = config("TOKEN")');
+    assertClean('secret-fallback', 'settings.py', 'SECRET_KEY = env("SECRET_KEY")');
+    assertClean('secret-fallback', 'settings.py', 'SECRET_KEY = env("SECRET_KEY", default="")');
+    assertClean('secret-fallback', 'settings.py', 'TOKEN_TTL = config("TOKEN_TTL", default="60")');
+    assertClean('secret-fallback', 'settings.js', 'const k = config("SECRET_KEY", default="abc")');
+  });
+  test('reads a config() call with many arguments quickly (#754)', () => {
+    const start = performance.now();
+    assertClean('secret-fallback', 'settings.py', `SECRET_KEY = config("SECRET_KEY"${', a'.repeat(200)})`);
+    assert.ok(performance.now() - start < 1000);
+  });
   test('reads a 10,000-character line quickly (#427)', () => {
     const rule = RULES.find((entry) => entry.id === 'secret-fallback');
     const file = { extension: 'ts', isTest: false, isExample: false };
@@ -1757,5 +2070,116 @@ describe('secret-fallback', () => {
     }
     const elapsedMs = performance.now() - started;
     assert.ok(elapsedMs < 1000, `took ${elapsedMs} ms`);
+  });
+});
+
+test('debug-leftover catches debugger calls outside comments and strings', () => {
+  for (const [file, call] of [
+    ['A.cs', 'Debugger.Break();'],
+    ['A.cs', 'System.Diagnostics.Debugger.Launch();'],
+    ['a.go', 'runtime.Breakpoint()'],
+    ['a.dart', 'debugger();'],
+    ['a.ps1', 'Wait-Debugger'],
+    ['a.ps1', 'Set-PSBreakpoint -Line 10 -Script a.ps1'],
+    ['a.psm1', 'Wait-Debugger'],
+  ]) {
+    const marker = /\.psm?1$/.test(file) ? '#' : '//';
+    assertFlags('debug-leftover', file, call);
+    assertClean('debug-leftover', file, 'x = 1 ' + marker + ' ' + call);
+    assertClean('debug-leftover', file, 'x = "' + call + '"');
+  }
+  assertClean('debug-leftover', 'a.go', 'x := 1 /* runtime.Breakpoint() */');
+  assertClean('debug-leftover', 'A.cs', 'int x = 1; /* Debugger.Launch(); */');
+  assertClean('debug-leftover', 'a.dart', 'void debugger() {}');
+  assertClean('debug-leftover', 'a.dart', 'object.debugger();');
+  assertClean('debug-leftover', 'a.ps1', 'Wait-DebuggerHelper');
+  assert.deepEqual(ruleIds('a.dart', ['final text = """', 'debugger();', '""";']), []);
+});
+
+test('lint-escape distinguishes blanket PHP suppressions from named rules', () => {
+  for (const file of ['a.php', 'a.phtml']) {
+    for (const tag of ['phpcs:disable', 'phpcs:ignore', 'phpcs:ignoreFile', '@phpstan-ignore-line',
+      '@phpstan-ignore-next-line legacy code', 'phpcs:ignore -- legacy code']) {
+      assertFlags('lint-escape', file, '$x = 1; // ' + tag);
+    }
+    assertClean('lint-escape', file, '// phpcs:disable PSR1.Files.SideEffects');
+    assertClean('lint-escape', file, '// @phpstan-ignore argument.type');
+    assertClean('lint-escape', file, '$x = "// phpcs:ignore";');
+  }
+});
+
+test('placeholder-test checks a lone unittest assertion in a test method', () => {
+  const header = '    def test_price(self):';
+  const empty = '        self.assertTrue(True)';
+  const flags = (...body) => ruleIds('test_price.py', body).includes('placeholder-test');
+  assert.ok(flags(header, empty));
+  assert.ok(flags(header, '        self.assertTrue( True )  # temporary'));
+  assert.ok(!flags(header, '        self.assertTrue(result)'));
+  assert.ok(!flags(header, empty, '        check_price()'));
+  assert.ok(!flags('    def helper(self):', empty));
+});
+
+test('lint-escape recognizes ALL in Kotlin annotation arguments', () => {
+  for (const file of ['a.kt', 'a.kts']) {
+    assertFlags('lint-escape', file, '@Suppress("ALL")');
+    assertFlags('lint-escape', file, '@file:Suppress("UNUSED", "ALL", "DEPRECATION")');
+    assertClean('lint-escape', file, '@Suppress("UNCHECKED_CAST")');
+    assertClean('lint-escape', file, '// @Suppress("ALL")');
+    assertClean('lint-escape', file, '@Suppress("UNUSED") val name = "ALL"');
+  }
+});
+
+test('disclaimer-comment leaves teaching examples alone', () => {
+  const line = '// In a real application you would check permissions.';
+  for (const folder of ['examples', 'example', 'samples', 'sample', 'demo']) {
+    assertClean('disclaimer-comment', folder + '/a.go', line);
+  }
+  assertFlags('disclaimer-comment', 'src/a.go', line);
+});
+
+test('restating-comment skips Ruby declaration docs but checks statements', () => {
+  const flags = (...body) => ruleIds('a.rb', body).includes('restating-comment');
+  assert.ok(!flags('# Create a text node', 'def create_text_node(string)'));
+  assert.ok(!flags('# Version conflict error', 'class VersionConflictError < StandardError'));
+  assert.ok(!flags('# Text tools', 'module TextTools'));
+  for (const attr of ['attr_reader', 'attr_writer', 'attr_accessor']) {
+    assert.ok(!flags('# User name', attr + ' :user_name'));
+  }
+  assert.ok(flags('# Save the user', 'user.save'));
+});
+
+test('restating-comment leaves Python Sphinx attribute documentation alone (#651)', () => {
+  const flags = (file, ...lines) => ruleIds(file, lines).includes('restating-comment');
+  assert.ok(!flags('a.py', '#: The default timeout.', 'DEFAULT_TIMEOUT = 10'));
+  assert.ok(!flags('a.py', '    #: line number color', '    line_number_color = None'));
+  assert.ok(flags('a.py', '# default timeout', 'DEFAULT_TIMEOUT = 10'));
+  assert.ok(flags('a.py', '# : default timeout', 'DEFAULT_TIMEOUT = 10'));
+  assert.ok(flags('a.rb', '#: default timeout', 'DEFAULT_TIMEOUT = 10'));
+});
+
+describe('source-code-fence', () => {
+  const rule = new Set(['source-code-fence']);
+  function findings(path, text, changed, fenceKnown = true) {
+    const markerLines = text.map((text, index) => ({ number: index + 1, text }));
+    const lines = changed ? markerLines.filter((line) => changed.includes(line.number)) : markerLines;
+    return checkFile({ path, lines, markerLines: fenceKnown ? markerLines : null, fenceKnown }, rule)
+      .map((finding) => finding.line);
+  }
+  test('flags only first and last non-blank fence lines', () => {
+    const fence = '\x60\x60\x60';
+    const source = ['', fence + 'ts', 'export const a = 1;', fence, ''];
+    assert.deepEqual(findings('a.ts', source), [2, 4]);
+    assert.deepEqual(findings('a.ts', source, [3, 4]), [4]);
+    assert.deepEqual(findings('a.py', [fence + 'python', 'total = 1']), [1]);
+    assert.deepEqual(findings('a.py', ['total = 1', fence]), [2]);
+  });
+  test('keeps Markdown examples, strings, interior fences and unknown file context quiet', () => {
+    const fence = '\x60\x60\x60';
+    assert.deepEqual(findings('README.md', [fence + 'ts', 'export const a = 1;', fence]), []);
+    assert.deepEqual(findings('a.js', ['const md = \x60', fence + 'js', 'run();', fence, '\x60;']), []);
+    assert.deepEqual(findings('a.py', ['def f():', '    """', '    ' + fence, '    f()', '    ' + fence, '    """']), []);
+    assert.deepEqual(findings('a.ts', ['const a = 1;', fence, 'const b = 2;']), []);
+    assert.deepEqual(findings('a.ts', [fence + 'ts'], undefined, false), []);
+    assert.deepEqual(findings('test/fixtures/answer.ts', [fence + 'ts', 'run();', fence]), []);
   });
 });

@@ -1,6 +1,6 @@
 // Which comment style a file uses, decided by its extension or name.
 
-const STYLE_BY_EXTENSION = {
+export const STYLE_BY_EXTENSION = {
   slash: [
     'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'java', 'kt', 'kts', 'scala',
     'go', 'rs', 'swift', 'dart', 'c', 'h', 'cc', 'cpp', 'cxx', 'hh', 'hpp', 'hxx', 'cs',
@@ -15,7 +15,7 @@ const STYLE_BY_EXTENSION = {
     'py', 'rb', 'sh', 'bash', 'zsh', 'ps1', 'psm1', 'yml', 'yaml', 'toml', 'tf', 'tfvars', 'r',
     'pl', 'pm', 'ex', 'exs', 'jl', 'dockerfile', 'containerfile', 'mk',
     'nim', 'cr', 'gd', 'fish',
-    'graphql', 'gql', 'hcl', 'cmake',
+    'graphql', 'gql', 'hcl', 'cmake', 'star',
   ],
   dash: ['sql', 'lua', 'hs'],
   text: ['md', 'mdx', 'txt'],
@@ -24,6 +24,48 @@ const STYLE_BY_EXTENSION = {
 const RUBY_FILES = [
   'Rakefile', 'Gemfile', 'Vagrantfile', 'Podfile', 'Fastfile', 'Appfile', 'Brewfile', 'Guardfile',
 ];
+
+const SHEBANG_EXTENSIONS = {
+  sh: 'sh',
+  bash: 'sh',
+  zsh: 'sh',
+  node: 'js',
+  python: 'py',
+  python3: 'py',
+  ruby: 'rb',
+  perl: 'pl',
+  fish: 'fish',
+  pwsh: 'ps1',
+};
+
+export function shebangExtension(firstLine = '') {
+  if (typeof firstLine !== 'string') return '';
+  const line = firstLine.replace(/\r$/, '');
+  if (!line.startsWith('#!')) return '';
+  const tokens = line.slice(2).trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return '';
+  let cmd = baseName(tokens[0]);
+  if (cmd === 'env') {
+    let i = 1;
+    while (i < tokens.length && (tokens[i].startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i]))) {
+      i += 1;
+    }
+    if (i >= tokens.length) return '';
+    cmd = baseName(tokens[i]);
+  }
+  const lower = cmd.toLowerCase();
+  if (Object.hasOwn(SHEBANG_EXTENSIONS, lower)) {
+    return SHEBANG_EXTENSIONS[lower];
+  }
+  if (/^python3\.\d+$/.test(lower)) {
+    return 'py';
+  }
+  return '';
+}
+
+export function isExtensionlessPath(path) {
+  return getExtension(path) === '' && getLanguage(path) === null;
+}
 
 function baseName(path) {
   return path.split('/').pop();
@@ -35,7 +77,7 @@ export function getExtension(path) {
   return dot === -1 ? '' : name.slice(dot + 1).toLowerCase();
 }
 
-export function getRuleExtension(path) {
+export function getRuleExtension(path, firstLine = '') {
   const name = baseName(path);
   const extension = getExtension(path);
   if (name === 'GNUmakefile' || name === 'Makefile' || name === 'makefile') {
@@ -47,18 +89,46 @@ export function getRuleExtension(path) {
   if (name === 'CMakeLists.txt') {
     return 'cmake';
   }
+  if (name === 'BUILD' || name === 'WORKSPACE' || extension === 'bazel' || extension === 'bzl') {
+    return 'star';
+  }
   if (RUBY_FILES.includes(name) || ['rake', 'gemspec', 'ru'].includes(extension)) {
     return 'rb';
   }
-  return extension === 'phtml' ? 'php' : extension;
+  if (extension === 'pyw' || extension === 'pyi') {
+    return 'py';
+  }
+  if (['ipp', 'tpp', 'inl', 'cppm', 'ixx', 'c++', 'h++', 'ino'].includes(extension)) {
+    return 'cpp';
+  }
+  if (extension === 'csx') {
+    return 'cs';
+  }
+  if (extension === 'psd1') {
+    return 'ps1';
+  }
+  if (extension === 'markdown') {
+    return 'md';
+  }
+  if (['ksh', 'bashrc', 'zshrc', 'zshenv'].includes(extension)) {
+    return 'sh';
+  }
+  if (extension === 'phtml') {
+    return 'php';
+  }
+  return extension || shebangExtension(firstLine);
 }
 
-export function getLanguage(path) {
+export function isBladeFile(path) {
+  return baseName(path).toLowerCase().endsWith('.blade.php');
+}
+
+export function getLanguage(path, firstLine = '') {
   const name = baseName(path);
   if (/^(?:Dockerfile|Containerfile)(?:\.|$)/.test(name)) {
     return { style: 'hash' };
   }
-  const extension = getRuleExtension(path);
+  const extension = getRuleExtension(path, firstLine);
   for (const style of Object.keys(STYLE_BY_EXTENSION)) {
     if (STYLE_BY_EXTENSION[style].includes(extension)) {
       return { style };
@@ -74,7 +144,10 @@ export function isTestFile(path) {
   if (name.includes('.test.') || name.includes('.spec.') || name.includes('.test-d.') || name.includes('.spec-d.')) {
     return true;
   }
-  if (/_test\.(?:go|py)$/.test(name) || /^test_.*\.py$/.test(name) || /_spec\.rb$/.test(name)) {
+  if (/_test\.(?:go|py|dart|c|cc|cpp|ts|js|exs)$/.test(name) || /^test_.*\.py$/.test(name) || /_spec\.rb$/.test(name)) {
+    return true;
+  }
+  if (/_unittest\.(?:c|cc|cpp)$/.test(name) || /\.Tests\.ps1$/i.test(name)) {
     return true;
   }
   // pytest keeps `tests.py`, `conftest.py` and `order_tests.py` beside the code, and Cypress keeps

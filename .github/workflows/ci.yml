@@ -21,6 +21,15 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: node --test
 
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test
+
   self-check:
     runs-on: ubuntu-latest
     permissions:
@@ -33,3 +42,34 @@ jobs:
       - uses: ./
         with:
           max-score: 0
+
+  # The merge commit of a pull request has the base branch as its first parent, so two commits
+  # are enough for both jobs below.
+  changelog:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node .github/scripts/check-changelog.js
+        env:
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          LOGIN: ${{ github.event.pull_request.user.login }}
+
+  # Warns when a full scan gets much slower. It does not fail the pull request.
+  speed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node .github/scripts/speed.js HEAD^1

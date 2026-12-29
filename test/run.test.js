@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, appendFileSync, mkdirSync, symlinkSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, symlinkSync, chmodSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { makePathFilter, runCheck } from '../src/run.js';
-import { git as runGit, SlopCheckError } from '../src/git.js';
+import { git as runGit, readFilesAtRevision, SlopCheckError } from '../src/git.js';
 import { formatJson, formatText } from '../src/report.js';
 import { initRepo, makeTempDir } from './helpers.js';
 
@@ -19,6 +20,36 @@ test('a wildcard --path does not backtrack on a long path', (t) => {
   const filter = makePathFilter(dir, dir, ['**/**/**/**/x.js']);
   const long = `${'a/'.repeat(25)}y.js`;
   assert.equal(filter(long), false);
+});
+
+test('notebook cell magics select their own language and preserve Python line magics', (t) => {
+  const dir = makeRepo(t);
+  const cells = [
+    { cell_type: 'code', source: '%%javascript\n// Let me check this\n' },
+    { cell_type: 'code', source: '%%js\n// Let me check this\n' },
+    { cell_type: 'code', source: '%%sql\n-- Let me check this\n' },
+    { cell_type: 'code', source: '%%writefile notes.md\n# Project notes\n' },
+    { cell_type: 'code', source: '%%time\n# Let me check this\n' },
+    { cell_type: 'code', source: '%%capture\n# Let me check this\n' },
+    { cell_type: 'code', source: '%%bash\n# Let me check this\n' },
+    { cell_type: 'code', source: '%%ruby\n# Let me check this\n' },
+    { cell_type: 'code', source: '%%perl\n# Let me check this\n' },
+  ];
+  commitFile(dir, 'magics.ipynb', JSON.stringify({ cells }));
+  const result = runCheck({ cwd: dir, mode: 'all', paths: ['magics.ipynb'], notebooks: true });
+  assert.deepEqual(result.findings.map(({ cell }) => cell), [1, 2, 3, 5, 6, 7, 8, 9]);
+});
+
+test('Python cell magics are checked, and a %%writefile cell of a test notebook is test code', (t) => {
+  const dir = makeRepo(t);
+  const cells = ['%%timeit -n 10', '%%prun', '%%python3', '%%writefile -a "app.py"', '%%html'].map((magic) => (
+    { cell_type: 'code', source: `${magic}\nbreakpoint()\n` }
+  ));
+  commitFile(dir, 'magics.ipynb', JSON.stringify({ cells }));
+  mkdirSync(join(dir, 'tests'));
+  commitFile(dir, 'tests/magics.ipynb', JSON.stringify({ cells }));
+  const result = runCheck({ cwd: dir, mode: 'all', notebooks: true });
+  assert.deepEqual(result.findings.map(({ file, cell }) => [file, cell]), [1, 2, 3, 4].map((cell) => ['magics.ipynb', cell]));
 });
 
 function makeRepo(t) {
@@ -175,6 +206,36 @@ test('all mode checks notebook code cells and reports one-based cell/line locati
   assert.match(text, /cell 2, line 3 {2}empty-catch/);
   assert.match(text, /cell 3, line 3 {2}empty-catch/);
   assert.match(text, /cell 3, line 5 {2}debug-leftover/);
+});
+
+test('notebooks use the comment syntax of C#, F#, PowerShell and C++ kernels (#713)', (t) => {
+  const dir = makeRepo(t);
+  const kernels = {
+    cs: 'C#', fs: 'F#', ps: 'PowerShell', cpp: 'C++',
+    cpp11: 'C++11', cpp14: 'C++14', cpp17: 'C++17', cpp20: 'C++20',
+  };
+  for (const [name, language] of Object.entries({ ...kernels, unknown: 'C++unknown' })) {
+    const source = language === 'PowerShell' ? '# Let me check this' : '// Let me check this';
+    writeFileSync(join(dir, `${name}.ipynb`), JSON.stringify({
+      metadata: { kernelspec: { language } },
+      cells: [{ cell_type: 'code', source }],
+    }));
+  }
+  git(dir, 'add', '.');
+  const result = runCheck({ cwd: dir, mode: 'all', notebooks: true });
+  const expected = Object.keys(kernels).map(name => `${name}.ipynb`);
+  assert.deepEqual(result.findings.map(f => f.file).sort(), expected.sort());
+  assert.deepEqual(result.notebookWarnings, ['unknown.ipynb: notebook language is not supported']);
+});
+
+test('the kernel sets the comment syntax but the notebook name still marks test code', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'Dockerfile.test.ipynb', JSON.stringify({
+    metadata: { language_info: { name: 'C#' } },
+    cells: [{ cell_type: 'code', source: '// Let me check this\nConsole.WriteLine("here");' }],
+  }));
+  const result = runCheck({ cwd: dir, mode: 'all', notebooks: true });
+  assert.deepEqual(ruleIds(result), ['narration-comment']);
 });
 
 test('staged notebooks read the index, not the worktree, and keep original path configuration', (t) => {
@@ -389,6 +450,27 @@ test('diff modes read heredoc openers on unchanged lines', (t) => {
   }
 });
 
+test('diff modes read multi-line string openers on unchanged lines', (t) => {
+  const dir = makeRepo(t);
+  const files = [
+    ['notes.dart', "var s = '''", "''';", '//'],
+    ['notes.cpp', 'auto s = R"(', ')";', '//'],
+    ['notes.php', '<?php $s = <<<TEXT', 'TEXT;', '//'],
+    ['notes.ex', 's = """', '"""', '#'],
+  ];
+  for (const [path, open, close] of files) {
+    commitFile(dir, path, `${open}\nWelcome\n${close}\n`);
+  }
+  for (const [path, open, close, marker] of files) {
+    writeFileSync(join(dir, path), `${open}\n${marker} Let me add this for you\n${close}\n`);
+    git(dir, 'add', path);
+  }
+
+  const result = runCheck({ cwd: dir, mode: 'staged' });
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.addedLines, 4);
+});
+
 // A root user can read any file, so the test cannot make one unreadable there.
 const canDenyRead = process.platform !== 'win32' && process.getuid?.() !== 0;
 
@@ -511,7 +593,7 @@ test('all mode skips tracked directories such as submodules or symlinks', (t) =>
   assert.doesNotThrow(() => runCheck({ cwd: dir, mode: 'all' }));
 });
 
-test('a new file with a tab in its name keeps its path in branch mode', (t) => {
+test('a new file with a tab in its name keeps its path in branch mode', { skip: process.platform === 'win32' }, (t) => {
   const dir = makeRepo(t);
   git(dir, 'checkout', '-q', '-b', 'feature');
   commitFile(dir, 'a\tb.js', 'debugger;\n');
@@ -526,6 +608,28 @@ test('renamed files are not treated as new even when diff.renames is off', (t) =
   git(dir, 'mv', 'old.js', 'new.js');
   git(dir, 'commit', '-q', '-m', 'refactor: rename');
   assert.deepEqual(runCheck({ cwd: dir, mode: 'branch' }).findings, []);
+});
+
+test('a low diff.renameLimit does not make moved files and notebooks count as new', (t) => {
+  const dir = makeRepo(t);
+  const kept = Array.from({ length: 20 }, (_, i) => `const value${i} = ${i};`);
+  const text = {
+    js: (...lines) => ['debugger;', ...kept, ...lines, ''].join('\n'),
+    ipynb: (...lines) => JSON.stringify({ cells: ['print("here")', ...kept, ...lines].map((source) => ({ cell_type: 'code', source })) }, null, 1),
+  };
+  const moves = [['a.js', 'c.js'], ['b.js', 'd.js'], ['a.ipynb', 'c.ipynb'], ['b.ipynb', 'd.ipynb']];
+  for (const [from] of moves) {
+    commitFile(dir, from, text[from.split('.')[1]](`from = "${from}"`));
+  }
+  git(dir, 'config', 'diff.renameLimit', '1');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  for (const [from, to] of moves) {
+    git(dir, 'mv', from, to);
+    writeFileSync(join(dir, to), text[to.split('.')[1]](`from = "${from}"`, 'last = 1'));
+  }
+  git(dir, 'commit', '-q', '-a', '-m', 'refactor: move');
+  const result = runCheck({ cwd: dir, mode: 'branch', ref: 'main', notebooks: true });
+  assert.deepEqual([result.findings, result.addedLines], [[], 4]);
 });
 
 test('branch mode explains when the branch and base have no common history', (t) => {
@@ -853,6 +957,18 @@ test('stdin --path resolves against the repository root from a subfolder', (t) =
   assert.deepEqual(result.findings.map((f) => [f.rule, f.file, f.line]), [['debug-leftover', 'packages/api/src/a.js', 1]]);
 });
 
+test('--path works from a folder written in another letter case', (t) => {
+  const dir = makeRepo(t);
+  mkdirSync(join(dir, 'src'));
+  commitFile(dir, 'src/a.js', 'debugger;\n');
+  const cwd = join(dir, 'SRC');
+  if (!existsSync(cwd)) {
+    t.skip('this disk tells letter case apart');
+    return;
+  }
+  assert.equal(runCheck({ cwd, mode: 'all', paths: ['a.js'] }).files, 1);
+});
+
 test('stdin --path matches an absolute diff filename', (t) => {
   const dir = makeTempDir(t, 'slop-check-stdin-abs-');
   const file = join(dir, 'src/a.js');
@@ -1111,10 +1227,10 @@ test('a block marker on an unchanged line skips an added line in a language with
 
 test('a marker does not change how other rules read comments in a language without string tracking (#49)', (t) => {
   const dir = makeRepo(t);
-  commitFile(dir, 'a.dart', '/*\nnotes\n*/\nclass A {}\n');
+  commitFile(dir, 'a.c', '/*\nnotes\n*/\nint a;\n');
   git(dir, 'checkout', '-q', '-b', 'feature');
-  writeFileSync(join(dir, 'a.dart'), '/*\nnotes\ndebugger;\n*/\nclass A {}\n');
-  git(dir, 'add', 'a.dart');
+  writeFileSync(join(dir, 'a.c'), '/*\nnotes\ndebugger;\n*/\nint a;\n');
+  git(dir, 'add', 'a.c');
 
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'branch' })), ['debug-leftover']);
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), ['debug-leftover']);
@@ -1150,6 +1266,261 @@ test('a file skipped by slop-check-ignore-file is counted as skipped, not as che
   assert.equal(result.addedLines, 0);
 });
 
+test('the report counts findings hidden by line, next-line and block markers (#476)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(
+    dir,
+    'app.js',
+    [
+      'debugger; // slop-check-ignore',
+      '// slop-check-ignore-next-line',
+      'try { save(); } catch (e) {}',
+      '// slop-check-ignore-start',
+      'const key = "YOUR_API_KEY";',
+      '// slop-check-ignore-end',
+      'save();',
+    ].join('\n') + '\n',
+  );
+
+  const result = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.suppressed, 3);
+  assert.equal(result.suppressedFiles, 0);
+  assert.equal(result.score, 0);
+  assert.equal(result.label, 'Hand-written');
+});
+
+test('staged changes report the findings two markers hid (#476)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'app.js'), 'debugger; // slop-check-ignore\ndebugger; // slop-check-ignore\n');
+  git(dir, 'add', 'app.js');
+
+  const result = runCheck({ cwd: dir, mode: 'staged' });
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.files, 1);
+  assert.equal(result.addedLines, 2);
+  assert.equal(result.suppressed, 2);
+  assert.equal(result.suppressedFiles, 0);
+  assert.equal(result.score, 0);
+});
+
+test('a marker in a stdin diff counts the finding it hid (#476)', (t) => {
+  const dir = makeTempDir(t, 'slop-check-stdin-');
+  const diffText = '--- a/app.js\n+++ b/app.js\n@@ -0,0 +1,2 @@\n+debugger; // slop-check-ignore\n+debugger; // slop-check-ignore\n';
+  const result = runCheck({ cwd: dir, mode: 'stdin', diffText });
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.suppressed, 2);
+  assert.equal(result.suppressedFiles, 0);
+
+  const skipped = '--- a/skipped.js\n+++ b/skipped.js\n@@ -0,0 +1,2 @@\n+// slop-check-ignore-file\n+debugger;\n';
+  const skippedResult = runCheck({ cwd: dir, mode: 'stdin', diffText: skipped });
+  assert.equal(skippedResult.suppressedFiles, 1);
+  assert.equal(skippedResult.suppressed, 0);
+});
+
+test('a file marker with rule ids counts the findings it hides (#476)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(
+    dir,
+    'app.js',
+    [
+      '// slop-check-ignore-file empty-catch',
+      'try { save(); } catch (e) {}',
+      'debugger;',
+    ].join('\n') + '\n',
+  );
+
+  const result = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(result.findings.map((f) => [f.rule, f.line]), [['debug-leftover', 3]]);
+  assert.equal(result.suppressed, 1);
+  assert.equal(result.suppressedFiles, 0);
+});
+
+test('a file marker with rule ids on an unchanged line counts the findings it hid (#476)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'fixture.js', '// slop-check-ignore-file empty-catch, debug-leftover\nconst a = 1;\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(
+    join(dir, 'fixture.js'),
+    '// slop-check-ignore-file empty-catch, debug-leftover\nconst a = 1;\ndebugger;\nconst k = "YOUR_API_KEY";\n',
+  );
+  git(dir, 'add', 'fixture.js');
+
+  const result = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(result.findings.map((f) => [f.rule, f.line]), [['placeholder-value', 4]]);
+  assert.equal(result.suppressed, 1);
+});
+
+test('a whole-file marker counts the file it skipped, and a marker that hides nothing adds 0 (#476)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'skipped.js', '// slop-check-ignore-file\ndebugger;\n');
+  commitFile(dir, 'real.js', 'debugger;\n');
+  commitFile(dir, 'quiet.js', 'save(); // slop-check-ignore\n');
+  commitFile(dir, 'quiet-rule.js', 'save(); // slop-check-ignore empty-catch\n');
+
+  const result = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(result.findings.map((f) => [f.rule, f.file]), [['debug-leftover', 'real.js']]);
+  assert.equal(result.suppressed, 0);
+  assert.equal(result.suppressedFiles, 1);
+  assert.equal(result.ignoredFiles, 1);
+});
+
+test('a marker on an unchanged line counts the finding it hid on an added line (#476)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'app.js', '// slop-check-ignore-next-line\nconst a = 1;\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'app.js'), '// slop-check-ignore-next-line\ndebugger;\n');
+  git(dir, 'add', 'app.js');
+
+  const result = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.suppressed, 1);
+});
+
+test('a block marker on unchanged lines counts the finding it hid on an added line (#476)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'app.js', '// slop-check-ignore-start\nconst a = 1;\n// slop-check-ignore-end\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'app.js'), '// slop-check-ignore-start\ndebugger;\n// slop-check-ignore-end\n');
+  git(dir, 'add', 'app.js');
+
+  const result = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.suppressed, 1);
+});
+
+test('a rule-id marker counts a finding that only appears without the comment (#476)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'app.js', 'debugger; // slop-check-ignore debug-leftover\n');
+
+  const result = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.suppressed, 1);
+});
+
+test('a marker that names another rule hides nothing (#476)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'app.js', 'try { save(); } catch (e) {} // slop-check-ignore debug-leftover\n');
+
+  const result = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(result.findings.map((f) => f.rule), ['empty-catch']);
+  assert.equal(result.suppressed, 0);
+});
+
+test('a marker in a commit message counts the finding it hid (#476)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'a.js', 'const a = 1;\n', 'feat: delve into details slop-check-ignore');
+
+  const result = runCheck({ cwd: dir, mode: 'branch' });
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.suppressed, 1);
+});
+
+test('notebook markers count hidden findings and skipped files (#476)', (t) => {
+  const dir = makeRepo(t);
+  const code = 'try:\n    load()\nexcept:\n    pass\nprint("here")';
+  const notebook = (marker) => JSON.stringify({
+    cells: [{ cell_type: 'code', source: code }, { cell_type: 'code', source: marker }],
+  });
+  commitFile(dir, 'a.ipynb', notebook('# slop-check-ignore-file empty-catch'));
+  const partial = runCheck({ cwd: dir, mode: 'all', paths: ['a.ipynb'], notebooks: true });
+  assert.deepEqual(partial.findings.map((f) => f.rule), ['debug-leftover']);
+  assert.equal(partial.suppressed, 1);
+  assert.equal(partial.suppressedFiles, 0);
+
+  commitFile(dir, 'a.ipynb', notebook('# slop-check-ignore-file'));
+  const skipped = runCheck({ cwd: dir, mode: 'all', paths: ['a.ipynb'], notebooks: true });
+  assert.equal(skipped.suppressedFiles, 1);
+  assert.equal(skipped.suppressed, 0);
+});
+
+
+// A `git` that notes each call and then runs the real one.
+function countGitCalls(t, run) {
+  const folder = makeTempDir(t, 'slop-check-git-');
+  const log = join(folder, 'calls.txt');
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(folder, 'git'), `#!/bin/sh\necho call >> "${log}"\nexec "${real}" "$@"\n`);
+  chmodSync(join(folder, 'git'), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${folder}:${path}`;
+  try {
+    run();
+  } finally {
+    process.env.PATH = path;
+  }
+  return readFileSync(log, 'utf8').trim().split('\n').length;
+}
+
+test('the number of git calls does not grow with the number of files (#465)', { skip: process.platform === 'win32' }, (t) => {
+  const callsFor = (count) => {
+    const dir = makeRepo(t);
+    git(dir, 'checkout', '-q', '-b', 'feature');
+    for (let i = 0; i < count; i += 1) {
+      writeFileSync(join(dir, `f${i}.js`), 'try {\n  run();\n} catch (e) {}\n');
+      writeFileSync(join(dir, `n${i}.ipynb`), JSON.stringify({ cells: [{ cell_type: 'code', source: 'x = 1' }] }));
+    }
+    git(dir, 'add', '.');
+    const staged = countGitCalls(t, () => {
+      assert.equal(runCheck({ cwd: dir, mode: 'staged', notebooks: true }).findings.length, count);
+    });
+    git(dir, 'commit', '-q', '-m', 'feat: add files');
+    const range = countGitCalls(t, () => {
+      assert.equal(runCheck({ cwd: dir, mode: 'branch', ref: 'main..feature', notebooks: true }).findings.length, count);
+    });
+    return { staged, range };
+  };
+  assert.deepEqual(callsFor(12), callsFor(2));
+});
+
+test('staged copies are read right for odd names, deleted, binary, large and empty files (#465)', (t) => {
+  const dir = makeRepo(t);
+  const slop = 'const s = `\n// your code here\n`;\n// your code here\n';
+  const names = ['a b.js', 'caf\u00e9.js', 'blob 12.js', 'empty.js', 'last.js'];
+  if (process.platform !== 'win32') names.push('line\nbreak.js');
+  for (const name of names) writeFileSync(join(dir, name), 'const a = 1;\n');
+  writeFileSync(join(dir, 'gone.js'), 'const a = 1;\n');
+  writeFileSync(join(dir, 'large.js'), 'const a = 1;\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'feat: base');
+  for (const name of names) writeFileSync(join(dir, name), name === 'empty.js' ? '' : slop);
+  writeFileSync(join(dir, 'binary.js'), 'a\0b\n');
+  writeFileSync(join(dir, 'large.js'), `${slop}${'// text\n'.repeat(140000)}`);
+  git(dir, 'rm', '-q', '--cached', 'gone.js');
+  git(dir, 'add', ...names, 'binary.js', 'large.js');
+  const files = readFilesAtRevision(dir, ':0', [...names, 'gone.js', 'binary.js', 'large.js']);
+  assert.deepEqual([...files.keys()], names);
+  for (const name of names) {
+    assert.equal(files.get(name).map((line) => line.text).join('\n'), readFileSync(join(dir, name), 'utf8'), name);
+  }
+  const found = runCheck({ cwd: dir, mode: 'staged' }).findings.filter((finding) => finding.file === 'a b.js');
+  assert.deepEqual(found.map((finding) => finding.line), [4]);
+});
+
+test('only what the caller reads from each file is kept (#465)', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, 'a.js'), 'one\ntwo\n');
+  writeFileSync(join(dir, 'b.js'), 'three\n');
+  git(dir, 'add', '.');
+  const files = readFilesAtRevision(dir, ':0', ['a.js', 'b.js'], { read: (path, lines) => `${path} ${lines[0].text}` });
+  assert.deepEqual([...files], [['a.js', 'a.js one'], ['b.js', 'b.js three']]);
+});
+
+test('files of a revision are read in several calls when they are large (#465)', (t) => {
+  const dir = makeRepo(t);
+  const names = Array.from({ length: 70 }, (_, index) => `big${index}.js`);
+  for (const [index, name] of names.entries()) writeFileSync(join(dir, name), `// ${index}\n${'x'.repeat(1000000)}\n`);
+  git(dir, 'add', '.');
+  const files = readFilesAtRevision(dir, ':0', names);
+  assert.deepEqual(names.map((name) => files.get(name)[0].text), names.map((name, index) => `// ${index}`));
+});
 
 test('over-size files are counted when skipped in --all and untracked scans', (t) => {
   const dir = makeRepo(t);
@@ -1625,4 +1996,145 @@ test('stdin treats only contiguous delimiters at line one as Astro frontmatter',
   assert.deepEqual(scan(`@@ -9,0 +10,3 @@\n${content}`).findings, []);
   assert.deepEqual(scan(`@@ -0,0 +1,1 @@\n+---\n@@ -9,0 +11,2 @@\n+const user: any = 1;\n+---\n`).findings, []);
   assert.deepEqual(scan(`@@ -0,0 +1,3 @@\n${content}`).findings.map(f => [f.rule, f.line]), [['type-escape', 2]]);
+});
+
+test('config "base" sets the default branch-mode base, falls back to origin/<base>, and yields to CLI ref (#758)', (t) => {
+  const dir = makeRepo(t);
+  git(dir, 'checkout', '-q', '-b', 'develop');
+  commitFile(dir, 'team.js', 'try {\n  run();\n} catch (err) {\n}\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, '.slopcheckrc.json', JSON.stringify({ base: 'develop' }));
+  commitFile(dir, 'b.js', 'export const ok = 1;\n');
+
+  const fromConfig = runCheck({ cwd: dir, mode: 'branch', committedOnly: true });
+  assert.equal(fromConfig.base, 'develop');
+  assert.deepEqual(fromConfig.findings, []);
+
+  const fromCli = runCheck({ cwd: dir, mode: 'branch', ref: 'main', committedOnly: true });
+  assert.equal(fromCli.base, 'main');
+  assert.ok(fromCli.findings.some((f) => f.file === 'team.js' && f.rule === 'empty-catch'));
+
+  const developSha = git(dir, 'rev-parse', 'develop').trim();
+  git(dir, 'update-ref', 'refs/remotes/origin/develop', developSha);
+  git(dir, 'branch', '-D', 'develop');
+  const fromOrigin = runCheck({ cwd: dir, mode: 'branch', committedOnly: true });
+  assert.equal(fromOrigin.base, 'origin/develop');
+  assert.deepEqual(fromOrigin.findings, []);
+
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({ base: 'does-not-exist' }));
+  assert.throws(() => runCheck({ cwd: dir, mode: 'branch', committedOnly: true }), SlopCheckError);
+});
+
+test('customRules flag matching lines and respect in, files, ignore markers, overrides and failOn (#284)', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({
+    customRules: [
+      { id: 'no-fixme', pattern: 'FIXME', message: 'FIXME left' },
+      { id: 'banned-call', pattern: '\\blegacyCall\\(', message: 'Do not call legacyCall', weight: 'high', files: ['src/**'], in: 'code' },
+      { id: 'todo-comment', pattern: '\\bXXX-REMOVE\\b', message: 'Remove marker comment', weight: 'low', in: 'comment' },
+      { id: 'wip-commit', pattern: '\\bWIP\\b', message: 'Squash WIP commits', weight: 'medium', in: 'commit' },
+    ],
+    overrides: [
+      { files: ['src/warn/**'], rules: { 'no-fixme': 'warn' } },
+      { files: ['src/skip/**'], rules: { 'no-fixme': 'off' } },
+    ],
+  }));
+  mkdirSync(join(dir, 'src', 'warn'), { recursive: true });
+  mkdirSync(join(dir, 'src', 'skip'), { recursive: true });
+  mkdirSync(join(dir, 'docs'), { recursive: true });
+
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'fx.js', '// FIXME later\n// FIXME hidden // slop-check-ignore no-fixme\n', 'feat: WIP add fx');
+  commitFile(dir, 'src/app.js', 'legacyCall();\nconst x = "XXX-REMOVE"; // legacyCall()\n// XXX-REMOVE\n');
+  commitFile(dir, 'src/warn/a.js', '// FIXME warned\n');
+  commitFile(dir, 'src/skip/a.js', '// FIXME skipped\n');
+  commitFile(dir, 'docs/notes.md', 'legacyCall() and XXX-REMOVE\n');
+
+  const result = runCheck({ cwd: dir, mode: 'branch', committedOnly: true });
+  const got = result.findings.map(({ rule, file, commit, line, level }) => ({ rule, file, commit, line, level }));
+  assert.deepEqual(got, [
+    { rule: 'no-fixme', file: 'fx.js', commit: undefined, line: 1, level: undefined },
+    { rule: 'banned-call', file: 'src/app.js', commit: undefined, line: 1, level: undefined },
+    { rule: 'todo-comment', file: 'src/app.js', commit: undefined, line: 3, level: undefined },
+    { rule: 'no-fixme', file: 'src/warn/a.js', commit: undefined, line: 1, level: 'warn' },
+    { rule: 'wip-commit', file: undefined, commit: result.findings[4].commit, line: undefined, level: undefined },
+  ]);
+  assert.equal(result.suppressed, 1);
+
+  const unused = runCheck({ cwd: dir, mode: 'all', reportUnusedIgnores: true });
+  assert.deepEqual(unused.unusedIgnores, []);
+});
+
+test('customRules integrate with CLI, all report formats and exit 2 on slow nested-repeat patterns (#284)', (t) => {
+  const bin = join(fileURLToPath(new URL('..', import.meta.url)), 'bin', 'slop-check.js');
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({
+    customRules: [{ id: 'no-fixme', pattern: 'FIXME', message: 'FIXME left' }],
+  }));
+  writeFileSync(join(dir, 'fx.js'), '// FIXME later\n');
+  git(dir, 'add', '.');
+
+  const runCli = (...args) => execFileSync(process.execPath, [bin, ...args], {
+    cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  const text = runCli('--staged', '--path', 'fx.js');
+  assert.match(text, /no-fixme\s+FIXME left/);
+  const json = JSON.parse(runCli('--staged', '--path', 'fx.js', '--json'));
+  assert.equal(json.findings[0].rule, 'no-fixme');
+  assert.equal(json.findings[0].severity, 'medium');
+  assert.equal(JSON.parse(runCli('--staged', '--path', 'fx.js', '--format', 'gitlab'))[0].check_name, 'no-fixme');
+  const sarif = JSON.parse(runCli('--staged', '--path', 'fx.js', '--format', 'sarif'));
+  assert.equal(sarif.runs[0].results[0].ruleId, 'no-fixme');
+  assert.equal(sarif.runs[0].tool.driver.rules[0].helpUri, undefined);
+  assert.match(runCli('--staged', '--path', 'fx.js', '--format', 'markdown'), /`no-fixme`/);
+  assert.match(runCli('--staged', '--path', 'fx.js', '--format', 'junit'), /type="no-fixme"/);
+  assert.match(runCli('--staged', '--path', 'fx.js', '--format', 'github'), /title=no-fixme::FIXME left$/m);
+  assert.match(runCli('--list-rules'), /no-fixme\s+medium\s+on\s+FIXME left/);
+  assert.match(runCli('--print-config', 'fx.js'), /on\s+no-fixme\s+customRules of \.slopcheckrc\.json/);
+  assert.equal(JSON.parse(runCli('--staged', '--rule', 'no-fixme', '--json')).findings[0].rule, 'no-fixme');
+
+  // Slow nested-repeat pattern on a long line must fail fast with exit 2 instead of stalling.
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({
+    customRules: [{ id: 'slow-rule', pattern: '(a+)+$', message: 'Slow' }],
+  }));
+  writeFileSync(join(dir, 'fx.js'), `${'a'.repeat(100)}!\n`);
+  const start = performance.now();
+  assert.throws(
+    () => execFileSync(process.execPath, [bin, '--all', '--path', 'fx.js'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
+    (err) => err.status === 2 && /nested repeats/.test(err.stderr),
+  );
+  assert.ok(performance.now() - start < 2000);
+});
+
+test('a slow custom pattern without nested repeats stops with exit 2 (#284)', (t) => {
+  const dir = makeRepo(t);
+  writeFileSync(join(dir, 'fx.js'), `${'a'.repeat(200)}!\n`);
+  git(dir, 'add', '.');
+  const check = (pattern) => {
+    writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({
+      customRules: [{ id: 'my-rule', pattern, message: 'Found' }],
+    }));
+    return runCheck({ cwd: dir, mode: 'all' }).findings.filter((finding) => finding.file === 'fx.js');
+  };
+  for (const pattern of ['(a|a)+$', '(aa?)+$', 'a*a*a*a*a*a*$', '(a|a)'.repeat(40) + 'b']) {
+    assert.throws(() => check(pattern), (error) => error instanceof SlopCheckError
+      && /custom rule "my-rule" is too slow on a line of fx\.js/.test(error.message), pattern);
+  }
+  assert.equal(check('(?:b|a)+!').length, 1);
+});
+
+test('customRules match the path of a notebook and any lowercase id (#284)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, '.slopcheckrc.json', JSON.stringify({
+    customRules: [{ id: 'constructor', pattern: 'FIXME', message: 'Found', files: ['nb/*.ipynb'] }],
+  }));
+  mkdirSync(join(dir, 'nb'));
+  commitFile(dir, 'nb/a.ipynb', JSON.stringify({ cells: [{ cell_type: 'code', source: 'x = 1  # FIXME' }] }));
+  commitFile(dir, 'a.py', 'x = 1  # FIXME\n');
+  const { findings } = runCheck({ cwd: dir, mode: 'all', notebooks: true });
+  assert.deepEqual(findings.map(({ rule, file }) => [rule, file]), [['constructor', 'nb/a.ipynb']]);
+  const bin = join(fileURLToPath(new URL('..', import.meta.url)), 'bin', 'slop-check.js');
+  const shown = execFileSync(process.execPath, [bin, '--print-config', 'nb/a.ipynb'], { cwd: dir, encoding: 'utf8' });
+  assert.match(shown, /^on\s+constructor\s+customRules of \.slopcheckrc\.json$/m);
 });

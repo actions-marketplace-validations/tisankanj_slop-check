@@ -4,10 +4,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, constants, lstatSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path';
-import { loadConfig } from './config.js';
-import { commitExists, findRepoRoot, headContains, isShallowRepository, SlopCheckError } from './git.js';
+import { CONFIG_FILE, customRulesOf, enabledRules, loadConfig, loadConfigFile, warnRules } from './config.js';
+import { checkPullRequestText } from './check.js';
+import { changedPaths, commitExists, findBaseFromSha, findRepoRoot, git, headContains, isShallowRepository, SlopCheckError } from './git.js';
 import { codeFence, countSeverities, docsUrl, escapeMessage, formatAnnotations, formatMarkdown, formatSarif, formatText } from './report.js';
-import { runCheck } from './run.js';
+import { runCheck, tagWarnings } from './run.js';
+import { scoreFindings } from './score.js';
+
+// Windows can write one folder in two ways, such as `RUNNER~1`, and only the native call gives one.
+const realPathOf = realpathSync.native;
 
 const MARKER = '<!-- slop-check -->';
 const ZERO_SHA = '0'.repeat(40);
@@ -38,6 +43,7 @@ function parseScopeInput(raw) {
 function readInputs(env) {
   const comment = (env.INPUT_COMMENT || '').trim().toLowerCase();
   const maxScoreText = (env['INPUT_MAX-SCORE'] || '').trim();
+  const pullRequestText = (env['INPUT_PULL-REQUEST-TEXT'] || '').trim().toLowerCase();
   return {
     // Number('0x1e') is 30 and Number('1e1') is 10, so only digits count. An
     // empty input leaves the choice of limit to the project configuration.
@@ -45,8 +51,10 @@ function readInputs(env) {
     failOn: (env['INPUT_FAIL-ON'] || '').trim().toLowerCase() || null,
     comment: comment === 'on-findings' ? comment : parseBooleanInput(comment),
     annotations: parseBooleanInput(env.INPUT_ANNOTATIONS),
+    pullRequestText: pullRequestText === '' ? false : parseBooleanInput(pullRequestText),
     workingDirectory: (env['INPUT_WORKING-DIRECTORY'] || '').trim(),
     baseline: (env.INPUT_BASELINE || '').trim(),
+    config: (env.INPUT_CONFIG || '').trim(),
     sarifFile: (env['INPUT_SARIF-FILE'] || '').trim(),
     paths: (env.INPUT_PATHS || '')
       .split(/[\n,]/)
@@ -88,6 +96,7 @@ function requirePullRequestHead(eventName, event, root) {
     'under pull_request_target, HEAD is not the pull request head commit or a merge that contains it, '
     + 'so the pull request would not be checked. '
     + 'Give actions/checkout ref: ${{ github.event.pull_request.head.sha }} and fetch-depth: 0. '
+    + 'For a fork, actions/checkout v7 also needs allow-unsafe-pr-checkout: true, and then no other step may run its code. '
     + 'slop-check only reads files and never runs the pull request code.',
   );
 }
@@ -97,6 +106,13 @@ function validDefaultBranch(event) {
   return typeof defaultBranch === 'string' && defaultBranch.length > 0 && !defaultBranch.startsWith('-')
     ? defaultBranch
     : null;
+}
+
+function isDefaultBranchPush(eventName, event) {
+  const defaultBranch = validDefaultBranch(event);
+  return eventName === 'push'
+    && defaultBranch !== null
+    && event.ref === `refs/heads/${defaultBranch}`;
 }
 
 function isNonDefaultBranchPush(eventName, event) {
@@ -145,17 +161,30 @@ function pickBase(eventName, event, root) {
   if (event.merge_group?.base_sha) {
     return { baseSha: event.merge_group.base_sha };
   }
-  if (eventName === 'push' && event.before && event.before !== ZERO_SHA) {
-    if (commitExists(root, event.before)) {
-      return { baseSha: event.before };
-    }
-    // The commit is missing. In a shallow clone that is the default checkout, and falling back
-    // to the default base would check nothing and pass with any max-score (#89). After a real
-    // force push on a full clone the commit is gone for another reason, and the default base is
-    // the right answer there.
-    if (isShallowRepository(root)) {
+  if (eventName === 'push') {
+    const defaultBranch = isDefaultBranchPush(eventName, event) ? validDefaultBranch(event) : null;
+    if (event.before && event.before !== ZERO_SHA) {
+      if (commitExists(root, event.before)) {
+        return { baseSha: event.before };
+      }
+      // The commit is missing. In a shallow clone that is the default checkout, and falling back
+      // to the default base would check nothing and pass with any max-score (#89). On the default
+      // branch itself there is no other base to fall back to (#752).
+      if (isShallowRepository(root)) {
+        const hint = defaultBranch
+          ? 'Use actions/checkout with fetch-depth: 0, or set scope: all to check every file.'
+          : 'Use actions/checkout with fetch-depth: 0.';
+        throw new SlopCheckError(`base commit ${event.before.slice(0, 7)} is not in this clone. ${hint}`);
+      }
+      if (defaultBranch) {
+        throw new SlopCheckError(
+          `base commit ${event.before.slice(0, 7)} is not in this clone, so this push to ${defaultBranch} cannot be diffed. `
+          + 'Set scope: all to check every file.',
+        );
+      }
+    } else if (defaultBranch) {
       throw new SlopCheckError(
-        `base commit ${event.before.slice(0, 7)} is not in this clone. Use actions/checkout with fetch-depth: 0.`,
+        `push to ${defaultBranch} has no start commit to compare with. Set scope: all to check every file.`,
       );
     }
   }
@@ -179,30 +208,76 @@ function writeAnnotations(findings) {
 // marker names the folder. It is the resolved path inside the workspace, so
 // `app`, `./app` and `app/` share one comment, and `.` shares the plain one.
 // The path is encoded so it cannot close the comment.
-// `paths` gets the same treatment, so `packages/a` and `./packages/a/` share one comment too.
-function commentMarker(folder, paths = []) {
-  if (paths.length === 0) {
+// `paths` and `config` get the same treatment, so `packages/a` and `./packages/a/` share one comment too.
+function commentMarker(folder, paths = [], config = '') {
+  const selected = paths.map((path) => normalize(path).replace(/[\\/]+$/, ''));
+  const configPath = config ? normalize(config).replace(/[\\/]+$/, '') : '';
+  if (selected.length === 0 && !configPath) {
     return folder ? `<!-- slop-check: ${encodeURIComponent(folder)} -->` : MARKER;
   }
-  const selected = paths.map((path) => normalize(path).replace(/[\\/]+$/, ''));
-  const hash = createHash('sha256').update([...new Set(selected)].sort().join('\0')).digest('hex').slice(0, 12);
-  return `<!-- slop-check: ${folder ? `${encodeURIComponent(folder)} ` : ''}paths ${hash} -->`;
+  const parts = [];
+  if (selected.length > 0) {
+    const hash = createHash('sha256').update([...new Set(selected)].sort().join('\0')).digest('hex').slice(0, 12);
+    parts.push(`paths ${hash}`);
+  }
+  if (configPath) {
+    const hash = createHash('sha256').update(configPath).digest('hex').slice(0, 12);
+    parts.push(`config ${hash}`);
+  }
+  return `<!-- slop-check: ${folder ? `${encodeURIComponent(folder)} ` : ''}${parts.join(' ')} -->`;
+}
+
+function commentLinkBase(env, folder, root) {
+  if (folder) {
+    return null;
+  }
+  const server = (env.GITHUB_SERVER_URL || 'https://github.com').replace(/\/+$/, '');
+  const repo = env.GITHUB_REPOSITORY || '';
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+    return null;
+  }
+  let sha;
+  try {
+    sha = git(['rev-parse', 'HEAD'], root).trim();
+  } catch {
+    return null;
+  }
+  if (!/^[0-9a-f]{40,64}$/i.test(sha)) {
+    return null;
+  }
+  return `${server}/${repo}/blob/${sha}/`;
+}
+
+function previousScore(comment) {
+  if (!comment || typeof comment.body !== 'string') {
+    return null;
+  }
+  const match = /^<!-- slop-check-score: (\d+) -->$/.exec(comment.body.split('\n')[1] || '');
+  if (!match) {
+    return null;
+  }
+  const score = Number(match[1]);
+  return Number.isInteger(score) && score >= 0 && score <= 100 ? score : null;
 }
 
 // A config file can put a very long name in the error, and GitHub refuses a comment over 65,536
 // characters. The job log has the whole text.
 const MAX_ERROR_LENGTH = 2000;
 
-function errorReport(message, marker = MARKER) {
+function errorReport(message, marker = MARKER, score = null) {
   const text = message.length > MAX_ERROR_LENGTH
     ? `${message.slice(0, MAX_ERROR_LENGTH)}... (cut short, see the job log)`
     : message.trimEnd();
   const fence = codeFence(text);
-  return `${marker}\n### slop-check could not check this change\n\n${fence}text\n${text}\n${fence}\n`;
+  // The next run compares with the last score, so it stays in the comment.
+  const scoreLine = score === null ? '' : `<!-- slop-check-score: ${score} -->\n`;
+  return `${marker}\n${scoreLine}### slop-check could not check this change\n\n${fence}text\n${text}\n${fence}\n`;
 }
 
+const NO_TOKEN_WARNING = '::warning::slop-check did not post the PR comment because the github-token input is empty.\n';
+
 async function reportError(env, inputs, event, folder, message, fetchFn, sleep) {
-  const marker = folder === undefined ? MARKER : commentMarker(folder, inputs.paths);
+  const marker = folder === undefined ? MARKER : commentMarker(folder, inputs.paths, inputs.config);
   if (env.GITHUB_STEP_SUMMARY) {
     try {
       appendFileSync(env.GITHUB_STEP_SUMMARY, errorReport(message, marker));
@@ -211,12 +286,19 @@ async function reportError(env, inputs, event, folder, message, fetchFn, sleep) 
     }
   }
   const prNumber = event.pull_request ? event.pull_request.number : null;
-  if (folder === undefined || !inputs.comment || !prNumber || !inputs.token) {
+  if (!inputs.comment || !prNumber) {
+    return;
+  }
+  if (!inputs.token) {
+    process.stdout.write(NO_TOKEN_WARNING);
+    return;
+  }
+  if (folder === undefined) {
     return;
   }
   let failure;
   try {
-    failure = await upsertComment(env, inputs, prNumber, errorReport(message, marker), fetchFn, false, marker, sleep);
+    failure = await upsertComment(env, inputs, prNumber, (existing) => errorReport(message, marker, previousScore(existing)), fetchFn, false, marker, sleep);
   } catch (error) {
     failure = commentRequestFailure(error, inputs.token);
   }
@@ -342,7 +424,7 @@ async function fetchWithRetry(fetchFn, url, options, wait) {
   }
 }
 
-async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissing, marker = MARKER, sleep = defaultSleep) {
+async function upsertComment(env, inputs, prNumber, bodyFor, fetchFn, createIfMissing, marker = MARKER, sleep = defaultSleep) {
   const apiRoot = env.GITHUB_API_URL || 'https://api.github.com';
   const api = `${apiRoot}/repos/${env.GITHUB_REPOSITORY}`;
   const headers = {
@@ -407,6 +489,7 @@ async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissi
   if (!existing && !createIfMissing) {
     return null;
   }
+  const body = typeof bodyFor === 'function' ? bodyFor(existing) : bodyFor;
   if (existing) {
     const response = await retryFetch(`${api}/issues/comments/${existing.id}`, {
       method: 'PATCH', headers, body: JSON.stringify({ body }),
@@ -467,11 +550,11 @@ function resolveWorkingDirectory(cwd, workingDirectory) {
   if (!workingDirectory) {
     return { dir: cwd, folder: '' };
   }
-  const workspace = realpathSync(cwd);
+  const workspace = realPathOf(cwd);
   const resolved = resolve(workspace, workingDirectory);
   let real;
   try {
-    real = realpathSync(resolved);
+    real = realPathOf(resolved);
     if (!statSync(real).isDirectory()) {
       throw new Error('not a directory');
     }
@@ -485,11 +568,33 @@ function resolveWorkingDirectory(cwd, workingDirectory) {
   return { dir: real, folder: inside.split(sep).join('/') };
 }
 
+function loadActionConfig(root, workdir, configPath) {
+  if (!configPath) {
+    return loadConfig(root);
+  }
+  const workspace = realPathOf(root);
+  const target = resolve(workdir, configPath);
+  let real;
+  try {
+    real = realPathOf(target);
+  } catch {
+    throw new SlopCheckError(`config "${configPath}" does not exist in the repository`);
+  }
+  const inside = relative(workspace, real);
+  if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+    throw new SlopCheckError(`config "${configPath}" is outside the repository`);
+  }
+  if (!statSync(real).isFile()) {
+    throw new SlopCheckError(`config "${configPath}" is not a file`);
+  }
+  return loadConfigFile(target, inside.split(sep).join('/'), workspace);
+}
+
 function writeSarif(cwd, file, result) {
-  const workspace = realpathSync(cwd);
+  const workspace = realPathOf(cwd);
   const target = resolve(workspace, file);
   try {
-    const path = resolve(realpathSync(dirname(target)), basename(target));
+    const path = resolve(realPathOf(dirname(target)), basename(target));
     const inside = relative(workspace, path);
     if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
       throw new SlopCheckError('sarif-file must be inside the workspace');
@@ -519,6 +624,9 @@ export async function runAction({ env, fetchFn, cwd, sleep = defaultSleep }) {
   let config;
   let folder;
   let sarifFile;
+  let base = null;
+  let configChanged = false;
+  let linkBase = null;
   try {
     const validMaxScore = Number.isInteger(inputs.maxScore) && inputs.maxScore >= 0 && inputs.maxScore <= 100;
     if (inputs.maxScore !== null && !validMaxScore) {
@@ -532,6 +640,9 @@ export async function runAction({ env, fetchFn, cwd, sleep = defaultSleep }) {
     }
     if (inputs.annotations === null) {
       throw new SlopCheckError('annotations must be true or false');
+    }
+    if (inputs.pullRequestText === null) {
+      throw new SlopCheckError('pull-request-text must be true or false');
     }
     if (inputs.scope === null) {
       throw new SlopCheckError('scope must be diff or all');
@@ -561,7 +672,7 @@ export async function runAction({ env, fetchFn, cwd, sleep = defaultSleep }) {
         `${error.message}${location}. Add an actions/checkout step before slop-check (with fetch-depth: 0).`,
       );
     }
-    config = loadConfig(root);
+    config = loadActionConfig(root, workdir, inputs.config);
     for (const warning of config.warnings) {
       process.stdout.write(`::warning::slop-check: ${escapeMessage(warning)}\n`);
     }
@@ -574,12 +685,27 @@ export async function runAction({ env, fetchFn, cwd, sleep = defaultSleep }) {
     }
     requirePullRequestHead(env.GITHUB_EVENT_NAME, event, root);
     if (inputs.baseline) config.baseline = inputs.baseline;
-    result = inputs.scope === 'all'
-      ? runCheck({ cwd: workdir, mode: 'all', config, paths: inputs.paths })
-      : runCheck({
-        cwd: workdir, mode: 'branch', ...pickBase(env.GITHUB_EVENT_NAME, event, root), config, paths: inputs.paths,
-        committedOnly: true,
+    if (inputs.scope === 'all') {
+      result = runCheck({ cwd: workdir, mode: 'all', config, paths: inputs.paths, notebooks: true });
+    } else {
+      base = pickBase(env.GITHUB_EVENT_NAME, event, root);
+      result = runCheck({
+        cwd: workdir, mode: 'branch', ...base, config, paths: inputs.paths, committedOnly: true, notebooks: true,
       });
+    }
+    if (event.pull_request) {
+      const baseSha = event.pull_request.base.sha;
+      try {
+        const { sha } = findBaseFromSha(root, baseSha, event.pull_request.head?.sha);
+        const changed = new Set(changedPaths(root, sha));
+        // A deleted .slopcheckrc.json is not in the list of files that were read.
+        const used = inputs.config ? config.files : [CONFIG_FILE, ...config.files];
+        configChanged = used.some((path) => changed.has(path));
+      } catch (error) {
+        if (inputs.scope !== 'all' || !(error instanceof SlopCheckError)) throw error;
+        process.stdout.write('::warning::slop-check: Cannot determine PR config changes without its base history.\n');
+      }
+    }
     // A shallow single-branch checkout has no default base ref, so events without a base
     // SHA (new-branch pushes, workflow_dispatch) would otherwise check nothing and pass (#121).
     if (result.baseMissing && isShallowRepository(root)) {
@@ -587,9 +713,27 @@ export async function runAction({ env, fetchFn, cwd, sleep = defaultSleep }) {
         'no base branch found in this shallow clone. Use actions/checkout with fetch-depth: 0, or set scope: all to check every file.',
       );
     }
+    if (inputs.pullRequestText && event.pull_request) {
+      const customRules = customRulesOf(config);
+      const enabled = enabledRules(config);
+      const stats = { suppressed: 0 };
+      const textFindings = [
+        ...checkPullRequestText(event.pull_request.title, enabled, 'pull request title', stats, customRules),
+        ...checkPullRequestText(event.pull_request.body, enabled, 'pull request description', stats, customRules),
+      ];
+      result.suppressed = (result.suppressed ?? 0) + stats.suppressed;
+      if (textFindings.length > 0) {
+        result.findings.push(...tagWarnings(textFindings, warnRules(config)));
+        const score = scoreFindings(result.findings, result.addedLines);
+        result.score = score.score;
+        result.label = score.label;
+        result.color = score.color;
+      }
+    }
     if (inputs.sarifFile) {
       sarifFile = writeSarif(cwd, inputs.sarifFile, result);
     }
+    linkBase = commentLinkBase(env, folder, root);
   } catch (error) {
     if (!(error instanceof SlopCheckError)) {
       throw error;
@@ -605,8 +749,15 @@ export async function runAction({ env, fetchFn, cwd, sleep = defaultSleep }) {
     process.stdout.write('slop-check: paths selected no files to check\n');
   }
   writeLog(formatText(result, { color: false, allHint: false }));
+  if (configChanged) {
+    process.stdout.write('::warning::slop-check: This pull request changes the slop-check config.\n');
+  }
   if (inputs.annotations) {
     writeAnnotations(result.findings);
+  }
+  // After the annotations, since GitHub shows only the first few warnings of a step.
+  for (const warning of result.notebookWarnings) {
+    process.stdout.write(`::warning::slop-check: ${escapeMessage(warning)}\n`);
   }
   const usesConfigLimit = inputs.maxScore === null;
   const maxScore = usesConfigLimit ? config.maxScore : inputs.maxScore;
@@ -622,22 +773,28 @@ export async function runAction({ env, fetchFn, cwd, sleep = defaultSleep }) {
   };
   const failOnHit = failOn !== null && findingsAtOrAbove[failOn] > 0;
 
-  const marker = commentMarker(folder, inputs.paths);
+  const marker = commentMarker(folder, inputs.paths, inputs.config);
   const reportOptions = {
     marker, docsUrl: docsUrl(), fullReport: 'in the job log',
-    maxScore, scoreLimitHit, failOn, failOnHit,
+    maxScore, scoreLimitHit, failOn, failOnHit, configChanged, linkBase,
   };
   if (env.GITHUB_STEP_SUMMARY) {
     appendFileSync(env.GITHUB_STEP_SUMMARY, formatMarkdown(result, { ...reportOptions, maxBytes: MAX_STEP_SUMMARY_BYTES }));
   }
 
   const prNumber = event.pull_request ? event.pull_request.number : null;
-  if (inputs.comment && prNumber && inputs.token) {
-    const report = formatMarkdown(result, reportOptions);
+  if (inputs.comment && prNumber && !inputs.token) {
+    process.stdout.write(NO_TOKEN_WARNING);
+  } else if (inputs.comment && prNumber) {
+    const bodyFor = (existing) => formatMarkdown(result, {
+      ...reportOptions,
+      previousScore: previousScore(existing),
+      scoreMarker: `<!-- slop-check-score: ${result.score} -->`,
+    });
     let failure;
     try {
-      const createIfMissing = inputs.comment === true || result.findings.length > 0;
-      failure = await upsertComment(env, inputs, prNumber, report, fetchFn, createIfMissing, marker, sleep);
+      const createIfMissing = inputs.comment === true || result.findings.length > 0 || configChanged;
+      failure = await upsertComment(env, inputs, prNumber, bodyFor, fetchFn, createIfMissing, marker, sleep);
     } catch (error) {
       failure = commentRequestFailure(error, inputs.token);
     }
@@ -648,8 +805,8 @@ export async function runAction({ env, fetchFn, cwd, sleep = defaultSleep }) {
   }
 
   if (scoreLimitHit) {
-    const source = usesConfigLimit ? '.slopcheckrc.json' : 'action input';
-    process.stdout.write(`::error::Slop score ${result.score} is above max-score ${maxScore} (from ${source}).\n`);
+    const source = usesConfigLimit ? (inputs.config || '.slopcheckrc.json') : 'action input';
+    process.stdout.write(`::error::Slop score ${result.score} is above max-score ${maxScore} (from ${escapeMessage(source)}).\n`);
   }
 
   if (failOnHit) {
@@ -666,6 +823,9 @@ export async function runAction({ env, fetchFn, cwd, sleep = defaultSleep }) {
       `medium=${counts.medium}`,
       `low=${counts.low}`,
       `passed=${passed}`,
+      `suppressed=${result.suppressed}`,
+      `suppressed-files=${result.suppressedFiles}`,
+      `baselined=${result.baselined ?? ''}`,
     ];
     if (sarifFile) outputs.push(`sarif-file=${sarifFile}`);
     appendFileSync(env.GITHUB_OUTPUT, `${outputs.join('\n')}\n`);
@@ -673,4 +833,3 @@ export async function runAction({ env, fetchFn, cwd, sleep = defaultSleep }) {
 
   return { score: result.score, failed: !passed };
 }
-
