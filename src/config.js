@@ -208,9 +208,10 @@ function readRules(rawRules, knownIds, warnings, location) {
 
 // `[` and `]` get no warning: they match themselves, so a route folder such as Next.js
 // `app/[slug]/` can be listed as it is, and a warning there could not be acted on.
-function warnUnsupportedGlobs(patterns, warnings, location) {
+function warnUnsupportedGlobs(patterns, warnings, location, allowNegation = false) {
   for (const pattern of patterns) {
-    if (pattern.startsWith('!') || /[{}]/.test(pattern)) {
+    const negated = allowNegation && pattern.startsWith('!') && pattern.length > 1 && !pattern.startsWith('!!');
+    if ((pattern.startsWith('!') && !negated) || /[{}]/.test(pattern)) {
       warnings.push(`pattern "${pattern}" in ${location} uses unsupported glob syntax; use **, * or ?`);
     }
   }
@@ -438,7 +439,7 @@ function readConfigFile(path, name) {
     const isList = Array.isArray(raw.ignore) && raw.ignore.every((item) => typeof item === 'string');
     if (isList) {
       config.ignore = raw.ignore;
-      warnUnsupportedGlobs(raw.ignore, config.warnings, name);
+      warnUnsupportedGlobs(raw.ignore, config.warnings, name, true);
     } else {
       config.warnings.push(`"ignore" in ${name} must be a list of patterns`);
     }
@@ -531,10 +532,15 @@ export function warnRules(config, path) {
 }
 
 export function isIgnored(path, config) {
+  let ignored = false;
   for (const pattern of [...DEFAULT_IGNORE, ...config.ignore]) {
-    if (matchGlob(pattern, path)) {
-      return true;
+    if (pattern.startsWith('!') && pattern.length > 1 && !pattern.startsWith('!!')) {
+      if (matchGlob(pattern.slice(1), path)) {
+        ignored = false;
+      }
+    } else if (matchGlob(pattern, path)) {
+      ignored = true;
     }
   }
-  return false;
+  return ignored;
 }

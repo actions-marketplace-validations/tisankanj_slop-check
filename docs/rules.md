@@ -177,10 +177,45 @@ public Cart Load()
 }
 ```
 
+## edit-marker
+
+High. On by default. Skips test files, fixture files, Markdown and the page part of HTML, Vue and Svelte files.
+
+Catches edit blocks and unresolved Git conflict markers left in a file:
+
+- `<<<<<<<` or `>>>>>>>`, exactly seven, then a space and a word;
+- `*** Begin Patch`, `*** End Patch`, `*** Update File: `, `*** Add File: ` and `*** Delete File: `.
+
+`=======` alone is not flagged: it is also a Markdown heading underline, and the other markers are enough.
+
+Why: a coding tool's edit block or a Git conflict that was not resolved should not reach the repository.
+
+```text
+Bad:  <<<<<<< SEARCH
+Good: const a = 2;
+```
+
+## chat-citation
+
+High. On by default. Skips test files and fixtures. Reads code, Markdown, text files and commit messages; in HTML, Vue and Svelte files it reads script and style blocks and comments, not the page text.
+
+Catches citation markers copied from a chat window:
+
+- `:contentReference[oaicite:`, and `oaicite` as a word of its own;
+- `【4†source】`: the bracket, a number, then the dagger;
+- `turn0search3`, `turn1view0`, `turn2file1`: the word `turn`, a number, one of `search`, `view`, `news` or `file`, a number.
+
+Why: these markers mean nothing outside the chat, no person types them, and they are easy to miss in a long README.
+
+```text
+Bad:  Node 20 is supported :contentReference[oaicite:2]{index=2}.
+Good: Node 20 is supported.
+```
+
 ## placeholder-test
 
-Medium. On by default. Test files only, in JavaScript, TypeScript and Python. Sample files in a
-`fixtures`, `__fixtures__` or `testdata` folder are skipped.
+Medium. On by default. Test files only, in JavaScript, TypeScript, Python, Java, Kotlin, C#,
+Go, Rust and Swift. Sample files in a `fixtures`, `__fixtures__` or `testdata` folder are skipped.
 
 Catches a test whose body cannot fail:
 
@@ -193,6 +228,10 @@ Catches a test whose body cannot fail:
 - Python: a `def test_...` whose only line is `assert True`, or a one-line
   `def test_total(): pass`. `assert True` in a helper, a fixture string or a test
   with more lines is not flagged, and a `pass` on its own line is not read.
+- Java, Kotlin, C#, Go, Rust and Swift: `assertTrue(true)`, `Assert.True(true)`,
+  `Assert.IsTrue(true)`, `assert.True(t, true)`, `require.True(t, true)`,
+  `assert!(true)` and `XCTAssertTrue(true)`. A second argument or a value such as
+  `trueValue` is not flagged.
 
 Why: when an agent cannot make a test pass, it sometimes replaces the check with
 one that cannot fail, or empties the test. The suite stays green and the feature
@@ -260,6 +299,7 @@ punctuation, such as `"test 2"` or `"TEST!"`.
 In Rust it flags the `dbg!` macro. In Ruby it flags `binding.pry`, `binding.irb`,
 `binding.break`, `binding.b` and `byebug`. In PHP it flags calls to `var_dump`, `dd` and `dump`.
 In Python it flags `ipdb.set_trace()` and `pudb.set_trace()`.
+`breakpoint()` and `console.debug(` inside strings, comments or method names are not flagged.
 It also flags `print(f"{x=}")` and `print` calls whose first string matches
 the same rule, such as `print("here")` and `print("debug:", user)`.
 In Java, Go, C#, Kotlin, Ruby, Rust and PHP it flags plain print calls
@@ -527,7 +567,9 @@ and files such as `.env.example` or `config.sample.json`. An example file is one
 `kotlin/`, `scala/` or `groovy/` are a package name, so `com/example/demo` is not one.
 
 In code, catches values like `your-api-key-here`, `YOUR_API_KEY`,
-`"<your-server-url>"`, `REPLACE_ME` and `"changeme"`.
+`"<your-server-url>"`, `REPLACE_ME` and `"changeme"`. A name where a
+verb such as `CHANGE`, `RESET`, `CONFIRM` or `VERIFY` comes before `YOUR_`, as in
+`CHANGE_YOUR_PASSWORD`, is a translation key and is left alone.
 
 In Markdown (`.md`, `.mdx`), catches template blanks only:
 
@@ -585,6 +627,7 @@ const user = getUserById(id);
 
 Not flagged: one-word section labels, banners such as `// ---- users ----`,
 commented-out code, Go doc comments that start with the name they describe,
+doc comments such as `/** ... */`, `/*! ... */`, `/// ...` and `//! ...`,
 numbered spec-step comments such as `// 4. Return headers.` and `// Step 3: ...`,
 and lines in the middle of a longer comment.
 
@@ -680,6 +723,7 @@ High. **Off by default.**
 
 Catches tool credit in commit messages, such as `Co-Authored-By: Claude`,
 `Generated with Claude Code`, or Copilot, Cursor and ChatGPT credit lines.
+A human co-author whose name or email domain happens to contain a tool name is left alone.
 
 Why it is off: many teams require this disclosure, and that is a fair policy.
 Turn it on only if your team has decided commits carry no tool credit.

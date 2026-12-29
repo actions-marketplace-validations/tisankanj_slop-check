@@ -1,7 +1,7 @@
 // The whole check in one call. The CLI and the GitHub Action both start here.
 
-import { readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openBaseline, openRepoBaseline } from './baseline.js';
 import { checkCommit, checkFile, findUnusedIgnores, ignoredRulesForFile, markerContext, MAX_LINE_LENGTH } from './check.js';
 import { tracksMultilineStrings } from './comments.js';
@@ -98,6 +98,23 @@ function physicalPath(path) {
 // made absolute, so `--path ..` covers the checkout and a `*` in an ancestor folder, such as
 // `--path '../*/src'`, can match it. A value keeps the file it names and every file in the
 // folder it names. `*` and `**` work as in `ignore`, through the same matcher.
+// The path from the repository root, so `ignore` and `overrides` match an absolute name, `./a.js` and a
+// name typed in a subfolder. The file may not exist yet, so its folder is what gets resolved.
+function repoPathOf(name, root, cwd) {
+  const target = resolve(physicalPath(cwd), name);
+  let folder = dirname(target);
+  const missing = [];
+  while (!existsSync(folder) && dirname(folder) !== folder) {
+    missing.unshift(basename(folder));
+    folder = dirname(folder);
+  }
+  const path = relative(physicalPath(root), join(physicalPath(folder), ...missing, basename(target)));
+  if (path === '' || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) {
+    throw new SlopCheckError(`--stdin-filename "${name}" must be a file inside the repository`);
+  }
+  return path.split(sep).join('/');
+}
+
 export function makePathFilter(root, cwd, paths = []) {
   if (paths.length === 0) return () => true;
   const base = resolve(physicalPath(root));
@@ -115,7 +132,8 @@ export function runCheck(options) {
     return runCommitMessageCheck(options);
   }
   const isStdin = options.mode === 'stdin';
-  const root = isStdin ? options.cwd : findRepoRoot(options.cwd);
+  const isStdinFile = options.mode === 'stdin-file';
+  const root = isStdin || isStdinFile ? options.cwd : findRepoRoot(options.cwd);
   const config = options.config || loadConfig(root);
   if (!baseline && options.mode === 'all' && config.baseline) {
     baseline = openRepoBaseline(root, config.baseline);
@@ -125,7 +143,7 @@ export function runCheck(options) {
   // working folder against that same root, so running from a package subfolder still
   // selects its files; outside a repository the working folder is the best root we have.
   let scopeRoot = root;
-  if (isStdin) {
+  if (isStdin || isStdinFile) {
     try {
       scopeRoot = findRepoRoot(options.cwd);
     } catch {
@@ -146,7 +164,12 @@ export function runCheck(options) {
   let head = 'HEAD';
   const scanStats = { skippedLarge: 0 };
 
-  if (isStdin) {
+  if (isStdinFile) {
+    const text = options.stdinText || '';
+    const path = repoPathOf(options.stdinFilename, scopeRoot, options.cwd);
+    const lines = text.split('\n').map((line, index) => ({ number: index + 1, text: line.replace(/\r$/, '') }));
+    files = isChecked(path) ? [{ path, lines }] : [];
+  } else if (isStdin) {
     const diffText = options.diffText || '';
     // Plain `diff -r` names a binary file on a line of its own, with no hunk.
     if (diffText.trim() !== '' && !/^(?:diff --git |@@ |Binary files .* differ$)/m.test(diffText)) {
@@ -173,7 +196,7 @@ export function runCheck(options) {
     // A range names both ends, so it also works on a new branch without commits.
     if (!range) requireCommits(root);
     if (options.baseSha) {
-      base = findBaseFromSha(root, options.baseSha);
+      base = findBaseFromSha(root, options.baseSha, options.headSha);
     } else if (range) {
       base = findBase(root, range.base, range.head);
       head = commitSha(root, range.head);
@@ -234,7 +257,7 @@ export function runCheck(options) {
   } else if (options.committedOnly && options.mode === 'branch') {
     revision = 'HEAD';
   }
-  const marked = isStdin ? new Set() : linguistIgnoredPaths(root, files.map(file => file.path), revision);
+  const marked = isStdin || isStdinFile ? new Set() : linguistIgnoredPaths(root, files.map(file => file.path), revision);
   files = files.filter(file => !marked.has(file.path));
   const sources = new Map();
   const readAtRevision = (path) => {
@@ -255,7 +278,7 @@ export function runCheck(options) {
     let lines = topLines(file.lines);
     if (revision) {
       lines = (readAtRevision(file.path) || lines).slice(0, HEADER_LINES);
-    } else if (options.mode !== 'all' && !isStdin) {
+    } else if (options.mode !== 'all' && !isStdin && !isStdinFile) {
       lines = headerLines(root, file);
     }
     return getExtension(file.path) === 'go' ? !hasGoGeneratedHeader(lines) : !hasGeneratedHeader(lines, style);
@@ -308,7 +331,9 @@ export function runCheck(options) {
     // The whole file is read for the markers, so a marker on an unchanged line counts. Only
     // languages that track multi-line strings pass it on as comment context.
     let wholeFile = null;
-    if (options.mode !== 'all' && !isStdin) {
+    if (isStdinFile) {
+      wholeFile = file.lines;
+    } else if (options.mode !== 'all' && !isStdin) {
       wholeFile = revision ? readAtRevision(file.path) : readSourceLines(root, file.path);
     }
     if (unusedIgnores) collectUnusedIgnores(file.path, [{ ...file, fenceKnown: true }]);

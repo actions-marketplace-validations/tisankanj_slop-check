@@ -1111,10 +1111,10 @@ test('a block marker on an unchanged line skips an added line in a language with
 
 test('a marker does not change how other rules read comments in a language without string tracking (#49)', (t) => {
   const dir = makeRepo(t);
-  commitFile(dir, 'A.cs', '/*\nnotes\n*/\nclass A {}\n');
+  commitFile(dir, 'a.dart', '/*\nnotes\n*/\nclass A {}\n');
   git(dir, 'checkout', '-q', '-b', 'feature');
-  writeFileSync(join(dir, 'A.cs'), '/*\nnotes\nConsole.WriteLine("debug");\n*/\nclass A {}\n');
-  git(dir, 'add', 'A.cs');
+  writeFileSync(join(dir, 'a.dart'), '/*\nnotes\ndebugger;\n*/\nclass A {}\n');
+  git(dir, 'add', 'a.dart');
 
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'branch' })), ['debug-leftover']);
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), ['debug-leftover']);
@@ -1233,19 +1233,23 @@ test('all scans and baseline updates count a conflicted path once (#458)', (t) =
   assert.equal(result.files, 1);
   assert.equal(result.addedLines, lines.length);
   assert.deepEqual(result.findings.map(({ rule, file, line }) => [rule, file, line]), [
+    ['edit-marker', 'clean.js', lines.findIndex(line => line.startsWith('<<<<<<< ')) + 1],
     ['debug-leftover', 'clean.js', lines.findIndex(line => line.trim() === 'debugger;') + 1],
+    ['edit-marker', 'clean.js', lines.findIndex(line => line.startsWith('>>>>>>> ')) + 1],
   ]);
 
   const baseline = 'conflict.json';
   scan({ updateBaseline: baseline });
-  assert.equal(JSON.parse(readFileSync(join(cwd, baseline), 'utf8')).findings.length, 1);
-  assert.equal(scan({ baseline }).baselined, 1);
+  assert.equal(JSON.parse(readFileSync(join(cwd, baseline), 'utf8')).findings.length, 3);
+  assert.equal(scan({ baseline }).baselined, 3);
   assert.equal(scan({ baseline }).score, 0);
 
   appendFileSync(file, 'debugger;\n');
   const newFinding = scan({ baseline });
-  assert.equal(newFinding.baselined, 1);
-  assert.equal(newFinding.findings.length, 1);
+  assert.equal(newFinding.baselined, 3);
+  assert.deepEqual(newFinding.findings.map(({ rule, file, line }) => [rule, file, line]), [
+    ['debug-leftover', 'clean.js', lines.length + 1],
+  ]);
 });
 
 test('a baseline matches trimmed lines by rule and file, once per recorded copy', (t) => {
@@ -1514,4 +1518,111 @@ test('a real marker in a diff that starts inside a fence still works with --stdi
   const added = ['last sample line', '```', '<!-- slop-check-ignore-start -->', 'It is a game-changer.', '<!-- slop-check-ignore-end -->'];
   const diffText = `--- a/doc.md\n+++ b/doc.md\n@@ -3,0 +4,5 @@\n${added.map((line) => `+${line}\n`).join('')}`;
   assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'stdin', diffText })), []);
+});
+
+test('placeholder-test sees an unchanged Python test header and body lines (#450)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'test_a.py', 'def test_total():\n    assert total([1]) == 1\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'test_a.py'), 'def test_total():\n    assert True\n');
+  git(dir, 'add', 'test_a.py');
+  const staged = runCheck({ cwd: dir, mode: 'staged' });
+  assert.deepEqual(staged.findings.map((f) => [f.rule, f.file, f.line]), [['placeholder-test', 'test_a.py', 2]]);
+  git(dir, 'commit', '-q', '-m', 'test: replace assertion');
+  const branch = runCheck({ cwd: dir, mode: 'branch', committedOnly: true });
+  assert.deepEqual(branch.findings.map((f) => [f.rule, f.file, f.line]), [['placeholder-test', 'test_a.py', 2]]);
+});
+
+test('empty-catch reads an unchanged comment above a new promise catch (#450)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'a.js', 'export function stop() {\n  // The log can be gone already.\n}\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'a.js'), 'export function stop() {\n  // The log can be gone already.\n  flush().catch(() => {});\n}\n');
+  git(dir, 'add', 'a.js');
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), []);
+});
+
+test('placeholder-test looks past a comment at the margin (#450)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'test_a.py', 'def test_total():\n    x = 1\n# note\n    assert total([2]) == 2\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'test_a.py'), 'def test_total():\n    assert True\n# note\n    assert total([2]) == 2\n');
+  git(dir, 'add', 'test_a.py');
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), []);
+});
+
+test('placeholder-test stays quiet for a helper and for unchanged statements below (#450)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'test_helper.py', 'def helper():\n    assert total([1]) == 1\n');
+  commitFile(dir, 'test_more.py', 'def test_total():\n    assert total([1]) == 1\n    assert total([2]) == 2\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'test_helper.py'), 'def helper():\n    assert True\n');
+  writeFileSync(join(dir, 'test_more.py'), 'def test_total():\n    assert True\n    assert total([2]) == 2\n');
+  git(dir, 'add', '.');
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), []);
+  git(dir, 'commit', '-q', '-m', 'test: simplify');
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'branch', committedOnly: true })), []);
+});
+
+test('catch-rethrow sees an unchanged handler below a new rethrow (#447)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'a.py', 'try:\n    run()\nexcept Exception:\n    log()\n');
+  commitFile(dir, 'A.cs', 'try {\n    Run();\n}\ncatch (Exception ex)\n{\n    Log(ex);\n}\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'a.py'), 'try:\n    run()\nexcept KeyboardInterrupt:\n    raise\nexcept Exception:\n    log()\n');
+  writeFileSync(join(dir, 'A.cs'), 'try {\n    Run();\n}\ncatch (OperationCanceledException)\n{\n    throw;\n}\ncatch (Exception ex)\n{\n    Log(ex);\n}\n');
+  git(dir, 'add', '.');
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), []);
+  git(dir, 'commit', '-q', '-m', 'fix: rethrow cancellation');
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'branch', committedOnly: true })), []);
+});
+
+test('catch-rethrow sees a later handler below more than four comment lines (#447)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'a.py', 'try:\n    run()\nexcept Exception:\n    log()\n');
+  commitFile(dir, 'A.cs', 'try {\n    Run();\n}\ncatch (Exception ex)\n{\n    Log(ex);\n}\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'a.py'), 'try:\n    run()\nexcept KeyboardInterrupt:\n    raise\n# one\n# two\n# three\n# four\n# five\nexcept Exception:\n    log()\n');
+  writeFileSync(join(dir, 'A.cs'), 'try {\n    Run();\n}\ncatch (OperationCanceledException)\n{\n    throw;\n}\n// one\n// two\n// three\n// four\n// five\ncatch (Exception ex)\n{\n    Log(ex);\n}\n');
+  git(dir, 'add', '.');
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), []);
+  git(dir, 'commit', '-q', '-m', 'fix: rethrow cancellation');
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'branch', committedOnly: true })), []);
+});
+
+test('placeholder-test finds an unchanged Rust test module around a new assertion (#399)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'lib.rs', '#[cfg(test)]\nmod tests {\n    #[test]\n    fn total() {\n    }\n}\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'lib.rs'), '#[cfg(test)]\nmod tests {\n    #[test]\n    fn total() {\n        assert!(true);\n    }\n}\n');
+  git(dir, 'add', '.');
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), ['placeholder-test']);
+});
+
+test('catch-rethrow still flags a lone rethrow (#447)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'a.py', 'try:\n    run()\nexcept ValueError as e:\n    log()\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(join(dir, 'a.py'), 'try:\n    run()\nexcept KeyError as e:\n    raise\n');
+  git(dir, 'add', 'a.py');
+  assert.deepEqual(ruleIds(runCheck({ cwd: dir, mode: 'staged' })), ['catch-rethrow']);
+});
+
+test('branch mode reads an Astro frontmatter change when the --- lines are not in the diff (#393)', (t) => {
+  const dir = makeRepo(t);
+  commitFile(dir, 'Card.astro', '---\nconst user = await load();\n---\n<h1>{user.name}</h1>\n');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commitFile(dir, 'Card.astro', '---\nconst user: any = await load();\n---\n<h1>{user.name}</h1>\n');
+  const result = runCheck({ cwd: dir, mode: 'branch', committedOnly: true });
+  assert.deepEqual(result.findings.map((f) => [f.rule, f.file, f.line]), [['type-escape', 'Card.astro', 2]]);
+});
+
+
+test('stdin treats only contiguous delimiters at line one as Astro frontmatter', (t) => {
+  const cwd = makeRepo(t);
+  const scan = (hunks) => runCheck({ cwd, mode: 'stdin', diffText: `--- a/Card.astro\n+++ b/Card.astro\n${hunks}` });
+  const content = '+---\n+const user: any = 1;\n+---\n';
+  assert.deepEqual(scan(`@@ -9,0 +10,3 @@\n${content}`).findings, []);
+  assert.deepEqual(scan(`@@ -0,0 +1,1 @@\n+---\n@@ -9,0 +11,2 @@\n+const user: any = 1;\n+---\n`).findings, []);
+  assert.deepEqual(scan(`@@ -0,0 +1,3 @@\n${content}`).findings.map(f => [f.rule, f.line]), [['type-escape', 2]]);
 });

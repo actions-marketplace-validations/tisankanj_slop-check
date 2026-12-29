@@ -25,6 +25,9 @@ function describeScope(result) {
   if (result.mode === 'stdin') {
     return 'diff from stdin';
   }
+  if (result.mode === 'stdin-file') {
+    return 'file from stdin';
+  }
   if (result.mode === 'commit-msg') {
     return 'commit message';
   }
@@ -158,7 +161,7 @@ export function formatText(result, options) {
 
   if (result.addedLines === 0 && result.findings.length === 0) {
     // The Action, --stdin and --commit-msg have no --all mode to suggest (#91, #193, #45).
-    const showAllHint = options.allHint !== false && result.mode !== 'stdin' && result.mode !== 'commit-msg';
+    const showAllHint = options.allHint !== false && result.mode !== 'stdin' && result.mode !== 'stdin-file' && result.mode !== 'commit-msg';
     out.push(showAllHint ? 'Nothing to check. Use --all to check every tracked file.' : 'Nothing to check.');
     out.push(...baselineNote(result));
     if (result.ignoredFiles > 0) {
@@ -390,6 +393,51 @@ export function formatSarif(result, options = {}) {
   return `${JSON.stringify(log, null, 2)}\n`;
 }
 
+function xmlEscape(value) {
+  return String(value)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uD800-\uDFFF\uFFFE\uFFFF]/gu, '\uFFFD')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+// One test case per file with findings and one per commit with findings. A file
+// with several findings holds one <failure> for each, so CI servers show every rule.
+// A `"warn"` finding never fails a run, so it goes in <system-out>.
+export function formatJunit(result) {
+  const files = new Map();
+  const commits = new Map();
+  for (const finding of result.findings) {
+    const groups = finding.file ? files : commits;
+    const key = finding.file ?? finding.commit;
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(finding);
+  }
+  const cases = [];
+  let failed = 0;
+  for (const [name, findings] of [...files, ...[...commits].map(([commit, found]) => [`commit ${commit}`, found])]) {
+    const failures = [];
+    const warnings = [];
+    for (const finding of findings) {
+      const cell = finding.cell ? `:${finding.cell}` : '';
+      const where = finding.file ? `${finding.file}${cell}:${finding.line ?? 1} ` : `${name}: `;
+      const text = xmlEscape(`${where}${finding.rule}: ${finding.message}`);
+      if (finding.level === 'warn') {
+        warnings.push(text);
+      } else {
+        failures.push(`<failure type="${xmlEscape(finding.rule)}" message="${xmlEscape(finding.message)}">${text}</failure>`);
+      }
+    }
+    failed += failures.length > 0 ? 1 : 0;
+    const output = warnings.length > 0 ? `<system-out>${warnings.join('\n')}</system-out>` : '';
+    cases.push(`<testcase name="${xmlEscape(name)}" classname="slop-check">${failures.join('')}${output}</testcase>`);
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="slop-check" tests="${cases.length}" failures="${failed}">${cases.join('')}</testsuite>\n`;
+}
+
 export function formatJson(result, options = {}) {
   const maxScore = options.maxScore ?? null;
   const failOn = options.failOn ?? null;
@@ -418,7 +466,7 @@ export function formatJson(result, options = {}) {
 const MAX_REPORT_LENGTH = 60000;
 
 // A fence longer than any backtick run in the text, so file names cannot close it.
-function codeFence(text) {
+export function codeFence(text) {
   let longest = 0;
   for (const run of text.match(/`+/g) || []) {
     longest = Math.max(longest, run.length);
@@ -468,9 +516,12 @@ function renderMarkdown(result, text, options, fence = codeFence(text)) {
   if (options.marker) {
     lines.push(options.marker);
   }
+  lines.push(`### Slop score: ${result.score}/100 (${result.label})`, '');
+  const failed = [];
+  if (options.scoreLimitHit) failed.push(`\`max-score ${options.maxScore}\``);
+  if (options.failOnHit) failed.push(`\`fail-on ${options.failOn}\``);
+  if (failed.length) lines.push(`Failed ${failed.join(' and ')}.`, '');
   lines.push(
-    `### Slop score: ${result.score}/100 (${result.label})`,
-    '',
     `${fence}text`,
     text.trimEnd(),
     fence,

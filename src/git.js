@@ -171,11 +171,17 @@ export function findBase(cwd, ref, head = 'HEAD') {
   return { sha, name };
 }
 
-export function findBaseFromSha(cwd, baseSha) {
+export function findBaseFromSha(cwd, baseSha, headSha) {
   if (!refExists(cwd, baseSha)) {
     throw new SlopCheckError(
       `base commit ${baseSha.slice(0, 7)} is not in this clone. Use actions/checkout with fetch-depth: 0.`,
     );
+  }
+  if (typeof headSha === 'string' && /^[0-9a-f]{40,64}$/i.test(headSha)) {
+    const parents = git(['rev-list', '--parents', '-n', '1', 'HEAD'], cwd).trim().split(/\s+/);
+    if (parents.length >= 3 && parents[2] === headSha.toLowerCase()) {
+      return { sha: parents[1], name: parents[1].slice(0, 7) };
+    }
   }
   const sha = mergeBase(cwd, baseSha);
   return { sha, name: baseSha.slice(0, 7) };

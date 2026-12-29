@@ -5,13 +5,17 @@ const STYLE_BY_EXTENSION = {
     'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'java', 'kt', 'kts', 'scala',
     'go', 'rs', 'swift', 'dart', 'c', 'h', 'cc', 'cpp', 'cxx', 'hh', 'hpp', 'hxx', 'cs',
     'php', 'groovy', 'gradle', 'zig', 'sol', 'scss', 'less', 'm', 'mm',
+    'fs', 'fsx', 'fsi', 'glsl', 'hlsl', 'wgsl', 'metal',
+    'proto', 'prisma', 'bicep',
   ],
   css: ['css'],
   html: ['html', 'htm'],
-  sfc: ['vue', 'svelte'],
+  sfc: ['vue', 'svelte', 'astro'],
   hash: [
     'py', 'rb', 'sh', 'bash', 'zsh', 'ps1', 'psm1', 'yml', 'yaml', 'toml', 'tf', 'tfvars', 'r',
     'pl', 'pm', 'ex', 'exs', 'jl', 'dockerfile', 'containerfile', 'mk',
+    'nim', 'cr', 'gd', 'fish',
+    'graphql', 'gql', 'hcl', 'cmake',
   ],
   dash: ['sql', 'lua', 'hs'],
   text: ['md', 'mdx', 'txt'],
@@ -39,6 +43,9 @@ export function getRuleExtension(path) {
   }
   if (name === 'Jenkinsfile') {
     return 'groovy';
+  }
+  if (name === 'CMakeLists.txt') {
+    return 'cmake';
   }
   if (RUBY_FILES.includes(name) || ['rake', 'gemspec', 'ru'].includes(extension)) {
     return 'rb';
@@ -81,12 +88,17 @@ export function isTestFile(path) {
   }
   // Kotlin and C# keep a test beside its class as CartTest.kt or CartTests.cs (a capital T,
   // so Contest.cs and Latest.kt are not tests).
-  if (/[\w.]Tests?\.(?:kt|kts|cs)$/.test(name)) {
+  if (/[\w.]Tests?\.(?:kt|kts|cs|java|swift)$/.test(name)) {
     return true;
   }
   // .NET names a test project Cart.Tests, Cart.UnitTests or Cart.IntegrationTests.
   const originalFolders = path.split('/').slice(0, -1);
   if (originalFolders.some((folder) => /\.\w*Tests?$/.test(folder) || /\.tests?$/i.test(folder))) {
+    return true;
+  }
+  // Swift packages and Xcode keep tests in CartTests/ and CartUITests/. In other languages a
+  // folder such as LoadTests/ or ABTests/ can hold the product itself.
+  if (name.endsWith('.swift') && originalFolders.some((folder) => /[A-Za-z0-9]Tests$/.test(folder))) {
     return true;
   }
   // PHP projects that follow the Symfony layout keep their tests in Tests/. Kotlin names its

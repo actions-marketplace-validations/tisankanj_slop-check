@@ -32,7 +32,7 @@
     },
     "ignore": {
       "type": "array",
-      "description": "Additional glob patterns to exclude from checking.",
+      "description": "Additional glob patterns to exclude from checking. A leading ! takes matching paths back out of the built-in ignore list and earlier ignore entries.",
       "items": {
         "type": "string",
         "minLength": 1
@@ -115,6 +115,24 @@
             "warn"
           ],
           "description": "Unfinished code pasted from a chat."
+        },
+        "edit-marker": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "warn"
+          ],
+          "description": "Edit or conflict marker left in the file."
+        },
+        "chat-citation": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "warn"
+          ],
+          "description": "Citation marker pasted from a chat."
         },
         "placeholder-test": {
           "type": "string",

@@ -17,22 +17,29 @@ export const BLOCK_LINE_STAR = /^\*(?:[\s*/]|$)/;
 const SHELL_EXTENSIONS = new Set(['sh', 'bash', 'zsh']);
 const POWERSHELL_EXTENSIONS = new Set(['ps1', 'psm1']);
 const POWERSHELL_BLOCK = { open: '<#', close: '#>', nest: false };
+const NIM_BLOCK = { open: '#[', close: ']#', nest: true };
 const JULIA_BLOCK = { open: '#=', close: '=#', nest: true };
 const SQL_BLOCK = { open: '/*', close: '*/', nest: false };
 const TERRAFORM_BLOCK = { open: '/*', close: '*/', nest: false };
 const PERL_EXTENSIONS = new Set(['pl', 'pm']);
-const TERRAFORM_EXTENSIONS = new Set(['tf', 'tfvars']);
-const HEREDOC_EXTENSIONS = new Set(['rb', ...SHELL_EXTENSIONS, ...PERL_EXTENSIONS]);
+const TERRAFORM_EXTENSIONS = new Set(['tf', 'tfvars', 'hcl']);
+const FSHARP_EXTENSIONS = ['fs', 'fsx', 'fsi'];
+const HEREDOC_EXTENSIONS = new Set(['rb', 'cr', ...SHELL_EXTENSIONS, ...PERL_EXTENSIONS]);
 // Ruby heredocs take no space after `<<`, since `a << b` is a shift. Shell allows one,
 // and a backslash before the word, as in `cat << EOF` and `cat <<\EOF`.
 const RUBY_HEREDOC = /^<<([-~]?)(?:'(\w+)'|"(\w+)"|([A-Za-z_]\w*))/;
 const SHELL_HEREDOC = /^<<(-?)[ \t]*(?:'(\w+)'|"(\w+)"|\\?([A-Za-z_]\w*))/;
 // Perl allows a space only before a quoted word, and a quoted word can hold spaces.
 const PERL_HEREDOC = /^<<(~?)(?:[ \t]*'([^']+)'|[ \t]*"([^"]+)"|([A-Za-z_]\w*))/;
+// Crystal heredocs always have the `-`.
+const CRYSTAL_HEREDOC = /^<<(-)(?:'(\w+)'|"(\w+)"|([A-Za-z_]\w*))/;
 // Terraform has no `<<` operator, and nothing may follow the word on its line.
 const TERRAFORM_HEREDOC = /^<<(-?)([\p{ID_Start}_][\p{ID_Continue}-]*)\s*$/u;
-// Kotlin and Scala have raw strings between triple quotes, which run over many lines.
-const RAW_TRIPLE_QUOTE_EXTENSIONS = new Set(['kt', 'kts', 'scala']);
+// Kotlin, Scala, C# and F# have raw strings between triple quotes, which run over many lines.
+const RAW_TRIPLE_QUOTE_EXTENSIONS = new Set(['kt', 'kts', 'scala', 'cs', ...FSHARP_EXTENSIONS]);
+// `@"..."` runs over many lines, and a backslash in it is plain text.
+const VERBATIM_STRING_EXTENSIONS = new Set(['cs', ...FSHARP_EXTENSIONS]);
+const GROOVY_EXTENSIONS = new Set(['groovy', 'gradle']);
 const NESTED_COMMENT_EXTENSIONS = new Set(['rs', 'kt', 'kts', 'scala']);
 export const PHP_EXTENSIONS = new Set(['php', 'phtml']);
 const BACKTICK_EXTENSIONS = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'go']);
@@ -40,6 +47,9 @@ const BACKTICK_EXTENSIONS = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mt
 function getHeredocSyntax(extension) {
   if (extension === 'rb') {
     return RUBY_HEREDOC;
+  }
+  if (extension === 'cr') {
+    return CRYSTAL_HEREDOC;
   }
   return PERL_EXTENSIONS.has(extension) ? PERL_HEREDOC : SHELL_HEREDOC;
 }
@@ -50,6 +60,9 @@ export function getBlockCommentSyntax(extension) {
   }
   if (extension === 'jl') {
     return JULIA_BLOCK;
+  }
+  if (extension === 'nim') {
+    return NIM_BLOCK;
   }
   if (extension === 'sql') {
     return SQL_BLOCK;
@@ -84,13 +97,30 @@ export function scanSlashBlock(text, start, extension, depth = 1) {
   return scanBlockComment(text, start, { open: '/*', close: '*/', nest: NESTED_COMMENT_EXTENSIONS.has(extension) }, depth);
 }
 
+// Languages where a string or block can start on one line and end on a later one.
+const TRACKED_EXTENSIONS = new Set([
+  'py', 'gd', 'nim', 'fish', 'cmake', 'bicep', 'graphql', 'gql', 'toml', 'jl', 'sql', 'java', 'swift', 'rs',
+  ...RAW_TRIPLE_QUOTE_EXTENSIONS, ...GROOVY_EXTENSIONS, ...POWERSHELL_EXTENSIONS, ...BACKTICK_EXTENSIONS,
+  ...HEREDOC_EXTENSIONS, ...TERRAFORM_EXTENSIONS,
+]);
+
 export function tracksMultilineStrings(extension) {
-  return extension === 'py' || extension === 'toml' || extension === 'jl' || extension === 'sql' || extension === 'java' || extension === 'swift' || extension === 'rs' || RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)
-    || POWERSHELL_EXTENSIONS.has(extension) || BACKTICK_EXTENSIONS.has(extension) || HEREDOC_EXTENSIONS.has(extension)
-    || TERRAFORM_EXTENSIONS.has(extension);
+  return TRACKED_EXTENSIONS.has(extension);
 }
 
 const QUOTES = ['"', "'", '`'];
+// CMake closes `[==[` with `]==]`.
+const CMAKE_BRACKET = /^\[(=*)\[/;
+const GRAPHQL_EXTENSIONS = new Set(['graphql', 'gql']);
+// A plain string in these languages can run over several lines.
+const MULTILINE_STRING_EXTENSIONS = new Set([...SHELL_EXTENSIONS, 'fish', ...FSHARP_EXTENSIONS, 'cmake']);
+const ESCAPE_OUTSIDE_STRINGS = new Set(['fish', 'cmake']);
+const CHAR_LITERAL = /^'(?:\\[^']+|[^\\'])'/u;
+
+// F# and Nim write `'` in names and numbers too, as in `x'`, `'T` and `10'i32`.
+function isQuoteInName(text, index) {
+  return /\w/.test(text[index - 1] || '') || !CHAR_LITERAL.test(text.slice(index, index + 12));
+}
 const JSX_EXTENSIONS = new Set(['jsx', 'tsx']);
 const REGEX_PREFIX_KEYWORDS = new Set([
   'return',
@@ -270,7 +300,7 @@ function isRustLifetime(text, index) {
 // A `<<` that shifts bits instead of opening a heredoc: `a<<b` in Ruby and Perl, and anything
 // inside `((...))` arithmetic in shell, such as `$((1<<n))`.
 function isShift(text, index, extension) {
-  if (extension === 'rb' || PERL_EXTENSIONS.has(extension)) {
+  if (extension === 'rb' || extension === 'cr' || PERL_EXTENSIONS.has(extension)) {
     return /[\w)\]}]/.test(text[index - 1] || '');
   }
   const before = text.slice(0, index);
@@ -618,6 +648,7 @@ function readJsxText(text) {
 function findInlineMarker(text, marker, extension, state, code) {
   let quote = state?.quote ?? null;
   let rustRaw = state?.rustRaw ?? false;
+  let verbatim = state?.verbatim ?? false;
   const line = newLineMemory(text);
   // A line without `<` holds no tag, so it holds no JSX text either.
   const jsx = JSX_EXTENSIONS.has(extension) && text.includes('<') ? readJsxText(text) : null;
@@ -631,10 +662,13 @@ function findInlineMarker(text, marker, extension, state, code) {
 
     if (quote) {
       // A backslash is plain text in a Go raw string and in shell single quotes.
-      const literal = (extension === 'go' && quote === '`') || (quote === "'" && SHELL_EXTENSIONS.has(extension))
-        || (quote === '"""' && RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)) || (quote[0] === "'" && extension === 'toml') || rustRaw;
+      const literal = char === '\\' && ((extension === 'go' && quote === '`') || (quote === "'" && SHELL_EXTENSIONS.has(extension))
+        || quote === '*)' || (quote.startsWith('"""') && RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension)) || (quote[0] === "'" && extension === 'toml') || (quote === "'''" && extension === 'bicep') || quote[0] === ']' || rustRaw || verbatim);
       if (char === '\\' && !literal) {
         continuedQuote = i === text.length - 1;
+        i += 1;
+      } else if (verbatim && text.startsWith('""', i)) {
+        // `""` is a quote inside a verbatim string.
         i += 1;
       } else if (text.startsWith(quote, i)) {
         i += quote.length - 1;
@@ -644,6 +678,7 @@ function findInlineMarker(text, marker, extension, state, code) {
         }
         quote = null;
         rustRaw = false;
+        verbatim = false;
       } else if (interpolation && quote === '`' && BACKTICK_EXTENSIONS.has(extension) && extension !== 'go' && text.startsWith('${', i)) {
         interpolation.push(1);
         i += 1;
@@ -703,9 +738,20 @@ function findInlineMarker(text, marker, extension, state, code) {
       }
     }
 
-    if (QUOTES.includes(char)) {
+    const bracket = state && extension === 'cmake' && char === '[' ? CMAKE_BRACKET.exec(text.slice(i)) : null;
+    if (bracket) {
+      quote = `]${bracket[1]}]`;
+      i += bracket[0].length - 1;
+      continue;
+    }
+
+    // CMake has only `"` strings.
+    if (QUOTES.includes(char) && (extension !== 'cmake' || char === '"')) {
       code?.push('""');
       if (char === "'" && extension === 'rs' && isRustLifetime(text, i)) {
+        continue;
+      }
+      if (char === "'" && FSHARP_EXTENSIONS.includes(extension) && isQuoteInName(text, i)) {
         continue;
       }
       if (char === '`' && state?.jsxBacktick) {
@@ -714,17 +760,36 @@ function findInlineMarker(text, marker, extension, state, code) {
       }
       const triple = char.repeat(3);
       const multilineText = (extension === 'java' || extension === 'swift') && char === '"' && /^[ \t\f]*$/.test(text.slice(i + 3));
-      const tripleQuoted = extension === 'py' || extension === 'toml' ? char !== '`'
+      const tripleQuoted = extension === 'py' || extension === 'gd' || extension === 'toml' || GROOVY_EXTENSIONS.has(extension) ? char !== '`'
+        : extension === 'bicep' ? char === "'"
+        : GRAPHQL_EXTENSIONS.has(extension) ? char === '"'
         : multilineText || (RAW_TRIPLE_QUOTE_EXTENSIONS.has(extension) && char === '"');
-      if (state && tripleQuoted && text.startsWith(triple, i)) {
-        quote = triple;
-        i += 2;
+      const opensVerbatim = char === '"' && VERBATIM_STRING_EXTENSIONS.has(extension) && /@\$?$/.test(text.slice(Math.max(0, i - 2), i));
+      if (state && tripleQuoted && !opensVerbatim && text.startsWith(triple, i)) {
+        // C# takes three or more quotes, and the string ends at the same number.
+        quote = extension === 'cs' ? /^"+/.exec(text.slice(i))[0] : triple;
+        i += quote.length - 1;
       } else {
         quote = char;
+        verbatim = opensVerbatim;
         if (state) {
           state.jsxBacktick = false;
         }
       }
+      continue;
+    }
+
+    // `\"` outside a string is a plain character here, as in shell.
+    if (char === '\\' && ESCAPE_OUTSIDE_STRINGS.has(extension)) {
+      code?.push('  ');
+      i += 1;
+      continue;
+    }
+
+    // F# has `(* *)` comments, and `(*)` is the multiply operator.
+    if (state && FSHARP_EXTENSIONS.includes(extension) && text.startsWith('(*', i) && text[i + 2] !== ')') {
+      quote = '*)';
+      i += 1;
       continue;
     }
 
@@ -746,6 +811,10 @@ function findInlineMarker(text, marker, extension, state, code) {
       if (state) {
         state.quote = null;
         if (extension === 'rs') state.rustRaw = false;
+        state.verbatim = false;
+        // `#[[` opens a comment that ends at `]]`, also some lines below.
+        const block = extension === 'cmake' ? CMAKE_BRACKET.exec(text.slice(i + 1)) : null;
+        if (block && !text.includes(`]${block[1]}]`, i)) state.quote = `]${block[1]}]`;
         if (jsx && !jsx.openAtEnd) {
           state.jsxBacktick = false;
         }
@@ -780,11 +849,13 @@ function findInlineMarker(text, marker, extension, state, code) {
   if (state) {
     // Ruby quotes stay on one line: a quote in a regex such as /["']/ would otherwise
     // hide every comment below it. Shell strings have no such literal, so they carry.
-    const multiline = (quote && SHELL_EXTENSIONS.has(extension))
-      || (quote === '`' && BACKTICK_EXTENSIONS.has(extension)) || quote?.length === 3
-      || (extension === 'rs' && (quote === '"' || rustRaw));
+    const multiline = (quote && MULTILINE_STRING_EXTENSIONS.has(extension))
+      || (quote === '`' && BACKTICK_EXTENSIONS.has(extension)) || quote?.length >= 3
+      || (extension === 'rs' && (quote === '"' || rustRaw))
+      || quote?.[0] === ']' || verbatim;
     state.quote = multiline || (code && continuedQuote) ? quote : null;
     if (extension === 'rs') state.rustRaw = rustRaw;
+    state.verbatim = verbatim;
     // A backtick skipped in JSX text waits for its partner on a later line only while
     // the text is still open. A line whose elements all closed has seen the whole text
     // node, so a leftover backtick must not swallow the next real template opener.
@@ -924,7 +995,7 @@ function scanBlockLine(line, extension, state) {
     if (quote) {
       // Backslash is plain text in PowerShell strings; double-quoted strings escape with backtick.
       // An optimizer hint has no escapes, but MySQL strings do.
-      const literal = quote === '*/' || (quote === "'" && isPowerShell);
+      const literal = quote === '*/' || (quote === "'" && isPowerShell) || (quote === '"""' && extension === 'nim');
       const escapeChar = isPowerShell && quote === '"' ? '`' : '\\';
       if (char === escapeChar && !literal) {
         i += 1;
@@ -976,8 +1047,11 @@ function scanBlockLine(line, extension, state) {
       if (char === "'" && extension === 'jl' && /[\w)\]}']/.test(text[i - 1] || '')) {
         continue;
       }
+      if (char === "'" && extension === 'nim' && isQuoteInName(text, i)) {
+        continue;
+      }
       const triple = char.repeat(3);
-      if (state && extension === 'jl' && char !== "'" && text.startsWith(triple, i)) {
+      if (state && ((extension === 'jl' && char !== "'") || (extension === 'nim' && char === '"')) && text.startsWith(triple, i)) {
         quote = triple;
         i += 2;
       } else {
@@ -1244,7 +1318,7 @@ export function readTestCode(lines, extension) {
       state.inBlock = false;
     }
     const code = state.quote ? ['""'] : [];
-    findInlineMarker(text, extension === 'rb' ? '#' : '//', extension, state, code);
+    findInlineMarker(text, extension === 'rb' || extension === 'py' ? '#' : '//', extension, state, code);
     return code.join('');
   });
 }

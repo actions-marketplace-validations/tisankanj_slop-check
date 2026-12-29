@@ -348,6 +348,18 @@ describe('catch-rethrow', () => {
     assert.ok(ruleIds('a.cs', lines('} catch (Exception e) {', '  throw;')).includes('catch-rethrow'));
     assert.ok(ruleIds('a.java', lines('} catch (IOException e) {', '  throw e;', '} finally {')).includes('catch-rethrow'));
   });
+
+  test('flags Kotlin, typed TypeScript and PHP catches that only rethrow', () => {
+    assert.ok(ruleIds('a.ts', lines('try {', '  run();', '} catch (error: unknown) {', '  throw error;', '}')).includes('catch-rethrow'));
+    assert.ok(ruleIds('A.kt', lines('try {', '    run()', '} catch (e: IOException) {', '    throw e', '}')).includes('catch-rethrow'));
+    assert.ok(ruleIds('A.kt', lines('} catch (e: Exception) { throw e }')).includes('catch-rethrow'));
+    assert.ok(ruleIds('a.php', lines('try {', '    run();', '} catch (Exception $e) {', '    throw $e;', '}')).includes('catch-rethrow'));
+    assert.ok(ruleIds('b.php', lines('try { run(); } catch (Exception $e) { throw $e; }')).includes('catch-rethrow'));
+    assert.ok(!ruleIds('A.kt', lines('} catch (e: IOException) {', '    throw Wrapped(e)', '}')).includes('catch-rethrow'));
+    assert.ok(!ruleIds('a.php', lines("} catch (Exception $e) { throw new DomainException('x', 0, $e); }")).includes('catch-rethrow'));
+    assert.ok(!ruleIds('a.ts', lines('} catch (error: unknown) {', '  throw error;', '} catch (other) {')).includes('catch-rethrow'));
+    assert.ok(!ruleIds('A.java', lines('} catch (IOException e) { throw e; }')).includes('catch-rethrow'));
+  });
   test('preserves a rethrow before a sibling Python handler', () => {
     for (const statement of ['raise', 'raise e']) {
       const block = ['  except PermissionError as e:', '    ' + statement];
@@ -376,6 +388,12 @@ describe('catch-rethrow', () => {
 });
 
 describe('restating-comment', () => {
+  test('Protobuf field documentation is not a restating comment', () => {
+    const file = lines('// The user name.', 'string user_name = 1;');
+    assert.ok(!ruleIds('a.proto', file).includes('restating-comment'));
+    assert.ok(ruleIds('a.proto', lines('// your code here')).includes('placeholder-code'));
+    assert.ok(ruleIds('a.js', lines('// get user name', 'getUserName();')).includes('restating-comment'));
+  });
   test('flags comments that repeat the next line', () => {
     assert.ok(ruleIds('a.js', lines('// increment the counter', 'counter++;')).includes('restating-comment'));
     assert.ok(ruleIds('a.js', lines('// get user by id', 'const user = getUserById(id);')).includes('restating-comment'));
@@ -407,6 +425,15 @@ describe('restating-comment', () => {
     assert.ok(!ruleIds('a.py', lines('# 3) Return response.', 'return response')).includes('restating-comment'));
     assert.ok(!ruleIds('a.js', lines('// Step 3: Return response headers.', 'return responseHeaders')).includes('restating-comment'));
     assert.ok(ruleIds('a.js', lines('// get user by id', 'const user = getUserById(id);')).includes('restating-comment'));
+  });
+  test('leaves doc comments alone (#451)', () => {
+    assert.ok(!ruleIds('A.java', lines('/** The package name. */', 'private String packageName;')).includes('restating-comment'));
+    assert.ok(!ruleIds('A.java', lines('/** Clear an extension. */', 'public void clearExtension() {}')).includes('restating-comment'));
+    assert.ok(!ruleIds('a.dart', lines('/// The number of minutes per day.', 'static const int minutesPerDay = 60;')).includes('restating-comment'));
+    assert.ok(!ruleIds('a.ts', lines('/*! The package name. */', 'const packageName = 1;')).includes('restating-comment'));
+    assert.ok(!ruleIds('a.ts', lines('//! The package name.', 'const packageName = 1;')).includes('restating-comment'));
+    assert.ok(ruleIds('a.js', lines('// get user name', 'getUserName();')).includes('restating-comment'));
+    assert.ok(ruleIds('a.js', lines('/* get user name */', 'getUserName();')).includes('restating-comment'));
   });
   test('needs the code line to be added right below', () => {
     assert.ok(!ruleIds('a.js', [[1, '// return the result'], [5, 'return result;']]).includes('restating-comment'));
@@ -1376,5 +1403,74 @@ describe('comments inside TOML strings and Terraform and Perl heredocs (#483)', 
     assert.deepEqual(findings('a.pl', 'my $y = $x << 2;', 'my $z = $x<<WIDTH;', '# Let me check'), ['narration-comment:3']);
     assert.deepEqual(findings('a.pl', 'my $n = $#list; # Let me check'), ['narration-comment:1']);
     assert.deepEqual(findings('a.pl', 'my $x = 1;# print <<EOT;', '# Let me check'), ['narration-comment:2']);
+  });
+});
+
+test('catch-rethrow compares the whole name, with the `$` (#477)', () => {
+  assert.deepEqual(ruleIds('a.js', lines('try { run(); } catch (err) { throw $err; }')), []);
+  assert.deepEqual(ruleIds('a.js', lines('try { run(); } catch ($err) { throw $err; }')), ['catch-rethrow']);
+  assert.deepEqual(ruleIds('a.php', lines('<?php', 'try { run(); } catch (Exception $e) { throw $e; }')), ['catch-rethrow']);
+});
+
+test('catch-rethrow leaves a catch with a comment alone, and an outer catch does not hide a rethrow (#447)', () => {
+  assert.deepEqual(ruleIds('A.cs', lines('try { Run(); }', 'catch (IOException)', '{', '    // The caller retries.', '    throw;', '}')), []);
+  assert.deepEqual(ruleIds('a.js', lines(
+    'try {',
+    '  try { run(); }',
+    '  catch (e) { throw e; }',
+    '} catch (err) {',
+    '  report(err);',
+    '}',
+  )), ['catch-rethrow']);
+});
+
+describe('Groovy triple-quoted strings (#557)', () => {
+  function findings(path, ...texts) {
+    const numbered = lines(...texts).map(([number, text]) => ({ number, text }));
+    return checkFile({ path, lines: numbered }, DEFAULT_RULES)
+      .map((finding) => `${finding.rule}:${finding.line}`);
+  }
+
+  for (const path of ['build.gradle', 'page.groovy', 'Jenkinsfile']) {
+    for (const quote of ['"""', "'''"]) {
+      test(`ignores comment markers inside ${quote} strings in ${path}`, () => {
+        assert.deepEqual(findings(path,
+          `def help = ${quote}`, '// Let me add this for you', quote, 'println help',
+        ), []);
+        assert.deepEqual(findings(path,
+          `def help = ${quote}`, '/* Let me add this for you', quote, '// Let me add this for you',
+        ), ['narration-comment:4']);
+      });
+    }
+  }
+
+  test('a block marker inside a string does not hide later findings in a Jenkinsfile', () => {
+    assert.deepEqual(findings('Jenkinsfile',
+      'node {', "  writeFile file: '.gitignore', text: '''", '/*.log', '/build', "'''",
+      '  // Let me add this for you', '  try { deploy() } catch (e) {}', '}',
+    ), ['narration-comment:6', 'empty-catch:7']);
+  });
+
+  test('a backslash escapes the next character in both kinds of triple quotes', () => {
+    for (const [quote, escaped] of [['"""', '\\"""'], ["'''", "\\'''"]]) {
+      assert.deepEqual(findings('page.groovy',
+        `def help = ${quote}`, `Include ${escaped}`, '// Let me add this for you', quote,
+        '// Let me add this for you',
+      ), ['narration-comment:5'], quote);
+    }
+  });
+
+  test('an unchanged triple-quoted opener is tracked from sourceLines', () => {
+    const sourceLines = [
+      'node {', "  writeFile file: '.gitignore', text: '''", '/*.log', "'''",
+      '  // Let me add this for you', '}',
+    ].map((text, index) => ({ number: index + 1, text }));
+    const onLine = (number) => checkFile({
+      path: 'Jenkinsfile',
+      sourceLines,
+      lines: [sourceLines[number - 1]],
+    }, DEFAULT_RULES).map(({ rule, line }) => `${rule}:${line}`);
+    assert.deepEqual(onLine(3), []);
+    assert.deepEqual(onLine(5), ['narration-comment:5']);
   });
 });

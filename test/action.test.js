@@ -325,25 +325,182 @@ test('comment HTTP failures explain authentication, permissions and rate limitin
   const cases = [
     { status: 401, expected: /401.*invalid or expired.*github-token/ },
     { status: 403, expected: /403.*pull-requests: write.*fork pull requests.*read-only/ },
+    { status: 404, expected: /404/ },
     { status: 403, headers: { 'retry-after': '30' }, expected: /403.*rate limit/ },
     { status: 403, headers: { 'x-ratelimit-remaining': '0' }, expected: /403.*rate limit/ },
     { status: 429, expected: /429.*rate limit/ },
     { status: 500, expected: /500/ },
   ];
   for (const { status, headers, expected } of cases) {
+    const retryable = headers?.['retry-after'] || status >= 500;
+    const attempts = retryable ? 3 : 1;
     for (const previous of [[], [{ status: 200, json: [] }]]) {
       const { repo, env } = setup(t);
-      const { calls, fetchFn } = fakeFetch([...previous, { status, headers, json: { message: env['INPUT_GITHUB-TOKEN'] } }]);
-      const { output, result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+      const failure = { status, headers, json: { message: env['INPUT_GITHUB-TOKEN'] } };
+      const responses = previous.length === 0
+        ? Array(attempts).fill(failure)
+        : [previous[0], ...(retryable && status >= 500
+          ? Array.from({ length: attempts }, () => [failure, { status: 200, json: [] }]).flat()
+          : Array(attempts).fill(failure))];
+      const { calls, fetchFn } = fakeFetch(responses);
+      const { output, result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo, sleep: async () => {} }));
       const warning = output.split('\n').find((line) => line.startsWith('::warning::slop-check could not post'));
       assert.match(warning, expected);
       assert.doesNotMatch(warning, /test-token/);
       if (headers || status === 429) assert.doesNotMatch(warning, /pull-requests: write/);
-      assert.equal(calls.length, previous.length + 1);
+      const expectedCalls = previous.length === 0
+        ? attempts
+        : retryable && status >= 500 ? 1 + attempts * 2 : 1 + attempts;
+      assert.equal(calls.length, expectedCalls);
       assert.equal(result.failed, false);
       assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /Slop score: 25/);
     }
   }
+});
+
+test('a 502 followed by 201 posts one comment and prints no warning (#474)', async (t) => {
+  const { repo, env } = setup(t);
+  const delays = [];
+  const { calls, fetchFn } = fakeFetch([
+    { status: 200, json: [] },
+    { status: 502, json: {} },
+    { status: 200, json: [] },
+    { status: 201, json: {} },
+  ]);
+  const { output, result } = await captureStdout(() => runAction({
+    env, fetchFn, cwd: repo, sleep: async (ms) => { delays.push(ms); },
+  }));
+  assert.equal(result.failed, false);
+  assert.doesNotMatch(output, /::warning::/);
+  assert.deepEqual(calls.map(({ method }) => method), ['GET', 'POST', 'GET', 'POST']);
+  assert.deepEqual(delays, [1000]);
+  assert.ok(calls.every(({ signal }) => signal instanceof AbortSignal));
+  assert.equal(new Set(calls.map(({ signal }) => signal)).size, calls.length);
+});
+
+test('a 502 followed by 200 on PATCH updates the comment without a warning (#474)', async (t) => {
+  const { repo, env } = setup(t);
+  const delays = [];
+  const { calls, fetchFn } = fakeFetch([
+    { status: 200, json: [{ id: 42, body: `${MARKER} old`, user: BOT }] },
+    { status: 502, json: {} },
+    { status: 200, json: {} },
+  ]);
+  const { output, result } = await captureStdout(() => runAction({
+    env, fetchFn, cwd: repo, sleep: async (ms) => { delays.push(ms); },
+  }));
+  assert.equal(result.failed, false);
+  assert.doesNotMatch(output, /::warning::/);
+  assert.deepEqual(calls.map(({ method }) => method), ['GET', 'PATCH', 'PATCH']);
+  assert.deepEqual(delays, [1000]);
+});
+
+test('after the last 502 a warning is still printed and the exit code does not change (#474)', async (t) => {
+  const { repo, env } = setup(t);
+  const delays = [];
+  const { calls, fetchFn } = fakeFetch([
+    { status: 200, json: [] },
+    { status: 502, json: {} },
+    { status: 200, json: [] },
+    { status: 502, json: {} },
+    { status: 200, json: [] },
+    { status: 502, json: {} },
+    { status: 200, json: [] },
+  ]);
+  const { output, result } = await captureStdout(() => runAction({
+    env, fetchFn, cwd: repo, sleep: async (ms) => { delays.push(ms); },
+  }));
+  assert.equal(result.failed, false);
+  assert.match(output, /::warning::slop-check could not post the PR comment \(HTTP 502\)/);
+  assert.deepEqual(calls.map(({ method }) => method), ['GET', 'POST', 'GET', 'POST', 'GET', 'POST', 'GET']);
+  assert.deepEqual(delays, [1000, 3000]);
+});
+
+test('a POST that times out looks for the comment before posting again (#474)', async (t) => {
+  const { repo, env } = setup(t);
+  let posts = 0;
+  const calls = [];
+  const fetchFn = async (url, options = {}) => {
+    calls.push(options.method || 'GET');
+    if ((options.method || 'GET') === 'POST') {
+      posts += 1;
+      throw new DOMException('Request timed out', 'AbortError');
+    }
+    const json = calls.length === 1 ? [] : [{ id: 42, body: `${MARKER} new`, user: BOT }];
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => json };
+  };
+  const { output, result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo, sleep: async () => {} }));
+  assert.equal(result.failed, false);
+  assert.doesNotMatch(output, /::warning::/);
+  assert.equal(posts, 1);
+  assert.deepEqual(calls, ['GET', 'POST', 'GET']);
+});
+
+test('a POST that gets a 5xx looks for the comment before posting again (#474)', async (t) => {
+  const { repo, env } = setup(t);
+  const { calls, fetchFn } = fakeFetch([
+    { status: 200, json: [] },
+    { status: 502, json: {} },
+    { status: 200, json: [{ id: 42, body: `${MARKER} new`, user: BOT }] },
+  ]);
+  const { output, result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo, sleep: async () => {} }));
+  assert.equal(result.failed, false);
+  assert.doesNotMatch(output, /::warning::/);
+  assert.deepEqual(calls.map(({ method }) => method), ['GET', 'POST', 'GET']);
+});
+
+test('rate limits never trigger a request before the server permits it', async (t) => {
+  for (const failure of [
+    { status: 403, headers: { 'retry-after': '60' }, json: {} },
+    { status: 429, json: {} },
+    { status: 429, headers: { 'retry-after': '5', 'x-ratelimit-remaining': '0' }, json: {} },
+    { status: 503, headers: { 'retry-after': '60' }, json: {} },
+  ]) {
+    for (const previous of [[], [{ status: 200, json: [] }]]) {
+      const { repo, env } = setup(t);
+      const delays = [];
+      const { calls, fetchFn } = fakeFetch([...previous, failure]);
+      const { result, output } = await captureStdout(() => runAction({
+        env, fetchFn, cwd: repo, sleep: async (ms) => { delays.push(ms); },
+      }));
+      assert.equal(result.failed, false);
+      assert.match(output, /::warning::slop-check could not post the PR comment/);
+      assert.equal(calls.length, previous.length + 1);
+      assert.deepEqual(delays, []);
+    }
+  }
+});
+
+test('server errors wait 1 second and then 3 seconds without retry-after (#474)', async (t) => {
+  const { repo, env } = setup(t);
+  const delays = [];
+  const { calls, fetchFn } = fakeFetch([
+    { status: 502, json: {} },
+    { status: 502, json: {} },
+    { status: 200, json: [] },
+    { status: 201, json: {} },
+  ]);
+  const { result } = await captureStdout(() => runAction({
+    env, fetchFn, cwd: repo, sleep: async (ms) => { delays.push(ms); },
+  }));
+  assert.equal(result.failed, false);
+  assert.deepEqual(calls.map(({ method }) => method), ['GET', 'GET', 'GET', 'POST']);
+  assert.deepEqual(delays, [1000, 3000]);
+});
+
+test('retry-after seconds set the wait (#474)', async (t) => {
+  const { repo, env } = setup(t);
+  const delays = [];
+  const { fetchFn } = fakeFetch([
+    { status: 429, headers: { 'retry-after': '5' }, json: {} },
+    { status: 200, json: [] },
+    { status: 201, json: {} },
+  ]);
+  const { result } = await captureStdout(() => runAction({
+    env, fetchFn, cwd: repo, sleep: async (ms) => { delays.push(ms); },
+  }));
+  assert.equal(result.failed, false);
+  assert.deepEqual(delays, [5000]);
 });
 
 test('comment network errors report a safe cause code without raw error text or token', async (t) => {
@@ -381,9 +538,11 @@ test('a comment permission failure does not stop the configured score gate', asy
 
 test('a timed-out comment request warns and keeps the summary', async (t) => {
   const { repo, env } = setup(t);
-  const fetchFn = async () => { throw new DOMException('Request timed out', 'AbortError'); };
-  const { output, result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+  let calls = 0;
+  const fetchFn = async () => { calls += 1; throw new DOMException('Request timed out', 'AbortError'); };
+  const { output, result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo, sleep: async () => {} }));
   assert.equal(result.failed, false);
+  assert.equal(calls, 3);
   assert.match(output, /::warning::.*Request timed out/);
   assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /Slop score: 25/);
 });
@@ -404,6 +563,18 @@ test("comment: 'False' and 'FALSE' make no requests", async (t) => {
   }
 });
 
+test('the summary and PR comment name both failed limits from config and inputs', async (t) => {
+  const { repo, env } = setup(t, { inputs: { 'INPUT_FAIL-ON': 'medium' } });
+  commitFile(repo, '.slopcheckrc.json', JSON.stringify({ maxScore: 0 }));
+  const { calls, fetchFn } = fakeFetch([]);
+  const result = await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.equal(result.failed, true);
+  const comment = calls.find((call) => call.method === 'POST').body.body;
+  for (const report of [comment, readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8')]) {
+    assert.match(report, /max-score 0.*fail-on medium/);
+  }
+});
+
 test('a score above max-score fails', async (t) => {
   const { repo, env } = setup(t, { inputs: { 'INPUT_MAX-SCORE': '10', INPUT_COMMENT: 'false' } });
   const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
@@ -421,6 +592,40 @@ test('push with an all-zero before falls back to the default base', async (t) =>
   const result = await quietly(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
   assert.equal(result.score, 25);
   assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /changes since main/);
+});
+
+test('a pull request merge commit compares with its first parent (#448)', async (t) => {
+  const { repo, env, baseSha } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+  git(repo, 'checkout', '-q', 'feature');
+  git(repo, 'rm', '-q', 'b.js');
+  commitFile(repo, 'mine.js', 'export const mine = 1;\n', 'feat: add mine');
+  const headSha = git(repo, 'rev-parse', 'HEAD').trim();
+  git(repo, 'checkout', '-q', 'main');
+  commitFile(repo, 'teammate.js', 'try {\n  run();\n} catch (e) {}\n', 'feat: a game-changer');
+  git(repo, 'merge', '-q', '--no-ff', '-m', 'merge feature', 'feature');
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ pull_request: { number: 7, base: { sha: baseSha }, head: { sha: headSha } } }));
+  const { result } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 0, failed: false });
+  const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.doesNotMatch(summary, /teammate\.js/);
+  assert.doesNotMatch(summary, /empty-catch/);
+  assert.doesNotMatch(summary, /buzzword/);
+  assert.match(summary, /1 file, 1 added line/);
+});
+
+test('a head commit that merges the base branch keeps the base sha rule (#448)', async (t) => {
+  const { repo, env, baseSha } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+  git(repo, 'checkout', '-q', 'feature');
+  git(repo, 'rm', '-q', 'b.js');
+  commitFile(repo, 'mine.js', 'export const mine = 1;\n', 'feat: add mine');
+  git(repo, 'checkout', '-q', 'main');
+  commitFile(repo, 'teammate.js', 'try {\n  run();\n} catch (e) {}\n', 'feat: add teammate');
+  git(repo, 'checkout', '-q', 'feature');
+  git(repo, 'merge', '-q', '--no-ff', '-m', 'merge main', 'main');
+  const headSha = git(repo, 'rev-parse', 'HEAD').trim();
+  writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ pull_request: { number: 7, base: { sha: baseSha }, head: { sha: headSha } } }));
+  const { result } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: 25, failed: false });
 });
 
 test('a missing base commit fails with a clear error', async (t) => {
@@ -461,8 +666,9 @@ test('pull_request_target with the base branch checked out fails instead of repo
   }
   assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
   assert.match(lines.join(''), /::error::slop-check: .*pull_request_target.*github\.event\.pull_request\.head\.sha/);
-  assert.equal(calls.length, 0);
-  assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), '');
+  assert.deepEqual(calls.map(({ method }) => method), ['GET']);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /slop-check could not check this change/);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /pull_request_target/);
   assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), '');
 });
 
@@ -559,6 +765,102 @@ test('a broken .slopcheckrc.json fails with exit code 2 and an error annotation'
   const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
   assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
   assert.match(output, /::error::slop-check: "maxScore" in \.slopcheckrc\.json must be a whole number/);
+});
+
+test('a config error updates an existing comment and writes the summary (#467)', async (t) => {
+  const { repo, env } = setup(t);
+  commitFile(repo, '.slopcheckrc.json', '{ "maxScore": "0" }');
+  const { calls, fetchFn } = fakeFetch([
+    { status: 200, json: [{ id: 42, body: `${MARKER} old report`, user: BOT }] },
+    { status: 200, json: {} },
+  ]);
+  const { result, output } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  assert.match(output, /::error::slop-check: "maxScore" in \.slopcheckrc\.json must be a whole number/);
+  assert.deepEqual(calls.map(({ method, url }) => [method, url]), [
+    ['GET', 'https://api.github.test/repos/someone/app/issues/7/comments?per_page=100'],
+    ['PATCH', 'https://api.github.test/repos/someone/app/issues/comments/42'],
+  ]);
+  const comment = calls.find((call) => call.method === 'PATCH').body.body;
+  assert.match(comment, /^<!-- slop-check -->\n### slop-check could not check this change/);
+  assert.match(comment, /"maxScore" in \.slopcheckrc\.json must be a whole number/);
+  const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /slop-check could not check this change/);
+  assert.match(summary, /"maxScore" in \.slopcheckrc\.json must be a whole number/);
+});
+
+test('comment: on-findings updates an existing comment on a config error (#467)', async (t) => {
+  const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'on-findings' } });
+  commitFile(repo, '.slopcheckrc.json', '{ "maxScore": "0" }');
+  const { calls, fetchFn } = fakeFetch([
+    { status: 200, json: [{ id: 42, body: `${MARKER} old report`, user: BOT }] },
+    { status: 200, json: {} },
+  ]);
+  const { result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  assert.deepEqual(calls.map(({ method }) => method), ['GET', 'PATCH']);
+});
+
+test('a config error does not create a new comment (#467)', async (t) => {
+  const { repo, env } = setup(t);
+  commitFile(repo, '.slopcheckrc.json', '{ "maxScore": "0" }');
+  const { calls, fetchFn } = fakeFetch([{ status: 200, json: [] }]);
+  const { result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  assert.deepEqual(calls.map(({ method }) => method), ['GET']);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /slop-check could not check this change/);
+});
+
+test('comment: false posts nothing on a config error (#467)', async (t) => {
+  const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false' } });
+  commitFile(repo, '.slopcheckrc.json', '{ "maxScore": "0" }');
+  const { calls, fetchFn } = fakeFetch([]);
+  const { result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  assert.equal(calls.length, 0);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /slop-check could not check this change/);
+});
+
+test('a Git error updates an existing comment and writes the summary (#467)', async (t) => {
+  const { temp, env } = setup(t);
+  const { calls, fetchFn } = fakeFetch([
+    { status: 200, json: [{ id: 42, body: `${MARKER} old report`, user: BOT }] },
+    { status: 200, json: {} },
+  ]);
+  const { result, output } = await captureStdout(() => runAction({ env, fetchFn, cwd: temp }));
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  assert.match(output, /::error::slop-check: not inside a git repository/);
+  assert.deepEqual(calls.map(({ method }) => method), ['GET', 'PATCH']);
+  const comment = calls.find((call) => call.method === 'PATCH').body.body;
+  assert.match(comment, /not inside a git repository/);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /not inside a git repository/);
+});
+
+test('an error before the folder is resolved does not touch the comment (#467)', async (t) => {
+  const { repo, env } = setup(t, { inputs: { 'INPUT_WORKING-DIRECTORY': 'missing' } });
+  const { calls, fetchFn } = fakeFetch([]);
+  const { result, output } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  assert.match(output, /working-directory "missing" does not exist/);
+  assert.equal(calls.length, 0);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /working-directory "missing" does not exist/);
+});
+
+test('error text from a config file cannot break the summary or comment (#467)', async (t) => {
+  const { repo, env } = setup(t);
+  commitFile(repo, '.slopcheckrc.json', '{ "extends": "./a```b.json" }');
+  const { calls, fetchFn } = fakeFetch([
+    { status: 200, json: [{ id: 42, body: `${MARKER} old report`, user: BOT }] },
+    { status: 200, json: {} },
+  ]);
+  const { result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.deepEqual(result, { score: null, failed: true, exitCode: 2 });
+  const comment = calls.find((call) => call.method === 'PATCH').body.body;
+  const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+  for (const text of [comment, summary]) {
+    assert.match(text, /^````+text$/m);
+    assert.match(text, /could not read a```b\.json/);
+  }
 });
 
 test('text from .slopcheckrc.json cannot start a workflow command in the log', async (t) => {
@@ -674,15 +976,20 @@ for (const scenario of ['found', 'missing', 'rate limited', 'foreign host', 'cyc
       ? `${env.GITHUB_API_URL}/repositories/123456/issues/7/comments?per_page=100&page=2`
       : `${first}&page=2`;
     const next = scenario === 'foreign host' ? 'https://elsewhere.test/comments' : second;
-    const responses = [
-      { status: 200, json: [{ id: 1, body: 'unrelated' }], link: `<${next}>; rel="next"` },
-      { status: scenario === 'rate limited' ? 429 : 200,
-        json: ['found', 'repository id path'].includes(scenario) ? [{ id: 42, body: `${MARKER} old`, user: BOT }] : [],
-        link: scenario === 'cycle' ? `<${first}>; rel="next"` : null },
-      { status: 200, json: {} },
-    ];
+    const responses = scenario === 'rate limited'
+      ? [
+        { status: 200, json: [{ id: 1, body: 'unrelated' }], link: `<${next}>; rel="next"` },
+        { status: 429, json: {} },
+      ]
+      : [
+        { status: 200, json: [{ id: 1, body: 'unrelated' }], link: `<${next}>; rel="next"` },
+        { status: 200,
+          json: ['found', 'repository id path'].includes(scenario) ? [{ id: 42, body: `${MARKER} old`, user: BOT }] : [],
+          link: scenario === 'cycle' ? `<${first}>; rel="next"` : null },
+        { status: 200, json: {} },
+      ];
     const { calls, fetchFn } = fakeFetch(responses);
-    await quietly(() => runAction({ env, fetchFn, cwd: repo }));
+    await quietly(() => runAction({ env, fetchFn, cwd: repo, sleep: async () => {} }));
     const expected = [['GET', first]];
     if (scenario !== 'foreign host') expected.push(['GET', second]);
     if (['found', 'repository id path'].includes(scenario)) expected.push(['PATCH', `${env.GITHUB_API_URL}/repos/someone/app/issues/comments/42`]);
@@ -1047,7 +1354,7 @@ test('push to a feature branch on a full single-branch clone without the default
     assert.deepEqual(result, { score: null, failed: true, exitCode: 2 }, label);
     assert.match(output, /::error::slop-check: base branch main is not in this clone\. Use actions\/checkout with fetch-depth: 0\./, label);
     assert.doesNotMatch(output, /teammate\.js/, label);
-    assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), '', label);
+    assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /base branch main is not in this clone/, label);
   }
 });
 
@@ -1070,7 +1377,7 @@ test('new-branch push and workflow_dispatch fail on a shallow clone with no defa
     const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: clone }));
     assert.deepEqual(result, { score: null, failed: true, exitCode: 2 }, eventName);
     assert.match(output, /::error::.*fetch-depth: 0, or set scope: all/, eventName);
-    assert.equal(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), '', eventName);
+    assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /fetch-depth: 0, or set scope: all/, eventName);
   }
 
   const allRun = setup(t, {
@@ -1187,6 +1494,9 @@ test('fail-on fails the job on a high finding even when the score is under max-s
   assert.deepEqual(result, { score: 25, failed: true });
   assert.match(output, /::error::A high finding is at or above fail-on high\./);
   assert.doesNotMatch(output, /is above max-score/);
+  const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /fail-on high/);
+  assert.doesNotMatch(summary, /max-score/);
   const actionOutput = readFileSync(env.GITHUB_OUTPUT, 'utf8');
   assert.match(actionOutput, /^high=1$/m);
   assert.match(actionOutput, /^medium=0$/m);
@@ -1265,6 +1575,27 @@ test('paths that select no file say so in the log and do not fail', async (t) =>
   }
 });
 
+test('paths with a brace list or a leading ! fail instead of checking nothing', async (t) => {
+  for (const paths of ['packages/{a,b}', 'lib\n!lib/vendor', '{a, b}/src', 'src/*.{js,ts}']) {
+    const { repo, env } = setup(t, { inputs: { INPUT_COMMENT: 'false', INPUT_PATHS: paths } });
+    const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    assert.deepEqual(result, { score: null, failed: true, exitCode: 2 }, paths);
+    assert.match(output, /::error::slop-check: paths does not support/, paths);
+  }
+});
+
+test('paths keeps folder names with brackets and paired braces', async (t) => {
+  for (const paths of ['app/[slug]', '{{project}}', 'docs/a!b']) {
+    const { repo, env, baseSha } = setup(t, { inputs: { INPUT_COMMENT: 'false', INPUT_PATHS: paths } });
+    mkdirSync(join(repo, paths), { recursive: true });
+    commitFile(repo, `${paths}/index.js`, 'try {\n  run();\n} catch (e) {}\n');
+    writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ pull_request: { number: 7, base: { sha: baseSha } } }));
+    const { result, output } = await captureStdout(() => runAction({ env, fetchFn: fakeFetch([]).fetchFn, cwd: repo }));
+    assert.equal(result.failed, false, paths);
+    assert.ok(result.score > 0, `${paths}: ${output}`);
+  }
+});
+
 test('one paths selection written in different ways keeps one comment', async (t) => {
   const markers = new Set();
   for (const paths of ['packages/a, lib', './packages/a/\nlib/', 'lib\r\npackages//a', 'lib, packages/a, ./lib']) {
@@ -1292,4 +1623,42 @@ test('a rule set to "warn" emits ::notice and does not fail max-score or fail-on
     'score=0\nfindings=1\nlabel=Hand-written\nhigh=0\nmedium=0\nlow=0\npassed=true\n',
   );
   assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /\[warn\] Error swallowed/);
+});
+
+test('a very long error still fits in the comment (#467)', async (t) => {
+  const { repo, env } = setup(t);
+  commitFile(repo, '.slopcheckrc.json', JSON.stringify({ extends: `../${'A'.repeat(70000)}` }));
+  const { calls, fetchFn } = fakeFetch([
+    { status: 200, json: [{ id: 42, body: `${MARKER} old report`, user: BOT }] },
+    { status: 200, json: {} },
+  ]);
+  const { result } = await captureStdout(() => runAction({ env, fetchFn, cwd: repo }));
+  assert.equal(result.exitCode, 2);
+  const comment = calls.find((call) => call.method === 'PATCH').body.body;
+  assert.ok(comment.length < 3000);
+  assert.match(comment, /cut short, see the job log\)\n```\n$/);
+});
+
+test('a retry waits before it looks for the comment, so a late one is not posted twice (#474)', async (t) => {
+  const { repo, env } = setup(t);
+  const { calls, fetchFn } = fakeFetch([
+    { status: 200, json: [] },
+    { status: 502, json: {} },
+    { status: 200, json: [{ id: 42, body: `${MARKER} new`, user: BOT }] },
+  ]);
+  await captureStdout(() => runAction({ env, fetchFn, cwd: repo, sleep: async () => { calls.push({ method: 'WAIT' }); } }));
+  assert.deepEqual(calls.map(({ method }) => method), ['GET', 'POST', 'WAIT', 'GET']);
+});
+
+test('all waits for one comment stay under a minute (#474)', async (t) => {
+  const { repo, env } = setup(t);
+  let waited = 0;
+  const slow = { status: 503, headers: { 'retry-after': '25' }, json: {} };
+  const { fetchFn } = fakeFetch([slow, slow, { status: 200, json: [] }, slow, { status: 200, json: [] }]);
+  const { output, result } = await captureStdout(() => runAction({
+    env, fetchFn, cwd: repo, sleep: async (ms) => { waited += ms; },
+  }));
+  assert.equal(result.failed, false);
+  assert.equal(waited, 50000);
+  assert.match(output, /::warning::slop-check could not post the PR comment \(HTTP 503\)/);
 });

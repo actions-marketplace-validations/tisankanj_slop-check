@@ -13,9 +13,10 @@ function makeFile(path, text) {
   };
 }
 
-test('recognizes Vue, Svelte, HTML, CSS, SCSS, and Less files', () => {
+test('recognizes Vue, Svelte, Astro, HTML, CSS, SCSS, and Less files', () => {
   assert.deepEqual(getLanguage('src/App.vue'), { style: 'sfc' });
   assert.deepEqual(getLanguage('src/Card.svelte'), { style: 'sfc' });
+  assert.deepEqual(getLanguage('src/Card.astro'), { style: 'sfc' });
   assert.deepEqual(getLanguage('public/index.html'), { style: 'html' });
   assert.deepEqual(getLanguage('public/page.htm'), { style: 'html' });
   assert.deepEqual(getLanguage('src/app.css'), { style: 'css' });
@@ -254,6 +255,38 @@ test('type-escape checks TypeScript script blocks in Vue and Svelte, not plain J
   assert.deepEqual(plainJs.filter((f) => f.rule === 'type-escape'), []);
 });
 
+test('reads Astro frontmatter, script, style and page comments (#393)', () => {
+  const frontmatter = checkFile(makeFile('src/Card.astro', [
+    '---',
+    '// ... existing code ...',
+    'const user: any = await load();',
+    '---',
+    '<h1>{user.name}</h1>',
+  ].join('\n')), ALL_ENABLED);
+  assert.deepEqual(frontmatter.map((f) => `${f.line}:${f.rule}`), ['2:placeholder-code', '3:type-escape']);
+
+  const blocks = checkFile(makeFile('src/Card.astro', [
+    '<script>',
+    'const b: any = null;',
+    '</script>',
+    '<style>',
+    '/* ... existing styles ... */',
+    '</style>',
+    '<!-- ... existing code ... -->',
+  ].join('\n')), ALL_ENABLED);
+  assert.deepEqual(blocks.map((f) => `${f.line}:${f.rule}`), ['2:type-escape', '5:placeholder-code', '7:placeholder-code']);
+
+  const later = checkFile(makeFile('src/Card.astro', [
+    '---',
+    'const user = await load();',
+    '---',
+    '<h1>{user.name}</h1>',
+    '---',
+    'const x: any = 1;',
+  ].join('\n')), ALL_ENABLED);
+  assert.deepEqual(later, []);
+});
+
 test('reads every markup comment but not comments inside an attribute (#485)', () => {
   const lines = [
     '<p>a</p><!-- Let me 1 -->',
@@ -315,6 +348,14 @@ test('a <!-- in a script string or an expression does not hide the comments belo
     assert.deepEqual(findings.map((f) => `${f.line}:${f.rule}`), ['2:narration-comment', '4:debug-leftover'], text);
   }
   assert.deepEqual(checkFile(makeFile('a.svelte', '<b on:click={() => go()} title="<!-- Let me check -->">x</b>'), ALL_ENABLED), []);
+});
+
+test('Astro frontmatter is one block, and a self-closing tag opens none (#393)', () => {
+  const found = (texts) => checkFile({ path: 'src/A.astro', lines: texts.map((text, index) => ({ number: index + 1, text })) }, ALL_ENABLED)
+    .map((finding) => `${finding.line} ${finding.rule}`);
+  assert.deepEqual(found(['---', 'const s = `', '// TODO: implement', '`;', '// TODO: implement', '---']), ['5 placeholder-code']);
+  assert.deepEqual(found(['<script src="/x.js" />', '<style is:global />', '<p>// TODO: implement</p>']), []);
+  assert.deepEqual(found(['---', "const key = process.env.API_KEY || 'dev-secret';", '---']), ['2 secret-fallback']);
 });
 
 test('reads a long line of script tags quickly', () => {

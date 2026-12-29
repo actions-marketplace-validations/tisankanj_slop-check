@@ -7,6 +7,31 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Added
 
+- `--format junit` prints a JUnit XML report with one test case per file or commit that has findings
+  ([#572](https://github.com/tisankanj/slop-check/pull/572), [@shiwng](https://github.com/shiwng)).
+- `--stdin-filename <path>` checks one unsaved file from standard input, for editor plugins and
+  agent hooks
+  ([#570](https://github.com/tisankanj/slop-check/pull/570), [@shiwng](https://github.com/shiwng)).
+- A leading `!` in `ignore` or `--ignore` takes matching paths back out of the built-in ignore list
+  and earlier ignore entries, such as `!tools/build/**`
+  ([#571](https://github.com/tisankanj/slop-check/pull/571), [@shiwng](https://github.com/shiwng)).
+- Support Astro files: frontmatter and `<script>` blocks are read as TypeScript, `<style>` as CSS,
+  and page comments as HTML
+  ([#585](https://github.com/tisankanj/slop-check/pull/585), [@shiwng](https://github.com/shiwng)).
+- Check Protobuf, Prisma and Bicep files as `//` comments and GraphQL, HCL and CMake files as `#`
+  comments
+  ([#584](https://github.com/tisankanj/slop-check/pull/584), [@shiwng](https://github.com/shiwng)).
+- Check F#, GLSL, HLSL, WGSL and Metal files as `//` comments and Nim, Crystal, GDScript and fish files as `#`
+  comments
+  ([#583](https://github.com/tisankanj/slop-check/pull/583), [@shiwng](https://github.com/shiwng)).
+- New `chat-citation` rule flags citation markers pasted from a chat, such as
+  `:contentReference[oaicite:2]`, `【4†source】` and `turn0search3` <!-- slop-check-ignore chat-citation -->
+  ([#569](https://github.com/tisankanj/slop-check/pull/569), [@shiwng](https://github.com/shiwng)).
+- New `edit-marker` rule flags edit blocks and unresolved Git conflict markers left in a file
+  ([#568](https://github.com/tisankanj/slop-check/pull/568), [@shiwng](https://github.com/shiwng)).
+- `placeholder-test` now flags `assertTrue(true)`, `Assert.True(true)`, `assert.True(t, true)`,
+  `assert!(true)` and `XCTAssertTrue(true)` in Java, Kotlin, C#, Go, Rust and Swift tests
+  ([#567](https://github.com/tisankanj/slop-check/pull/567), [@shiwng](https://github.com/shiwng)).
 - A rule in `.slopcheckrc.json` (`rules` and `overrides`) can now be set to `"warn"`: its findings
   are reported (`[warn]` in text, `"level": "warn"` in JSON, `note` in SARIF, `info` in GitLab,
   and `::notice` in GitHub Actions) without counting in the score, `--max-score` or `--fail-on`
@@ -28,6 +53,47 @@ Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
 ### Fixed
 
+- The Action retries comment requests up to two times on 5xx or rate limits with a short `retry-after`,
+  stopping on longer waits and checking for a comment before retrying an ambiguous POST
+  ([#575](https://github.com/tisankanj/slop-check/pull/575), [@shiwng](https://github.com/shiwng)).
+- The Action writes the error to the job summary and updates an existing comment when a run stops
+  with exit 2, instead of leaving the last passing report
+  ([#574](https://github.com/tisankanj/slop-check/pull/574), [@shiwng](https://github.com/shiwng)).
+- Markdown reports, job summaries and pull request comments name each failed limit
+  (`max-score`, `fail-on` or both), even when the report is cut short
+  ([#558](https://github.com/tisankanj/slop-check/pull/558), [@Pybsama](https://github.com/Pybsama)).
+- On a pull request, the Action compares a merge commit with its first parent, so commits others
+  merged into the base branch are no longer scored as part of the pull request
+  ([#580](https://github.com/tisankanj/slop-check/pull/580), [@shiwng](https://github.com/shiwng)).
+- `catch-rethrow` no longer flags a new re-raise handler when a later handler of the same `try`
+  follows, even when that handler is unchanged or sits below comments
+  ([#579](https://github.com/tisankanj/slop-check/pull/579), [@shiwng](https://github.com/shiwng)).
+- `placeholder-test` now sees the unchanged Python test header and unchanged lines below a new
+  `assert True` in a diff
+  ([#578](https://github.com/tisankanj/slop-check/pull/578), [@shiwng](https://github.com/shiwng)).
+- `debug-leftover` no longer flags `breakpoint()` or `console.debug(` inside strings, comments or
+  method names
+  ([#566](https://github.com/tisankanj/slop-check/pull/566), [@shiwng](https://github.com/shiwng)).
+- `restating-comment` no longer flags doc comments such as `/** The package name. */` or `/// The number of minutes per day.`
+  ([#565](https://github.com/tisankanj/slop-check/pull/565), [@shiwng](https://github.com/shiwng)).
+- `placeholder-value` no longer flags upper case names that only contain `YOUR_` in the middle, such
+  as `CHANGE_YOUR_PASSWORD` or `CONFIRM_YOUR_ID`
+  ([#564](https://github.com/tisankanj/slop-check/pull/564), [@shiwng](https://github.com/shiwng)).
+- `ai-attribution` no longer flags human co-authors whose name or email domain happens to contain a
+  tool name, such as `Claude Martin` or `Devin Moreno`
+  ([#563](https://github.com/tisankanj/slop-check/pull/563), [@shiwng](https://github.com/shiwng)).
+- `catch-rethrow` flags a catch that only rethrows in Kotlin (`catch (e: IOException) { throw e }`),
+  typed TypeScript (`catch (error: unknown)`) and PHP (`catch (Exception $e) { throw $e; }`), on one line
+  or over several, and still leaves a catch that throws another error or is followed by another catch alone
+  ([#562](https://github.com/tisankanj/slop-check/pull/562), [@jay23606](https://github.com/jay23606)).
+- The Action fails with a message when `paths` has a brace list such as `packages/{a,b}` or a leading `!`.
+  It used to match no file and pass without checking anything
+  ([#561](https://github.com/tisankanj/slop-check/pull/561), [@imanhaikal](https://github.com/imanhaikal)).
+- Groovy `'''` and `"""` strings in `.groovy`, `.gradle` and `Jenkinsfile` files are tracked, so a
+  `//` or `/*` inside one is not read as a comment and cannot hide findings below it
+  ([#560](https://github.com/tisankanj/slop-check/pull/560), [@flaviomartil](https://github.com/flaviomartil)).
+- The check skips files marked as generated by Android tools, protoc or .NET in a header comment
+  ([#559](https://github.com/tisankanj/slop-check/pull/559), [@Debykyl88](https://github.com/Debykyl88)).
 - Bumping a submodule no longer scores files inside it when Git's `diff.submodule` is set to `diff`
   ([#547](https://github.com/tisankanj/slop-check/pull/547), [@Pybsama](https://github.com/Pybsama)).
 - The GitLab Code Quality recipe in the README compares a merge request with its target branch, not always the

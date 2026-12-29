@@ -6,7 +6,7 @@ import { appendFileSync, constants, lstatSync, readFileSync, realpathSync, statS
 import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import { loadConfig } from './config.js';
 import { commitExists, findRepoRoot, headContains, isShallowRepository, SlopCheckError } from './git.js';
-import { countSeverities, docsUrl, escapeMessage, formatAnnotations, formatMarkdown, formatSarif, formatText } from './report.js';
+import { codeFence, countSeverities, docsUrl, escapeMessage, formatAnnotations, formatMarkdown, formatSarif, formatText } from './report.js';
 import { runCheck } from './run.js';
 
 const MARKER = '<!-- slop-check -->';
@@ -57,6 +57,13 @@ function readInputs(env) {
     scope: parseScopeInput(env.INPUT_SCOPE),
     token: env['INPUT_GITHUB-TOKEN'] || '',
   };
+}
+
+// The input is split at commas, so `packages/{a,b}` arrives as `packages/{a` and `b}`. Neither
+// matches a file, and neither does a pattern starting with `!`, so the job would check nothing
+// and pass. Names such as `app/[slug]` and `{{project}}` are real folders and stay valid.
+function findUnsupportedPath(paths) {
+  return paths.find((path) => path.startsWith('!') || path.split('{').length !== path.split('}').length);
 }
 
 function readEvent(env) {
@@ -117,7 +124,7 @@ function findDefaultBranchRef(root, defaultBranch) {
 
 function pickBase(eventName, event, root) {
   if (event.pull_request) {
-    return { baseSha: event.pull_request.base.sha };
+    return { baseSha: event.pull_request.base.sha, headSha: event.pull_request.head?.sha };
   }
   // A push to a feature branch may merge the default branch in; diffing from `before`
   // would score every line brought in from the default branch (#90). A workflow_dispatch
@@ -182,8 +189,40 @@ function commentMarker(folder, paths = []) {
   return `<!-- slop-check: ${folder ? `${encodeURIComponent(folder)} ` : ''}paths ${hash} -->`;
 }
 
-function buildReport(result, marker = MARKER, maxBytes) {
-  return formatMarkdown(result, { marker, docsUrl: docsUrl(), fullReport: 'in the job log', maxBytes });
+// A config file can put a very long name in the error, and GitHub refuses a comment over 65,536
+// characters. The job log has the whole text.
+const MAX_ERROR_LENGTH = 2000;
+
+function errorReport(message, marker = MARKER) {
+  const text = message.length > MAX_ERROR_LENGTH
+    ? `${message.slice(0, MAX_ERROR_LENGTH)}... (cut short, see the job log)`
+    : message.trimEnd();
+  const fence = codeFence(text);
+  return `${marker}\n### slop-check could not check this change\n\n${fence}text\n${text}\n${fence}\n`;
+}
+
+async function reportError(env, inputs, event, folder, message, fetchFn, sleep) {
+  const marker = folder === undefined ? MARKER : commentMarker(folder, inputs.paths);
+  if (env.GITHUB_STEP_SUMMARY) {
+    try {
+      appendFileSync(env.GITHUB_STEP_SUMMARY, errorReport(message, marker));
+    } catch {
+      process.stdout.write('::warning::slop-check could not write the job summary.\n');
+    }
+  }
+  const prNumber = event.pull_request ? event.pull_request.number : null;
+  if (folder === undefined || !inputs.comment || !prNumber || !inputs.token) {
+    return;
+  }
+  let failure;
+  try {
+    failure = await upsertComment(env, inputs, prNumber, errorReport(message, marker), fetchFn, false, marker, sleep);
+  } catch (error) {
+    failure = commentRequestFailure(error, inputs.token);
+  }
+  if (failure) {
+    process.stdout.write(`::warning::slop-check could not post the PR comment (${escapeMessage(failure)}). The job summary has the report.\n`);
+  }
 }
 
 // Only a personal access token can read /user. GITHUB_TOKEN is refused, and it posts as a bot.
@@ -246,7 +285,64 @@ function commentRequestFailure(error, token) {
   return `Request failed${safeCode}; check the network, proxy and TLS certificate.`;
 }
 
-async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissing, marker = MARKER) {
+const RETRY_DELAYS = [1000, 3000];
+const MAX_RETRY_DELAY = 30000;
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function retryDelay(response, attempt) {
+  if (response.headers?.get('x-ratelimit-remaining') === '0') return null;
+  const header = response.headers?.get('retry-after');
+  if (header != null) {
+    const seconds = Number(header);
+    const date = Date.parse(header);
+    const delay = Number.isFinite(seconds) && seconds >= 0
+      ? seconds * 1000
+      : Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+    return delay !== null && delay <= MAX_RETRY_DELAY ? delay : null;
+  }
+  // Without a Retry-After, GitHub requires at least a minute for a rate limit.
+  // This exceeds the action's wait budget, so leave the report in the summary.
+  if (response.status === 429 || response.status === 403) return null;
+  return RETRY_DELAYS[attempt];
+}
+
+function isRetryableResponse(response) {
+  return response.status === 429
+    || (response.status >= 500 && response.status <= 599)
+    || (response.status === 403 && response.headers?.get('retry-after') != null);
+}
+
+function isTimeoutError(error) {
+  return error?.name === 'AbortError' || error?.name === 'TimeoutError';
+}
+
+// All the waits for one comment together, so a failing API cannot hold the job for minutes.
+const MAX_TOTAL_DELAY = 60000;
+
+// `wait` returns false when there is no time left to wait.
+async function fetchWithRetry(fetchFn, url, options, wait) {
+  for (let attempt = 0; ; attempt += 1) {
+    let response;
+    try {
+      response = await fetchFn(url, { ...options, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+    } catch (error) {
+      if (!isTimeoutError(error) || attempt >= 2 || !await wait(RETRY_DELAYS[attempt])) {
+        throw error;
+      }
+      continue;
+    }
+    if (!isRetryableResponse(response) || attempt >= 2) {
+      return response;
+    }
+    const delay = retryDelay(response, attempt);
+    if (delay === null || !await wait(delay)) return response;
+  }
+}
+
+async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissing, marker = MARKER, sleep = defaultSleep) {
   const apiRoot = env.GITHUB_API_URL || 'https://api.github.com';
   const api = `${apiRoot}/repos/${env.GITHUB_REPOSITORY}`;
   const headers = {
@@ -255,52 +351,114 @@ async function upsertComment(env, inputs, prNumber, body, fetchFn, createIfMissi
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': 'slop-check',
   };
+  let delayLeft = MAX_TOTAL_DELAY;
+  const wait = async (ms) => {
+    if (ms > delayLeft) {
+      return false;
+    }
+    delayLeft -= ms;
+    await sleep(ms);
+    return true;
+  };
+  const retryFetch = (url, options) => fetchWithRetry(fetchFn, url, options, wait);
 
   let tokenLogin;
   const getTokenLogin = async () => {
     if (tokenLogin === undefined) {
-      tokenLogin = await fetchTokenLogin(apiRoot, headers, fetchFn);
+      tokenLogin = await fetchTokenLogin(apiRoot, headers, retryFetch);
     }
     return tokenLogin;
   };
 
   const commentsUrl = `${api}/issues/${prNumber}/comments?per_page=100`;
-  let page = commentsUrl;
-  let existing;
-  const visited = new Set();
-  while (page) {
-    const url = new URL(page);
-    const allowed = new URL(commentsUrl);
-    // GitHub's next links name the repository by id: /repositories/<id>/issues/<n>/comments.
-    if (url.origin !== allowed.origin || !url.pathname.endsWith(`/issues/${prNumber}/comments`) ||
-        url.username || url.password || visited.has(url.href) || visited.size >= 1000) {
-      throw new Error('Invalid or repeated comment pagination link');
+  const findExisting = async () => {
+    let page = commentsUrl;
+    const visited = new Set();
+    while (page) {
+      const url = new URL(page);
+      const allowed = new URL(commentsUrl);
+      // GitHub's next links name the repository by id: /repositories/<id>/issues/<n>/comments.
+      if (url.origin !== allowed.origin || !url.pathname.endsWith(`/issues/${prNumber}/comments`) ||
+          url.username || url.password || visited.has(url.href) || visited.size >= 1000) {
+        throw new Error('Invalid or repeated comment pagination link');
+      }
+      visited.add(url.href);
+      const list = await retryFetch(url.href, { headers });
+      if (!list.ok) {
+        return { failure: commentHttpFailure(list) };
+      }
+      const comments = await list.json();
+      const existing = await findOwnComment(comments, getTokenLogin, marker);
+      if (existing) {
+        return { existing };
+      }
+      const link = list.headers?.get('link') || '';
+      const next = link.split(',').map((part) => /^\s*<([^>]+)>;\s*rel="next"\s*$/.exec(part)).find(Boolean);
+      page = next ? new URL(next[1], url).href : null;
     }
-    visited.add(url.href);
-    const list = await fetchFn(url.href, { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
-    if (!list.ok) {
-      return commentHttpFailure(list);
-    }
-    const comments = await list.json();
-    existing = await findOwnComment(comments, getTokenLogin, marker);
-    if (existing) {
-      break;
-    }
-    const link = list.headers?.get('link') || '';
-    const next = link.split(',').map((part) => /^\s*<([^>]+)>;\s*rel="next"\s*$/.exec(part)).find(Boolean);
-    page = next ? new URL(next[1], url).href : null;
-  }
+    return {};
+  };
 
+  const found = await findExisting();
+  if (found.failure) {
+    return found.failure;
+  }
+  const existing = found.existing;
   if (!existing && !createIfMissing) {
     return null;
   }
-  const request = existing
-    ? { url: `${api}/issues/comments/${existing.id}`, method: 'PATCH' }
-    : { url: `${api}/issues/${prNumber}/comments`, method: 'POST' };
-  const response = await fetchFn(request.url, {
-    method: request.method, headers, body: JSON.stringify({ body }), signal: AbortSignal.timeout(API_TIMEOUT_MS),
-  });
-  return response.ok ? null : commentHttpFailure(response);
+  if (existing) {
+    const response = await retryFetch(`${api}/issues/comments/${existing.id}`, {
+      method: 'PATCH', headers, body: JSON.stringify({ body }),
+    });
+    return response.ok ? null : commentHttpFailure(response);
+  }
+
+  const postUrl = `${api}/issues/${prNumber}/comments`;
+  let lastError;
+  for (let attempt = 0; ; attempt += 1) {
+    let response;
+    let timedOut = false;
+    try {
+      response = await fetchFn(postUrl, {
+        method: 'POST', headers, body: JSON.stringify({ body }), signal: AbortSignal.timeout(API_TIMEOUT_MS),
+      });
+    } catch (error) {
+      if (!isTimeoutError(error)) {
+        throw error;
+      }
+      timedOut = true;
+      lastError = error;
+    }
+    if (!timedOut) {
+      if (response.ok) {
+        return null;
+      }
+      if (!isRetryableResponse(response)) {
+        return commentHttpFailure(response);
+      }
+    }
+    const delay = timedOut ? RETRY_DELAYS[attempt] : retryDelay(response, attempt);
+    if (delay === null) return commentHttpFailure(response);
+    const canRetry = attempt < 2 && await wait(delay);
+    // A POST that timed out or got a 5xx may still have worked, and GitHub can store the comment a
+    // moment later, so look for it again after the wait.
+    if (timedOut || response.status >= 500) {
+      const check = await findExisting();
+      if (check.failure) {
+        return check.failure;
+      }
+      if (check.existing) {
+        return null;
+      }
+    }
+    if (!canRetry) {
+      if (timedOut) {
+        throw lastError;
+      }
+      return commentHttpFailure(response);
+    }
+  }
 }
 
 // Returns the folder to check and its path inside the workspace, with `/`
@@ -353,7 +511,7 @@ function writeSarif(cwd, file, result) {
   }
 }
 
-export async function runAction({ env, fetchFn, cwd }) {
+export async function runAction({ env, fetchFn, cwd, sleep = defaultSleep }) {
   const inputs = readInputs(env);
   const event = readEvent(env);
 
@@ -381,6 +539,13 @@ export async function runAction({ env, fetchFn, cwd }) {
     if (inputs.baseline && inputs.scope !== 'all') {
       throw new SlopCheckError('baseline requires scope: all');
     }
+    const unsupportedPath = findUnsupportedPath(inputs.paths);
+    if (unsupportedPath !== undefined) {
+      throw new SlopCheckError(
+        `paths does not support "${unsupportedPath}": brace lists such as {a,b} and a leading ! do not work here. `
+        + 'List each path on its own line.',
+      );
+    }
     const workingDirectory = resolveWorkingDirectory(cwd, inputs.workingDirectory);
     const workdir = workingDirectory.dir;
     folder = workingDirectory.folder;
@@ -404,6 +569,7 @@ export async function runAction({ env, fetchFn, cwd }) {
       for (const error of config.errors) {
         process.stdout.write(`::error::slop-check: ${escapeMessage(error)}\n`);
       }
+      await reportError(env, inputs, event, folder, config.errors.join('\n'), fetchFn, sleep);
       return { score: null, failed: true, exitCode: 2 };
     }
     requirePullRequestHead(env.GITHUB_EVENT_NAME, event, root);
@@ -429,6 +595,7 @@ export async function runAction({ env, fetchFn, cwd }) {
       throw error;
     }
     process.stdout.write(`::error::slop-check: ${escapeMessage(error.message)}\n`);
+    await reportError(env, inputs, event, folder, error.message, fetchFn, sleep);
     return { score: null, failed: true, exitCode: 2 };
   }
 
@@ -441,35 +608,9 @@ export async function runAction({ env, fetchFn, cwd }) {
   if (inputs.annotations) {
     writeAnnotations(result.findings);
   }
-  const marker = commentMarker(folder, inputs.paths);
-  if (env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(env.GITHUB_STEP_SUMMARY, buildReport(result, marker, MAX_STEP_SUMMARY_BYTES));
-  }
-
-  const prNumber = event.pull_request ? event.pull_request.number : null;
-  if (inputs.comment && prNumber && inputs.token) {
-    const report = buildReport(result, marker);
-    let failure;
-    try {
-      const createIfMissing = inputs.comment === true || result.findings.length > 0;
-      failure = await upsertComment(env, inputs, prNumber, report, fetchFn, createIfMissing, marker);
-    } catch (error) {
-      failure = commentRequestFailure(error, inputs.token);
-    }
-    // Fork PRs get a read-only token. The job summary still has the full report.
-    if (failure) {
-      process.stdout.write(`::warning::slop-check could not post the PR comment (${escapeMessage(failure)}). The job summary has the report.\n`);
-    }
-  }
-
   const usesConfigLimit = inputs.maxScore === null;
   const maxScore = usesConfigLimit ? config.maxScore : inputs.maxScore;
-  const scoreFailed = maxScore !== null && result.score > maxScore;
-  if (scoreFailed) {
-    const source = usesConfigLimit ? '.slopcheckrc.json' : 'action input';
-    process.stdout.write(`::error::Slop score ${result.score} is above max-score ${maxScore} (from ${source}).\n`);
-  }
-
+  const scoreLimitHit = maxScore !== null && result.score > maxScore;
   const failOn = inputs.failOn ?? config.failOn;
   const enforced = result.findings.filter((finding) => finding.level !== 'warn');
   const counts = countSeverities(enforced);
@@ -480,11 +621,42 @@ export async function runAction({ env, fetchFn, cwd }) {
     low: enforced.length,
   };
   const failOnHit = failOn !== null && findingsAtOrAbove[failOn] > 0;
+
+  const marker = commentMarker(folder, inputs.paths);
+  const reportOptions = {
+    marker, docsUrl: docsUrl(), fullReport: 'in the job log',
+    maxScore, scoreLimitHit, failOn, failOnHit,
+  };
+  if (env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(env.GITHUB_STEP_SUMMARY, formatMarkdown(result, { ...reportOptions, maxBytes: MAX_STEP_SUMMARY_BYTES }));
+  }
+
+  const prNumber = event.pull_request ? event.pull_request.number : null;
+  if (inputs.comment && prNumber && inputs.token) {
+    const report = formatMarkdown(result, reportOptions);
+    let failure;
+    try {
+      const createIfMissing = inputs.comment === true || result.findings.length > 0;
+      failure = await upsertComment(env, inputs, prNumber, report, fetchFn, createIfMissing, marker, sleep);
+    } catch (error) {
+      failure = commentRequestFailure(error, inputs.token);
+    }
+    // Fork PRs get a read-only token. The job summary still has the full report.
+    if (failure) {
+      process.stdout.write(`::warning::slop-check could not post the PR comment (${escapeMessage(failure)}). The job summary has the report.\n`);
+    }
+  }
+
+  if (scoreLimitHit) {
+    const source = usesConfigLimit ? '.slopcheckrc.json' : 'action input';
+    process.stdout.write(`::error::Slop score ${result.score} is above max-score ${maxScore} (from ${source}).\n`);
+  }
+
   if (failOnHit) {
     process.stdout.write(`::error::A ${worst} finding is at or above fail-on ${failOn}.\n`);
   }
 
-  const passed = !scoreFailed && !failOnHit;
+  const passed = !scoreLimitHit && !failOnHit;
   if (env.GITHUB_OUTPUT) {
     const outputs = [
       `score=${result.score}`,

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatAnnotations, formatText, formatJson, formatGitlab, formatMarkdown, formatSarif } from '../src/report.js';
+import { formatAnnotations, formatText, formatJson, formatGitlab, formatJunit, formatMarkdown, formatSarif } from '../src/report.js';
 
 const RESULT = {
   base: 'origin/main',
@@ -17,6 +17,46 @@ const RESULT = {
     { rule: 'buzzword', weight: 1, message: 'Marketing words where plain words would do.', file: 'README.md', line: 3 },
   ],
 };
+
+test('JUnit report has one test case per file and commit with one failure per finding (#375)', () => {
+  const xml = formatJunit(RESULT);
+  assert.match(xml, /^<\?xml version="1.0" encoding="UTF-8"\?>\n<testsuite name="slop-check" tests="3" failures="3">/);
+  assert.match(xml, /<testcase name="src\/user\.js" classname="slop-check"><failure type="empty-catch" message="Error swallowed\. Log it, handle it, or let it throw\.">src\/user\.js:57 empty-catch: Error swallowed\. Log it, handle it, or let it throw\.<\/failure><failure type="restating-comment"/);
+  assert.match(xml, /<testcase name="README\.md" classname="slop-check"><failure type="buzzword"/);
+  assert.match(xml, /<testcase name="commit abc1234" classname="slop-check"><failure type="em-dash"/);
+});
+
+test('JUnit report escapes XML characters and control characters (#375)', () => {
+  const xml = formatJunit({
+    ...RESULT,
+    findings: [{ rule: 'empty-catch', weight: 5, message: 'a & <b> "c" \u0001', file: 'a&<b>.js', line: 2 }],
+  });
+  assert.match(xml, /name="a&amp;&lt;b&gt;\.js"/);
+  assert.match(xml, /message="a &amp; &lt;b&gt; &quot;c&quot; \uFFFD"/);
+  assert.doesNotMatch(xml, /\u0001/);
+});
+
+test('JUnit report replaces invalid XML characters without losing supplementary Unicode', () => {
+  const xml = formatJunit({
+    ...RESULT,
+    findings: [{ rule: 'debug-leftover', file: 'a\uFFFE\uFFFF\u{1F642}.js', line: 1, message: 'x\uD800y' }],
+  });
+  assert.match(xml, /name="a\uFFFD\uFFFD\u{1F642}\.js"/u);
+  assert.match(xml, /message="x\uFFFDy"/);
+  assert.doesNotMatch(xml, /[\uD800-\uDFFF\uFFFE\uFFFF]/u);
+});
+
+test('JUnit report does not fail a test case for warnings (#375)', () => {
+  const warning = { ...RESULT.findings[2], level: 'warn' };
+  const xml = formatJunit({ ...RESULT, findings: [RESULT.findings[0], warning, { ...warning, file: 'src/new.js' }] });
+  assert.match(xml, /tests="2" failures="1">/);
+  assert.match(xml, /<testcase name="src\/new\.js" classname="slop-check"><system-out>src\/new\.js:42 restating-comment: [^<]+<\/system-out><\/testcase>/);
+});
+
+test('JUnit report with no findings is a valid empty suite (#375)', () => {
+  const xml = formatJunit({ ...RESULT, findings: [] });
+  assert.match(xml, /<testsuite name="slop-check" tests="0" failures="0"><\/testsuite>/);
+});
 
 test('text report lists files in path order, lines in order, then commits', () => {
   const text = formatText(RESULT, { color: false });
@@ -202,6 +242,18 @@ test('baseline count survives a shortened Markdown report', () => {
   assert.match(md, /Baseline hid 2 findings\./);
   assert.doesNotMatch(md, /Run with --badge/);
   assert.match(md, /2000 high, 0 medium, 0 low\./);
+});
+
+test('failed limits survive both ways of shortening Markdown', () => {
+  const result = { ...RESULT, findings: Array(2000).fill(RESULT.findings[0]) };
+  const limits = { maxScore: 0, scoreLimitHit: true, failOn: 'medium', failOnHit: true };
+  const summary = formatMarkdown(result, { ...limits, maxBytes: 1000 });
+  assert.ok(Buffer.byteLength(summary) <= 1000);
+  for (const report of [formatMarkdown(result, limits), summary]) {
+    assert.match(report, /report cut short/);
+    assert.match(report, /max-score 0.*fail-on medium/);
+  }
+  assert.equal(formatMarkdown(RESULT, { maxScore: 7, failOn: null }), formatMarkdown(RESULT));
 });
 
 test('markdown summary preserves the complete report beyond the comment limit', () => {

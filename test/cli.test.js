@@ -32,7 +32,7 @@ test('--version prints the package version', () => {
 test('--help lists every flag', () => {
   const { stdout, code } = run(tmpdir(), ['--help']);
   assert.equal(code, 0);
-  for (const flag of ['--staged', '--all', '--baseline', '--update-baseline', '--report-unused-ignores', '--stdin', '--commit-msg', '--quiet', '--stats', '--json', '--badge', '--format', '--output', '--max-score', '--fail-on', '--exit-zero', '--config', '--ignore', '--list-rules', '--init', '--explain', '--no-color', '--help', '--version', '--rule']) {
+  for (const flag of ['--staged', '--all', '--baseline', '--update-baseline', '--report-unused-ignores', '--stdin', '--stdin-filename', '--commit-msg', '--quiet', '--stats', '--json', '--badge', '--format', '--output', '--max-score', '--fail-on', '--exit-zero', '--config', '--ignore', '--list-rules', '--init', '--explain', '--no-color', '--help', '--version', '--rule']) {
     assert.ok(stdout.includes(flag), flag);
   }
 });
@@ -141,6 +141,17 @@ test('--max-score fails when the score is above it', (t) => {
   const pass = run(makeDirtyBranch(t), ['--max-score', '25']);
   assert.equal(pass.code, 0);
   assert.doesNotMatch(pass.stdout, /above the limit/);
+});
+
+test('Markdown names only the limits that failed', (t) => {
+  const dir = makeDirtyBranch(t);
+  const markdown = (...args) => run(dir, ['--format', 'markdown', ...args]).stdout;
+  assert.match(markdown('--max-score', '0'), /max-score 0/);
+  const severity = markdown('--max-score', '25', '--fail-on', 'high');
+  assert.match(severity, /fail-on high/);
+  assert.doesNotMatch(severity, /max-score/);
+  assert.match(markdown('--max-score', '0', '--fail-on', 'medium'), /max-score 0.*fail-on medium/);
+  assert.equal(markdown('--max-score', '25'), markdown());
 });
 
 test('--max-score explains the failure on stderr for machine-readable output', (t) => {
@@ -377,7 +388,7 @@ test('an unknown --format, or --format with --json or --badge, exits 2', (t) => 
   const dir = makeDirtyBranch(t);
   const unknown = run(dir, ['--format', 'xml']);
   assert.equal(unknown.code, 2);
-  assert.equal(unknown.stderr, 'slop-check: unknown --format "xml". Use --format gitlab, --format github, --format sarif or --format markdown.\n');
+  assert.equal(unknown.stderr, 'slop-check: unknown --format "xml". Use --format gitlab, --format github, --format sarif, --format markdown or --format junit.\n');
   for (const flag of ['--json', '--badge']) {
     const both = run(dir, ['--format', 'gitlab', flag]);
     assert.equal(both.code, 2);
@@ -480,6 +491,23 @@ test('--ignore skips matching paths in addition to config ignore', (t) => {
   assert.equal(code, 0);
   const parsed = JSON.parse(stdout);
   assert.deepEqual(parsed.findings.map((f) => f.file), ['keep.js']);
+});
+
+test('a leading ! in ignore checks a folder the built-in list skips (#484)', (t) => {
+  const dir = makeRepo(t);
+  mkdirSync(join(dir, 'tools/build'), { recursive: true });
+  mkdirSync(join(dir, 'other/build'), { recursive: true });
+  commitFile(dir, 'tools/build/release.js', 'try { run(); } catch (e) {}\n');
+  commitFile(dir, 'other/build/release.js', 'try { run(); } catch (e) {}\n');
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({ ignore: ['!tools/build/**'] }));
+
+  const { code, stdout } = run(dir, ['--all', '--json']);
+  assert.equal(code, 0);
+  const parsed = JSON.parse(stdout);
+  assert.deepEqual(parsed.findings.map((f) => f.file), ['tools/build/release.js']);
+
+  const cli = run(dir, ['--all', '--json', '--ignore', '!other/build/**']);
+  assert.deepEqual(JSON.parse(cli.stdout).findings.map((f) => f.file).sort(), ['other/build/release.js', 'tools/build/release.js']);
 });
 
 test('--all checks Makefiles, Containerfiles and Objective-C comments', (t) => {
@@ -665,6 +693,17 @@ test('package.json includes docs/rules.md in files', () => {
   assert.ok(pkg.files.includes('docs/rules.md'));
 });
 
+test('--format junit prints a JUnit XML report (#375)', (t) => {
+  const dir = makeDirtyBranch(t);
+  const { code, stdout } = run(dir, ['main', '--format', 'junit']);
+  assert.equal(code, 0);
+  assert.match(stdout, /^<\?xml version="1.0" encoding="UTF-8"\?>\n<testsuite name="slop-check" tests="1" failures="1">/);
+  assert.match(stdout, /<testcase name="b\.js" classname="slop-check"><failure type="empty-catch"/);
+  const unknown = run(dir, ['--format', 'nope']);
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.stderr, /Use --format gitlab, --format github, --format sarif, --format markdown or --format junit/);
+});
+
 test('--stdin checks a piped diff and matches branch mode findings and score (#193)', (t) => {
   const dir = makeDirtyBranch(t);
   const diff = spawnSync('git', ['diff', 'main'], { cwd: dir, encoding: 'utf8' }).stdout;
@@ -721,6 +760,42 @@ test('--stdin with a base, --staged or --all exits 2 (#193)', (t) => {
     const { code, stderr } = run(dir, args, {}, '');
     assert.equal(code, 2, args.join(' '));
     assert.match(stderr, /^slop-check: --stdin cannot be used with /);
+  }
+});
+
+test('--stdin-filename checks one unsaved file from standard input (#456)', (t) => {
+  const dir = makeRepo(t);
+  const res = run(dir, ['--stdin-filename', 'src/a.js', '--json'], {}, 'debugger;\n');
+  assert.equal(res.code, 0);
+  const json = JSON.parse(res.stdout);
+  assert.equal(json.mode, 'stdin-file');
+  assert.equal(json.files, 1);
+  assert.equal(json.addedLines, 1);
+  assert.deepEqual(json.findings.map((f) => [f.file, f.line, f.rule]), [['src/a.js', 1, 'debug-leftover']]);
+
+  const text = run(dir, ['--stdin-filename', 'src/a.js'], {}, 'debugger;\n');
+  assert.match(text.stdout, /file from stdin/);
+  assert.match(text.stdout, /debug-leftover/);
+
+  const ignored = run(dir, ['--stdin-filename', 'src/a.js', '--ignore', 'src/a.js', '--json'], {}, 'debugger;\n');
+  assert.equal(JSON.parse(ignored.stdout).files, 0);
+  const unsupported = run(dir, ['--stdin-filename', 'image.png', '--json'], {}, 'debugger;\n');
+  assert.equal(JSON.parse(unsupported.stdout).files, 0);
+  const marker = run(dir, ['--stdin-filename', 'src/a.js', '--json'], {}, '// slop-check-ignore-next-line debug-leftover\ndebugger;\n');
+  assert.deepEqual(JSON.parse(marker.stdout).findings, []);
+});
+
+test('--stdin-filename rejects other modes and bases (#456)', (t) => {
+  const dir = makeRepo(t);
+  for (const args of [
+    ['--stdin-filename', 'a.js', '--stdin'],
+    ['--stdin-filename', 'a.js', '--staged'],
+    ['--stdin-filename', 'a.js', '--all'],
+    ['--stdin-filename', 'a.js', 'main'],
+  ]) {
+    const { code, stderr } = run(dir, args, {}, '');
+    assert.equal(code, 2, args.join(' '));
+    assert.match(stderr, /^slop-check: --stdin-filename cannot be used with /);
   }
 });
 
@@ -1755,4 +1830,25 @@ test('a rule set to "warn" reports findings without counting in score or gates (
 
   const forced = run(dir, ['--all', '--rule', 'empty-catch', '--max-score', '0']);
   assert.equal(forced.code, 1);
+});
+
+test('--stdin-filename reads absolute, dotted and subfolder names from the repository root (#456)', (t) => {
+  const dir = makeRepo(t);
+  mkdirSync(join(dir, 'src'), { recursive: true });
+  writeFileSync(join(dir, '.slopcheckrc.json'), JSON.stringify({
+    ignore: ['src/legacy/**'],
+    overrides: [{ files: ['src/quiet/**'], rules: { 'debug-leftover': 'off' } }],
+  }));
+  const files = (cwd, name) => JSON.parse(run(cwd, ['--stdin-filename', name, '--json'], {}, 'debugger;\n').stdout);
+  for (const [cwd, name] of [
+    [dir, './src/legacy/a.js'], [dir, join(dir, 'src/legacy/a.js')], [join(dir, 'src'), 'legacy/a.js'],
+  ]) {
+    assert.equal(files(cwd, name).files, 0, name);
+  }
+  assert.deepEqual(files(dir, join(dir, 'src/quiet/a.js')).findings, []);
+  assert.equal(files(join(dir, 'src'), 'new/a.js').findings[0].file, 'src/new/a.js');
+
+  const outside = run(dir, ['--stdin-filename', '../a.js'], {}, 'debugger;\n');
+  assert.equal(outside.code, 2);
+  assert.match(outside.stderr, /--stdin-filename "\.\.\/a\.js" must be a file inside the repository/);
 });

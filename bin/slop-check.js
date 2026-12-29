@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CONFIG_FILE, enabledRules, loadConfig, loadConfigFile, warnRules } from '../src/config.js';
 import { commitExists, findRepoRoot, parseRange, SlopCheckError } from '../src/git.js';
-import { formatAnnotations, formatGitlab, formatJson, formatMarkdown, formatSarif, formatText, formatUnusedIgnores } from '../src/report.js';
+import { formatAnnotations, formatGitlab, formatJson, formatJunit, formatMarkdown, formatSarif, formatText, formatUnusedIgnores } from '../src/report.js';
 import { RULES } from '../src/rules.js';
 import { runCheck } from '../src/run.js';
 import { badgeMarkdown } from '../src/score.js';
@@ -26,11 +26,12 @@ Options:
   --report-unused-ignores  with --all, list slop-check-ignore markers that hide nothing
   --no-untracked           skip untracked files in branch mode
   --stdin                  read a unified diff from standard input
+  --stdin-filename <path>  check one unsaved file from standard input
   --quiet                  print nothing when there are no findings
   --stats                  summarize findings by rule and top 10 files (also with --json)
   --json                   print JSON instead of text
   --badge                  print a README badge for this score
-  --format <name>          print a report in gitlab, github, sarif or markdown format
+  --format <name>          print a report in gitlab, github, sarif, markdown or junit format
   --output <file>          save the selected report and print text on stdout
   --max-score <n>          exit 1 if the score is above n
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
@@ -58,6 +59,7 @@ const OPTIONS = {
   'report-unused-ignores': { type: 'boolean' },
   'no-untracked': { type: 'boolean' },
   stdin: { type: 'boolean' },
+  'stdin-filename': { type: 'string' },
   quiet: { type: 'boolean' },
   stats: { type: 'boolean' },
   json: { type: 'boolean' },
@@ -214,7 +216,7 @@ function parseMaxScore(value) {
   return number;
 }
 
-const VALUE_OPTIONS = new Set(['--max-score', '--config', '--ignore', '--rule', '--fail-on', '--baseline', '--update-baseline', '--output']);
+const VALUE_OPTIONS = new Set(['--max-score', '--config', '--ignore', '--rule', '--fail-on', '--baseline', '--update-baseline', '--output', '--stdin-filename']);
 
 // `--commit-msg` takes the file as a positional so pre-commit can run
 // `slop-check --commit-msg <user-args...> <file>`, while still allowing
@@ -310,7 +312,8 @@ function selectedReport(result, flags, options) {
     return lines.map((line) => `${line}\n`).join('');
   }
   if (flags.format === 'sarif') return formatSarif(result, { version: readVersion() });
-  if (flags.format === 'markdown') return formatMarkdown(result, { version: readVersion() });
+  if (flags.format === 'markdown') return formatMarkdown(result, { ...options, version: readVersion() });
+  if (flags.format === 'junit') return formatJunit(result);
   if (flags.json) return formatJson(result, options);
   if (flags.badge) return `${badgeMarkdown(result.score, result.color)}\n`;
   return formatText(result, { ...options, color: false });
@@ -399,6 +402,20 @@ function main() {
   if (flags.stdin && positionals.length > 0) {
     throw new SlopCheckError('--stdin cannot be used with a base');
   }
+  if (flags['stdin-filename'] !== undefined) {
+    if (flags['stdin-filename'] === '') {
+      throw new SlopCheckError('--stdin-filename needs a file name');
+    }
+    if (flags.stdin) {
+      throw new SlopCheckError('--stdin-filename cannot be used with --stdin');
+    }
+    if (flags.staged || flags.all || flags['commit-msg']) {
+      throw new SlopCheckError('--stdin-filename cannot be used with --staged, --all or --commit-msg');
+    }
+    if (positionals.length > 0) {
+      throw new SlopCheckError('--stdin-filename cannot be used with a base');
+    }
+  }
   const modeCount = [flags.staged, flags.all, flags['commit-msg']].filter(Boolean).length;
   if (modeCount > 1) {
     if (flags.staged && flags.all && !flags['commit-msg']) {
@@ -439,8 +456,8 @@ function main() {
       throw error;
     }
   }
-  if (flags.format !== undefined && flags.format !== 'gitlab' && flags.format !== 'github' && flags.format !== 'sarif' && flags.format !== 'markdown') {
-    throw new SlopCheckError(`unknown --format "${flags.format}". Use --format gitlab, --format github, --format sarif or --format markdown.`);
+  if (flags.format !== undefined && !['gitlab', 'github', 'sarif', 'markdown', 'junit'].includes(flags.format)) {
+    throw new SlopCheckError(`unknown --format "${flags.format}". Use --format gitlab, --format github, --format sarif, --format markdown or --format junit.`);
   }
   if (flags.format && (flags.json || flags.badge)) {
     throw new SlopCheckError('use only one of --format, --json and --badge');
@@ -457,7 +474,7 @@ function main() {
   let config;
   if (namedConfig) {
     config = namedConfig;
-  } else if (flags['commit-msg'] || flags.stdin) {
+  } else if (flags['commit-msg'] || flags.stdin || flags['stdin-filename'] !== undefined) {
     config = loadConfigIfInRepo();
   } else {
     config = loadConfig(findRepoRoot(process.cwd()));
@@ -475,7 +492,9 @@ function main() {
   }
 
   let mode = 'branch';
-  if (flags.stdin) {
+  if (flags['stdin-filename'] !== undefined) {
+    mode = 'stdin-file';
+  } else if (flags.stdin) {
     mode = 'stdin';
   } else if (flags.staged) {
     mode = 'staged';
@@ -485,11 +504,12 @@ function main() {
     mode = 'commit-msg';
   }
   const diffText = flags.stdin ? readFileSync(0, 'utf8') : undefined;
+  const stdinText = flags['stdin-filename'] !== undefined ? readFileSync(0, 'utf8') : undefined;
   let result;
   try {
     result = runCheck({
       baseline: flags.baseline, updateBaseline: flags['update-baseline'],
-      cwd: process.cwd(), mode, ref: positionals[0], commitMsg: commitMsgFile, config, diffText,
+      cwd: process.cwd(), mode, ref: positionals[0], commitMsg: commitMsgFile, config, diffText, stdinText, stdinFilename: flags['stdin-filename'],
       reportUnusedIgnores: flags['report-unused-ignores'], paths: flags.path, untracked: !flags['no-untracked'], output: flags.output,
       notebooks: flags.format !== 'gitlab' && flags.format !== 'github' && flags.format !== 'sarif',
     });
@@ -527,13 +547,13 @@ function main() {
     process.stderr.write(`slop-check: score ${result.score} is above --max-score ${maxScore}\n`);
   }
   // These outputs have no place for the list.
-  if (!printsTextToStdout && (flags.badge || flags.format === 'gitlab' || flags.format === 'github' || flags.format === 'sarif')) {
+  if (!printsTextToStdout && (flags.badge || flags.format === 'gitlab' || flags.format === 'github' || flags.format === 'sarif' || flags.format === 'junit')) {
     for (const line of formatUnusedIgnores(result)) {
       process.stderr.write(`${line}\n`);
     }
   }
 
-  const options = { maxScore, failOn, passed, scoreLimitHit, stats: flags.stats };
+  const options = { maxScore, failOn, passed, scoreLimitHit, failOnHit, stats: flags.stats };
   if (flags.output !== undefined) {
     writeReport(flags.output, selectedReport(result, flags, options));
   }

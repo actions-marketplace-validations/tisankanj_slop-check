@@ -132,7 +132,7 @@ on the [GitHub Marketplace](https://github.com/marketplace/actions/slop-check).
 
 | Input | Default | What it does |
 | --- | --- | --- |
-| `paths` | empty | Path or glob inside the repository to check, one per line or comma separated. Relative paths are read from `working-directory`, giving each package in a monorepo its own score and `max-score`. Empty checks the whole repository. |
+| `paths` | empty | Path or glob inside the repository to check, one per line or comma separated. Relative paths are read from `working-directory`, giving each package in a monorepo its own score and `max-score`. Brace lists such as `{a,b}` and a leading `!` are not supported and fail the job. Empty checks the whole repository. |
 | `scope` | `diff` | What to check. `diff` checks the changes since the base, as on a pull request. `all` checks every tracked file, which a `schedule` or `workflow_dispatch` run needs, since there is no diff there. |
 | `baseline` | empty | With `scope: all`, hide findings recorded in this file relative to the repository root. An empty input uses `baseline` from `.slopcheckrc.json`. A missing file or a path outside the repository fails the job. Needs v1.8.0 or later. |
 | `max-score` | empty | Fail the job when the score is above this whole number from 0 to 100. An empty input uses `maxScore` from `.slopcheckrc.json` if set. With neither limit set, scores do not fail the job. |
@@ -155,7 +155,11 @@ If a self-hosted runner needs an HTTP proxy, set `HTTP_PROXY`/`HTTPS_PROXY` as
 appropriate, and set `NODE_USE_ENV_PROXY: '1'` in the slop-check step's `env`.
 The Action runs on Node.js 24; its `fetch` only uses those proxy variables when
 that setting is enabled. Comment failures still leave the report in the job
-summary and do not change the score or severity gates.
+summary and do not change the score or severity gates. Comment requests retry up
+to two times on 5xx (waiting 1 and then 3 seconds) and on rate limits with a
+valid `retry-after` of at most 30 seconds. It stops when the server requires a
+longer wait or the primary rate limit is exhausted. A POST that timed out or
+got a 5xx is checked for the comment before it is sent again.
 
 On `push`, a branch other than the default branch is compared with its merge base with
 the default branch, so every push scores the whole branch, not only the new commits.
@@ -192,7 +196,10 @@ slop-check only reads files and never runs the PR's code. Do not add steps to th
 build, test or run anything from the PR, because that code would run with a token that can write.
 
 The Action exits 1 when the score exceeds the configured limit and 2 for
-invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
+invalid inputs, Git errors, or a broken `.slopcheckrc.json`. When a run stops with exit 2, the job
+summary shows the error. If a slop-check comment already exists for the same folder and paths, it is
+updated to say the run could not check the change; no new comment is created, and `comment: false`
+posts nothing. A wrong input value stops the run before it reads the folder, so the comment stays as it is.
 
 ## Rules: what slop-check flags
 
@@ -201,7 +208,9 @@ invalid inputs, Git errors, or a broken `.slopcheckrc.json`.
 | `empty-catch` | high | `catch (e) {}`, `except: pass`, `if err != nil {}` and empty Ruby, PowerShell or Swift catch-all handlers |
 | `focused-test` | high | Focused JavaScript and TypeScript tests (`it.only()`, `fit()`), RSpec examples and groups (`:focus`, `fdescribe`), and Ginkgo calls (`FIt`, `FDescribe`) |
 | `placeholder-code` | high | `// ... existing code ...`, `// code unchanged`, `// TODO: implement`, Kotlin `TODO()` and C# `throw new NotImplementedException()` outside test files |
-| `placeholder-test` | medium | `expect(true).toBe(true)`, `it('...', () => {})`, `assert True`, `def test_x(): pass` |
+| `edit-marker` | high | `<<<<<<< SEARCH`, `>>>>>>> REPLACE`, `*** Begin Patch`, `*** Update File: ` |
+| `chat-citation` | high | `:contentReference[oaicite:2]`, `【4†source】`, `turn0search3` <!-- slop-check-ignore chat-citation --> |
+| `placeholder-test` | medium | `expect(true).toBe(true)`, `it('...', () => {})`, `assert True`, `assertTrue(true)`, `assert!(true)`, `XCTAssertTrue(true)` |
 | `catch-rethrow` | medium | A catch block that only rethrows |
 | `debug-leftover` | medium | `debugger`, `console.log('user:', user)`, `breakpoint()`, `ipdb.set_trace()`, `dbg!`, `binding.pry`, `binding.break`, `var_dump()`, `print(f"{x=}")` |
 | `type-escape` | medium | `as any`, `: any`, `@ts-ignore`, bare `# type: ignore` |
@@ -227,16 +236,18 @@ slop-check checks these languages and file types:
 
 | Comment style | Languages |
 | --- | --- |
-| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, Objective-C and Objective-C++ (.m, .mm), C#, PHP (also `#`, except `#[Attribute]`), Groovy (including `Jenkinsfile`), Zig, Solidity, SCSS, Less |
+| `//` | JavaScript, TypeScript, Java, Kotlin, Scala, Go, Rust, Swift, Dart, C, C++, Objective-C and Objective-C++ (.m, .mm), C#, PHP (also `#`, except `#[Attribute]`), Groovy (including `Jenkinsfile`), Zig, Solidity, SCSS, Less, F#, GLSL, HLSL, WGSL, Metal, Protobuf, Prisma, Bicep |
 | `/* */` | CSS |
-| `<!-- -->`, plus `<script>` and `<style>` blocks | HTML, Vue, Svelte |
-| `#` | Python, Ruby (including the build files below), Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform (also `//` and `/* */`), R, Perl, Elixir, Julia, Dockerfile, Containerfile, Makefile (.mk) |
+| `<!-- -->`, plus `<script>` and `<style>` blocks | HTML, Vue, Svelte, Astro |
+| `#` | Python, Ruby (including the build files below), Shell (sh, bash, zsh), PowerShell, YAML, TOML, Terraform and HCL (also `//` and `/* */`), R, Perl, Elixir, Julia, Dockerfile, Containerfile, Makefile (.mk), Nim, Crystal, GDScript, fish, GraphQL, CMake |
 | `--` | SQL (also `/* */`, except `/*+ */` hints), Lua, Haskell |
-| Text | Markdown, MDX and plain text (buzzwords, plus template placeholders and chat replies (`chat-reply-markdown`) in Markdown) |
+| Text | Markdown, MDX and plain text (buzzwords and chat citations (`chat-citation`), plus template placeholders and chat replies (`chat-reply-markdown`) in Markdown) |
 | Code cells | Jupyter notebooks (`.ipynb`, CLI only) |
 
 In HTML, Vue and Svelte files, a `<script>` block is read as JavaScript (TypeScript with
 `lang="ts"`) and a `<style>` block as CSS (SCSS or Less with `lang="scss"` or `lang="less"`).
+In Astro files, the frontmatter between the first two `---` lines and `<script>` blocks are read
+as TypeScript, and `<style>` blocks as CSS.
 Text and tags on the page are content, so only their `<!-- -->` comments are read.
 The block a change sits in is found from the whole file. With `--stdin` only the diff's added
 lines are seen, so a change inside a `<script>` or `<style>` block is read as script or style
@@ -319,10 +330,12 @@ toward the score, `--max-score` or `--fail-on`. In the Action, the same holds fo
 `docs` or `docs/` to ignore a folder and its contents at any depth, or explicit
 patterns such as `./docs/**` and `/docs/**`. `/docs/` and `./docs/` match only the
 folder at the root. A folder path with a slash, such as `src/legacy` or `src/*`,
-matches that folder and every file under it. Brace lists
-and leading negation are not supported and produce a warning in config patterns.
-`[` and `]` match themselves, so a route folder such as `app/[slug]/**` works as
-written, but `[abc]` ranges are not supported.
+matches that folder and every file under it. A leading `!` in `ignore` takes matching
+paths back out of the built-in ignore list and earlier `ignore` entries, for example
+`"ignore": ["!tools/build/**"]`. That also brings back a `node_modules` folder inside it.
+The leading `!` needs v1.11.0 or later. Brace lists are not supported and produce a warning in
+config patterns. `[` and `]` match themselves, so a route folder such as `app/[slug]/**`
+works as written, but `[abc]` ranges are not supported.
 
 `overrides` sets rules to `"on"`, `"off"` or `"warn"` for matching paths without ignoring the
 rest of the rules on those files. Each entry takes `files` (using the same glob
@@ -332,6 +345,7 @@ matching entry wins over the top-level `rules`. Commit messages have no path, so
 
 On the command line, `--ignore <glob>` adds a pattern on top of this list. Repeat
 it to add more: `npx @tisankan/slop-check --ignore docs --ignore "**/*.generated.ts"`.
+A leading `!` works here too.
 
 To share settings between config files in a repository, add `"extends": "./base.json"` or a list such as
 `"extends": ["./base.json", "./strict.json"]` (needs v1.10.0 or later). Paths are read relative to the config file and must
@@ -349,6 +363,8 @@ Dependencies, build output, lockfiles, minified files and generated code (`*.pb.
 Files that `.gitattributes` marks `linguist-generated` or `linguist-vendored` (bare or `=true`) are skipped as well. `=false` on a narrower pattern takes a file back out of that mark, but not out of the built-in list above. `--stdin` does not read `.gitattributes`. In the GitHub Action a pull request check needs Git 2.40 or later for this; with an older Git the marked files are still checked.
 A Go file whose header holds the [generated-code marker](https://go.dev/s/generatedcode) (`// Code generated ... DO NOT EDIT.`) is skipped too, whatever its name.
 In every other language a file is skipped when a `//`, `/* */` or `#` comment at its top is that line, or is `@generated`, alone or as in `@generated by protoc-gen-es`.
+The same applies when a header comment line starts with `This file is auto-generated.`, `This file is automatically generated`, `Generated by the protocol buffer compiler.  DO NOT EDIT!`, `<auto-generated>` or `<auto-generated />`.
+Mentions in the middle of a sentence or after the first line of code do not count.
 Add `slop-check-ignore` anywhere on a line to skip that line, or list rule ids after it (`slop-check-ignore empty-catch` or `slop-check-ignore empty-catch, restating-comment`) to skip only those rules. Separate rule ids with commas or spaces. Any other text after the marker (such as `slop-check-ignore: test fixture`) still skips the whole line.
 Put `slop-check-ignore-next-line` on the line above to skip only the next line, or list rule ids after it (`slop-check-ignore-next-line empty-catch`) to skip only those rules on the next line.
 Add `slop-check-ignore-file` anywhere in a file to skip the whole file, or wrap a section in `slop-check-ignore-start` and `slop-check-ignore-end` to skip the lines between them. They all work in branch, `--staged` and `--all` mode, and the file and block markers read a rule list the same way: `slop-check-ignore-file empty-catch, debug-leftover` skips only those two rules in the file, and `slop-check-ignore-start empty-catch` skips only that rule down to the matching `slop-check-ignore-end`.
@@ -597,11 +613,12 @@ slop-check <A>..<B>        check the commits from the merge base of A and B up t
   --report-unused-ignores  with --all, list slop-check-ignore markers that hide nothing
   --no-untracked           skip untracked files in branch mode
   --stdin                  read a unified diff from standard input
+  --stdin-filename <path>  check one unsaved file from standard input
   --quiet                  print nothing when there are no findings
   --stats                  summarize findings by rule and top 10 files (also with --json)
   --json                   print JSON instead of text
   --badge                  print a README badge for this score
-  --format <name>          print a report in gitlab, github, sarif or markdown format
+  --format <name>          print a report in gitlab, github, sarif, markdown or junit format
   --output <file>          save the selected report and print text on stdout
   --max-score <n>          exit 1 if the score is above n
   --fail-on <level>        exit 1 if a finding is at or above high, medium or low
@@ -630,6 +647,12 @@ workflow steps, are not scored.
 `--stdin` exits 2 when its input is not a unified diff, such as an error page from a failed download. Empty input
 is a diff with no changes and passes, so let the pipeline fail when the command before the pipe fails (in Bash,
 `set -o pipefail`).
+
+`--stdin-filename <path>` reads the whole file from standard input and checks every line as added, for an
+editor plugin or an agent hook that checks text before it is saved. The name picks the language, `ignore`
+patterns and `overrides`; the file does not need to exist, but its path must be inside the repository. It works with `--json`, `--fail-on` and
+`--max-score`, and cannot be combined with `--stdin`, `--staged`, `--all`, `--commit-msg` or a base.
+Needs v1.11.0 or later.
 
 `--path` keeps only the files under the paths you give, in branch, `--staged` and `--all` mode. Paths are read
 from the folder you run the command in, and the report still shows repo-relative names. Repeat it for several
@@ -782,6 +805,24 @@ also when the score is above `max-score` and the Action fails the job.
 With an older version or on another CI system, run `npx @tisankan/slop-check --all --format sarif > slop-check.sarif`
 and upload that file. Without `--all`, slop-check finds no base branch in a one-commit checkout and the report
 comes out empty. Commit-level findings have no file and line, so they are not in the report.
+
+## JUnit XML report
+
+`--format junit` prints a JUnit XML report for Jenkins, CircleCI, Azure Pipelines and other CI servers that read test results. Each file with findings is one test case, with one `<failure>` per finding: the rule in `type`, the message in `message`, and `file:line` in the text. Commit findings go in one test case named after the short commit id. A `"warn"` finding does not fail its test case and is listed in `<system-out>`. A run with no findings is a valid report with zero failures. The exit code still comes from `--max-score` and `--fail-on`.
+
+```bash
+npx @tisankan/slop-check --all --format junit --output slop-check.xml
+```
+
+In CircleCI, two steps show the findings in the Tests tab:
+
+```yaml
+- run: mkdir -p results && npx --yes @tisankan/slop-check --format junit --output results/slop-check.xml
+- store_test_results:
+    path: results
+```
+
+Needs v1.11.0 or later.
 
 ## FAQ
 

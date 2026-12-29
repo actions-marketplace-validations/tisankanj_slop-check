@@ -102,13 +102,46 @@ test('ai-attribution is off by default', () => {
 });
 
 test('ai-attribution flags tool credit when enabled', () => {
-  assert.deepEqual(ruleIds('feat: a\n\nCo-Authored-By: Claude <noreply@anthropic.com>', ALL_RULES), ['ai-attribution']);
+  for (const trailer of [
+    'Co-Authored-By: Claude <noreply@anthropic.com>',
+    'Co-Authored-By: Claude Sonnet <noreply@anthropic.com>',
+    'Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>',
+    'Co-authored-by: Cursor <cursoragent@cursor.com>',
+    'Co-authored-by: devin-ai-integration[bot] <devin-ai-integration[bot]@users.noreply.github.com>',
+    'Co-authored-by: claude[bot] <41898282+claude[bot]@users.noreply.github.com>',
+    'Co-authored-by: Copilot Autofix powered by AI <62310815+github-advanced-security[bot]@users.noreply.github.com>',
+    'Co-authored-by: Claude Sonnet 4.5 (1M context) <x@example.com>',
+    'Co-authored-by: devin-ai-integration <devin@example.com>',
+    'Co-authored-by: cursor[bot] <206951365+cursor[bot]@users.noreply.github.com>',
+    'Co-authored-by: gemini-code-assist[bot] <gemini-code-assist[bot]@users.noreply.github.com>',
+    'Co-authored-by: chatgpt-codex-connector[bot] <chatgpt-codex-connector[bot]@users.noreply.github.com>',
+    'Co-authored-by: Claude Opus 4.5 <claude@users.noreply.github.com>',
+    'Co-authored-by: Gemini 2.5 Pro <noreply@google.com>',
+    'Co-authored-by: OpenAI Codex <codex@openai.com>',
+    'Co-authored-by: Claude',
+  ]) {
+    assert.deepEqual(ruleIds(`feat: a\n\n${trailer}`, ALL_RULES), ['ai-attribution'], trailer);
+  }
   assert.deepEqual(ruleIds('feat: a\n\nGenerated with [Claude Code](https://claude.com/claude-code)', ALL_RULES), ['ai-attribution']);
-  assert.deepEqual(ruleIds('feat: a\n\nCo-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>', ALL_RULES), ['ai-attribution']);
 });
 
 test('ai-attribution leaves human co-authors alone', () => {
-  assert.deepEqual(ruleIds('feat: a\n\nCo-authored-by: Kapishan Yogarasa <240426761+kapishan-2005@users.noreply.github.com>', ALL_RULES), []);
+  for (const trailer of [
+    'Co-authored-by: Kapishan Yogarasa <240426761+kapishan-2005@users.noreply.github.com>',
+    'Co-authored-by: Devin Moreno <devin.moreno@example.com>',
+    'Co-authored-by: Claude Martin <claude.martin@example.fr>',
+    'Co-authored-by: Ana Silva <ana@cursor.example>',
+    'Co-authored-by: Jane Doe <jane@anthropic.com>',
+    'Co-authored-by: Priya Shah <priya@cursor.com>',
+    'Co-authored-by: Devin <devin@example.com>',
+  ]) {
+    assert.deepEqual(ruleIds(`feat: a\n\n${trailer}`, ALL_RULES), [], trailer);
+  }
+});
+
+test('chat-citation runs on commit messages', () => {
+  assert.deepEqual(ruleIds('fix: keep retries capped 【4†source】', DEFAULT_RULES), ['chat-citation']);
+  assert.deepEqual(ruleIds('fix: keep retries capped', DEFAULT_RULES), []);
 });
 
 test('code rules do not run on commit messages', () => {
